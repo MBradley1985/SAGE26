@@ -14,6 +14,7 @@ authors:
   - family-names: Croton
     given-names: Darren J.
     affiliation: "Swinburne University of Technology"
+doi: "10.5281/zenodo.24966616"
 repository-code: "https://github.com/MBradley1985/SAGE26"
 license: MIT
 version: "1.0.1"
