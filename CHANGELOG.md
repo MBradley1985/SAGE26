@@ -8,6 +8,15 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## v1.0.1 -- 2026-12-08
+
+Documentation and metadata only; the model and its output are unchanged from
+v1.0.0. First release archived on Zenodo.
+
+- `CITATION.cff`: version and release date updated.
+- `README.md`: acknowledgement section removed.
+- `.gitignore`: local editor entries moved out of the repository.
+
 ## v1.0.0 -- 2026-11-27
 
 First formal release, the model of the resubmitted SAGE26 Paper I (ApJS) and
