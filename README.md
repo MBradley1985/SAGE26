@@ -5,6 +5,7 @@
 # SAGE26 — Semi-Analytic Galaxy Evolution
 
 [![Documentation Status](https://readthedocs.org/projects/sage26/badge/?version=latest)](https://sage26.readthedocs.io/en/latest/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24966616.svg)](https://doi.org/10.5281/zenodo.24966616)
 
 SAGE26 is a C99 semi-analytic code for modelling galaxy formation in a cosmological
 context. It is a major update to [Croton et al. (2016)](https://arxiv.org/abs/1601.04709),
@@ -370,6 +371,18 @@ If you use SAGE26 in a publication, please cite:
 }
 ```
 
+the software itself (concept DOI, resolves to the latest version):
+
+```bibtex
+@software{sage26_software,
+  author    = {Bradley, Michael and Croton, Darren J.},
+  title     = {SAGE26: Semi-Analytic Galaxy Evolution model},
+  publisher = {Zenodo},
+  year      = {2026},
+  doi       = {10.5281/zenodo.24966616},
+  url       = {https://doi.org/10.5281/zenodo.24966616},
+}
+```
 
 and the original SAGE paper:
 
