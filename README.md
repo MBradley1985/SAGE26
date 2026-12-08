@@ -415,9 +415,3 @@ Questions and comments welcome via GitHub Issues or email.
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
----
-
-## Acknowledgement
-
-Claude Code (Anthropic) was used during development for documentation and style-guide work, linting, code-error fixes, building the test suite, and some code restructuring. All model design, physics choices, and results remain the authors' own, and all such changes were reviewed and tested before inclusion.
