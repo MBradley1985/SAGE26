@@ -703,10 +703,15 @@ void make_bulge_from_burst(const int p, struct GALAXY *galaxies)
 /*
  * collisional_starburst_recipe -- trigger an interaction-driven starburst.
  *
- * Called both during mergers (mode=1) and disk instabilities (mode=0).
- * Computes the burst SFR from the Somerville (2001) mass_ratio scaling, forms
- * stars into BulgeMass/MergerBulgeMass (mergers) or disk stars (instabilities),
+ * Called during mergers (mode = 0), where mass_ratio is the merger mass ratio
+ * and the burst fraction follows the Somerville et al. (2001) mass-ratio
+ * scaling, and during disk instabilities (mode = 1), where mass_ratio is the
+ * unstable gas fraction and is used as the burst fraction directly.  Forms
+ * stars into the merger or instability bulge (burst_to_merger_bulge),
  * applies SN feedback routing (FIRE or standard), and updates SFH arrays.
+ * The metal yield is split between the cold gas and the hot/CGM gas by
+ * (1 - FracZleaveDisk) for minor mergers and instability bursts; after a
+ * major merger (or with no cold gas left) it all leaves the disk.
  */
 void collisional_starburst_recipe(const double mass_ratio, const int merger_centralgal, const int centralgal,
                                   const double time, const double dt, const int halonr, const int mode, const int step,
@@ -988,9 +993,12 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
 
     // formation of new metals - instantaneous recycling approximation - only SNII
     // A merger is major when mass_ratio > ThreshMajorMerger (as in deal_with_galaxy_merger),
-    // so its complement, <=, marks a minor merger here.
-    if(galaxies[merger_centralgal].ColdGas > 1e-8 && mass_ratio <= run_params->ThreshMajorMerger) {
-        // MINOR MERGER with sufficient cold gas: some metals stay in disk
+    // so its complement, <=, marks a minor merger here.  For a disk instability
+    // (mode 1) mass_ratio is the unstable gas fraction, not a merger ratio, so the
+    // merger threshold does not apply: the disk survives and keeps its share.
+    const int disk_survives = (mode == 1 || mass_ratio <= run_params->ThreshMajorMerger);
+    if(galaxies[merger_centralgal].ColdGas > 1e-8 && disk_survives) {
+        // MINOR MERGER or DISK INSTABILITY with sufficient cold gas: some metals stay in disk
         const double FracZleaveDiskVal = run_params->FracZleaveDisk * exp(-1.0 * galaxies[centralgal].Mvir / KD11_METAL_HALO_MASS);
         
         // Metals that stay in disk

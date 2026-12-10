@@ -531,6 +531,30 @@ void test_satellite_disk_follows_premerger_morphology() {
     ASSERT_CLOSE(0.45, gals[0].MergerBulgeMass, MERGER_GAS_SUM_TOL, "Merger bulge unchanged");
 }
 
+void test_instability_burst_keeps_yield_in_disk() {
+    /*
+     * Asserts: a disk-instability burst (mode 1) keeps its yield in the cold
+     *          gas even when the unstable gas fraction exceeds
+     *          ThreshMajorMerger.
+     *
+     * Setup: mode 1 burst with mass_ratio (the unstable gas fraction) = 0.5,
+     *        above the 0.3 merger threshold; FracZleaveDisk = 0.
+     *
+     * Physical reason: an instability is not a merger and leaves the disk in
+     *        place, so its yield is split by (1 - FracZleaveDisk) as for a
+     *        minor merger; with FracZleaveDisk = 0 none leaves the disk.
+     */
+    BEGIN_TEST("Instability burst: yield split independent of ThreshMajorMerger");
+
+    static struct GALAXY gals[1];
+    struct params run_params;
+    setup_burst_galaxy(&gals[0], &run_params);
+
+    collisional_starburst_recipe(0.5, 0, 0, 0.0, 0.01, 0, 1, 0, 1, 0.0, gals, &run_params);
+
+    ASSERT_CLOSE(0.0, gals[0].MetalsHotGas, BURST_METAL_TOL, "No yield leaves the disk in an instability burst");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Galaxy Merger Physics");
 
@@ -546,6 +570,7 @@ int main() {
     test_burst_at_major_threshold_is_minor();
     test_quasar_wind_clears_hydrogen_phases();
     test_satellite_disk_follows_premerger_morphology();
+    test_instability_burst_keeps_yield_in_disk();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();
