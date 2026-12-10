@@ -405,6 +405,64 @@ void test_merger_hot_gas_without_cgm_recipe() {
     ASSERT_EQUAL_FLOAT(0.0, gals[0].CGMgas, "CGMgas stays zero");
 }
 
+/*
+ * Shared setup for the merger-burst tests below: a central with cold gas and
+ * metals, no SN feedback, no H2-based burst gas and no disk instability, so
+ * the only metal flow is the burst's yield.  With CGMrecipeOn = 0 any yield
+ * that leaves the disk goes to MetalsHotGas.
+ */
+static void setup_burst_galaxy(struct GALAXY *gal, struct params *run_params)
+{
+    memset(gal, 0, sizeof(*gal));
+    memset(run_params, 0, sizeof(*run_params));
+    run_params->ThreshMajorMerger = 0.3;
+    run_params->RecycleFraction = 0.43;
+    run_params->Yield = 0.025;
+    run_params->FracZleaveDisk = 0.0;
+    run_params->StarburstColdGasOn = 1;   /* burst from all cold gas, no H2 recompute */
+    run_params->SFprescription = 0;
+    run_params->BulgeSizeOn = 3;
+
+    gal->ColdGas = 1.0;
+    gal->MetalsColdGas = 0.01;
+    gal->StellarMass = 1.0;
+    gal->BulgeMass = 0.2;
+    gal->MergerBulgeMass = 0.2;
+    gal->MetalsStellarMass = 0.01;
+    gal->Mvir = 100.0;
+    gal->Rvir = 0.2;
+    gal->Vvir = 150.0;
+}
+
+/* Yield bookkeeping is a few float operations on O(1e-2) masses. */
+static const double BURST_METAL_TOL = 1e-6;
+
+void test_burst_at_major_threshold_is_minor() {
+    /*
+     * Asserts: a merger burst with mass_ratio exactly equal to ThreshMajorMerger
+     *          keeps its yield in the cold gas, as for any minor merger.
+     *
+     * Setup: mode 0 (merger) burst with mass_ratio = ThreshMajorMerger = 0.3,
+     *        FracZleaveDisk = 0, no SN feedback.
+     *
+     * Physical reason: deal_with_galaxy_merger calls a merger major only when
+     *        mass_ratio > ThreshMajorMerger, so a ratio equal to the threshold
+     *        is a minor merger and the burst must treat it as one: with
+     *        FracZleaveDisk = 0 none of the yield leaves the disk, so
+     *        MetalsHotGas stays at 0.
+     */
+    BEGIN_TEST("Merger burst: mass ratio equal to the threshold is minor");
+
+    static struct GALAXY gals[1];
+    struct params run_params;
+    setup_burst_galaxy(&gals[0], &run_params);
+
+    collisional_starburst_recipe(run_params.ThreshMajorMerger, 0, 0, 0.0, 0.01, 0, 0, 0, 1, 0.0,
+                                 gals, &run_params);
+
+    ASSERT_CLOSE(0.0, gals[0].MetalsHotGas, BURST_METAL_TOL, "No yield leaves the disk at the threshold");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Galaxy Merger Physics");
 
@@ -417,6 +475,7 @@ int main() {
     test_merger_cgm_into_hot_regime_target();
     test_merger_hot_into_cgm_regime_target();
     test_merger_hot_gas_without_cgm_recipe();
+    test_burst_at_major_threshold_is_minor();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

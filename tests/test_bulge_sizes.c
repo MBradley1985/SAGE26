@@ -269,6 +269,40 @@ void test_disk_radius_after_instability() {
            100.0 * (1.0 - gal[0].DiskScaleRadius / initial_disk_radius));
 }
 
+void test_negative_component_mass_zeroes_radius() {
+    /*
+     * Asserts: under BulgeSizeOn 3, a bulge component whose mass is not
+     *          positive has its stored radius zeroed.
+     *
+     * Setup: MergerBulgeMass slightly negative (as float rounding could leave
+     *        it), a stale MergerBulgeRadius, and a normal instability bulge.
+     *
+     * Physical reason: a component with no mass has no size; a stale radius
+     *        would otherwise persist and re-enter the mass-weighted mean the
+     *        next time that component gains mass.  The test is <= 0, so a
+     *        negative mass is treated like a zero one.
+     */
+    BEGIN_TEST("Bulge radius: non-positive component mass zeroes its radius");
+
+    struct GALAXY gal;
+    memset(&gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.BulgeSizeOn = 3;
+    run_params.Hubble_h = 0.73;
+
+    gal.MergerBulgeMass = -1.0e-9f;
+    gal.MergerBulgeRadius = 0.005f;
+    gal.InstabilityBulgeMass = 0.1f;
+    gal.InstabilityBulgeRadius = 0.002f;
+    gal.DiskScaleRadius = 0.01f;
+
+    get_bulge_radius(0, &gal, &run_params);
+
+    ASSERT_EQUAL_FLOAT(0.0, gal.MergerBulgeRadius, "Stale merger-bulge radius is zeroed");
+    ASSERT_TRUE(gal.InstabilityBulgeRadius > 0.0, "Instability-bulge radius is kept");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Bulge Size Physics");
     
@@ -278,6 +312,7 @@ int main() {
     test_instability_bulge_growth();
     test_zero_mass_bulges();
     test_disk_radius_after_instability();
+    test_negative_component_mass_zeroes_radius();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

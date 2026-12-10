@@ -379,10 +379,10 @@ double get_bulge_radius(const int p, struct GALAXY *galaxies, const struct param
         // Zero component radii when the corresponding mass is gone so stale
         // values (e.g. InstabilityBulgeRadius surviving a major-merger reset,
         // or MergerBulgeRadius on a pure-instability bulge) don't persist.
-        if(M_merger == 0.0) {
+        if(M_merger <= 0.0) {
             galaxies[p].MergerBulgeRadius = 0.0;
         }
-        if(M_instability == 0.0) {
+        if(M_instability <= 0.0) {
             galaxies[p].InstabilityBulgeRadius = 0.0;
         }
 

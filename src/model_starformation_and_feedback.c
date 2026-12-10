@@ -996,6 +996,8 @@ if(run_params->SupernovaRecipeOn == 1) {
                 run_params->FeedbackReheatingEpsilon * fire_scaling, galaxies[p].Vvir, run_params);
             galaxies[p].MassLoading  = (float)eta_reheat;
             reheated_mass            = eta_reheat * stars;
+        } else {
+            galaxies[p].MassLoading  = 0.0f;  // no valid FIRE scaling: no reheating this burst
         }
     } else {
         reheated_mass = run_params->FeedbackReheatingEpsilon * stars;
@@ -1668,11 +1670,10 @@ double update_from_star_formation(const int p, const double stars, const double 
     galaxies[p].MetalsStellarMass += metallicity * (1 - RecycleFraction) * stars;
 
     // H2gas and H1gas were computed before SF depleted ColdGas; clamp so they
-    // remain consistent with the remaining cold gas. Only applies to H2-tracking
-    // prescriptions (0=Croton and 2=Somerville-noH2 never set H2gas/H1gas).
-    if(sf_prescription_tracks_h2(run_params->SFprescription)) {
-        clamp_phases_to_hydrogen(&galaxies[p]);
-    }
+    // remain consistent with the remaining cold gas.  This runs for every
+    // prescription: 0 (Croton) and 2 (Somerville, no H2) leave H2gas at 0 but
+    // still set H1gas from the pre-SF cold gas, so H1gas needs the clamp too.
+    clamp_phases_to_hydrogen(&galaxies[p]);
 
     return locked_dust;
 }
@@ -1808,9 +1809,7 @@ void update_from_feedback(const int p, const int centralgal, double reheated_mas
         const double reheated_dust = dust_move(&galaxies[p].ColdDust, galaxies[p].ColdGas, reheated_mass, NULL);
         galaxies[p].ColdGas -= reheated_mass;
         galaxies[p].MetalsColdGas -= metallicity * reheated_mass;
-        if(sf_prescription_tracks_h2(run_params->SFprescription)) {
-            clamp_phases_to_hydrogen(&galaxies[p]);
-        }
+        clamp_phases_to_hydrogen(&galaxies[p]);  /* all prescriptions; see update_from_star_formation */
 
         route_feedback_to_reservoirs(p, centralgal, reheated_mass, ejected_mass, metallicity, reheated_dust, galaxies, run_params);
     }

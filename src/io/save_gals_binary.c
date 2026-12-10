@@ -413,7 +413,7 @@ static int32_t prepare_galaxy_for_output(struct GALAXY *g, struct GALAXY_OUTPUT 
         o->infallVvir = g->infallVvir;
         o->infallVmax = g->infallVmax;
         o->infallStellarMass = g->infallStellarMass;
-        o->TimeOfInfall = g->TimeOfInfall * run_params->UnitTime_in_Megayears;
+        o->TimeOfInfall = g->TimeOfInfall;  // snapshot number of infall (not a time), as in the HDF5 output
     } else {
         o->infallMvir = 0.0;
         o->infallVvir = 0.0;

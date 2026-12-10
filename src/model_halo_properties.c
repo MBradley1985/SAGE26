@@ -84,6 +84,38 @@ double get_virial_radius(const int halonr, const struct halo_data *halos, const 
   return virial_radius_from_mass(get_virial_mass(halonr, halos, run_params), halos[halonr].SnapNum, run_params);
 }
 
+/* Omega_m of the two cosmologies the clustering-mass and concentration tables
+ * below were computed for, and the tolerance used to match run_params->Omega. */
+static const double TABLE_OMEGA_WMAP1    = 0.25;    /* Millennium (WMAP1) */
+static const double TABLE_OMEGA_PLANCK15 = 0.3089;  /* Uchuu (Planck15) */
+static const double TABLE_OMEGA_TOL      = 0.01;
+
+/*
+ * use_planck15_tables -- choose between the two tabulated cosmologies.
+ *
+ * Returns 1 when Omega matches Planck15 (Uchuu) and 0 otherwise, in which
+ * case the WMAP1 (Millennium) tables are used.  When Omega matches neither
+ * tabulated cosmology the WMAP1 tables are still used, but a warning is
+ * printed once per process, since the clustering mass and concentrations
+ * then belong to a different cosmology from the run's.
+ */
+static int use_planck15_tables(const struct params *run_params)
+{
+    if(fabs(run_params->Omega - TABLE_OMEGA_PLANCK15) < TABLE_OMEGA_TOL) {
+        return 1;
+    }
+    if(fabs(run_params->Omega - TABLE_OMEGA_WMAP1) >= TABLE_OMEGA_TOL) {
+        static int warned = 0;
+        if(!warned) {
+            fprintf(stderr, "Warning: Omega = %g matches neither tabulated cosmology (WMAP1, Omega = %g; "
+                            "Planck15, Omega = %g). The WMAP1 clustering-mass and concentration tables are used.\n",
+                    run_params->Omega, TABLE_OMEGA_WMAP1, TABLE_OMEGA_PLANCK15);
+            warned = 1;
+        }
+    }
+    return 0;
+}
+
 /*
  * Press-Schechter clustering mass M_*(z), defined by nu = delta_c/sigma(M_*,z) = 1,
  * returned as log10 of M_* in Msun.
@@ -91,8 +123,8 @@ double get_virial_radius(const int halonr, const struct halo_data *halos, const 
  * Used by the Dekel & Birnboim (2006) cold-stream criterion (their eqs 39-41),
  * where the stream ceiling M_stream = Mshock^2/(f M_*) closes on Mshock at the
  * critical redshift defined by f M_*(z_crit) = Mshock.  Two cosmology-specific
- * tables are selected by run_params->Omega, matching the concentration table
- * below.  M_* falls steeply with redshift and is floored at log10 M_* = 1, well
+ * tables are selected by run_params->Omega (use_planck15_tables), matching the
+ * concentration table below.  M_* falls steeply with redshift and is floored at log10 M_* = 1, well
  * below any resolved halo, where the ceiling is effectively unbounded.
  */
 double interpolate_clustering_mass(const double z, const struct params *run_params)
@@ -114,10 +146,7 @@ double interpolate_clustering_mass(const double z, const struct params *run_para
         3.0915, 2.5943, 2.1027, 1.6166, 1.1359, 1.0000, 1.0000, 1.0000,
         1.0000, 1.0000, 1.0000, 1.0000, 1.0000, 1.0000, 1.0000};
 
-    const double *table = mstar_mill;
-    if(fabs(run_params->Omega - 0.3089) < 0.01) {
-        table = mstar_uchuu;
-    }
+    const double *table = use_planck15_tables(run_params) ? mstar_uchuu : mstar_mill;
 
     double zz = z;
     if(zz < mstar_table_z[0]) zz = mstar_table_z[0];
@@ -141,9 +170,10 @@ double interpolate_clustering_mass(const double z, const struct params *run_para
 double interpolate_concentration_ishiyama21(const double logM, const double z, const struct params *run_params)
 {
     // Ishiyama+21 concentration-mass lookup table (mdef=200c, halo_sample=all, c_type=fit)
-    // Two tables available, auto-selected by Omega:
-    //   Omega < 0.28 -> Millennium (WMAP1): H0=73, Om=0.25, sigma8=0.9, ns=1.0
-    //   Omega >= 0.28 -> Uchuu (Planck15):  H0=67.74, Om=0.3089, sigma8=0.8159, ns=0.9667
+    // Two tables available, selected by Omega (use_planck15_tables):
+    //   |Omega - 0.3089| < 0.01 -> Uchuu (Planck15): H0=67.74, Om=0.3089, sigma8=0.8159, ns=0.9667
+    //   otherwise               -> Millennium (WMAP1): H0=73, Om=0.25, sigma8=0.9, ns=1.0
+    //                              (with a warning if Omega is not within 0.01 of 0.25)
     // Both tables share the same mass/redshift grid.
     #define CM_TABLE_N_MASS 41
     #define CM_TABLE_N_Z 31
@@ -238,11 +268,7 @@ double interpolate_concentration_ishiyama21(const double logM, const double z, c
         {5.566, 7.620, 10.299, 13.401, 16.798, 20.412, 24.200, 28.127, 32.169, 36.309, 40.535, 44.837, 49.212, 53.648, 58.141, 62.689, 67.290, 71.935, 76.621, 81.346, 86.110, 90.911, 95.744, 100.605, 105.494, 110.412, 115.357, 120.331, 125.330, 130.350, 135.393}
     };
 
-    // Auto-select table based on Omega (Uchuu=0.3089; default to Millennium/WMAP1)
-    const double (*table)[CM_TABLE_N_Z] = cm_table;
-    if(fabs(run_params->Omega - 0.3089) < 0.01) {
-        table = cm_uchuu_table;
-    }
+    const double (*table)[CM_TABLE_N_Z] = use_planck15_tables(run_params) ? cm_uchuu_table : cm_table;
 
     // Bilinear interpolation of the Ishiyama+21 c-M table
     // Clamp to table boundaries

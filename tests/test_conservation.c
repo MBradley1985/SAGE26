@@ -488,6 +488,40 @@ void test_performance_regression() {
     printf("  ℹ Performance: 10k feedback updates completed in %.3f ms\n", elapsed_ms);
 }
 
+/* The clamp compares two float products; allow float round-off. */
+static const double H1_CLAMP_TOL = 1e-6;
+
+void test_h1_clamped_without_h2_tracking() {
+    /*
+     * Asserts: after star formation, H1gas <= 0.74 * ColdGas also for an
+     *          SF prescription that does not track H2 (SFprescription 0).
+     *
+     * Setup: H1gas set from the pre-SF cold gas (as starformation_and_feedback
+     *        does for every prescription), then 0.5 of stars formed.
+     *
+     * Physical reason: atomic hydrogen is part of the cold gas, so it cannot
+     *        exceed the hydrogen left after star formation.
+     */
+    BEGIN_TEST("Star formation: H1gas clamped for a non-H2 prescription");
+
+    struct GALAXY gal;
+    memset(&gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.RecycleFraction = 0.43;
+    run_params.SFprescription = 0;
+
+    gal.ColdGas = 1.0f;
+    gal.MetalsColdGas = 0.01f;
+    gal.H1gas = 0.74f;
+    gal.H2gas = 0.0f;
+
+    update_from_star_formation(0, 0.5, get_metallicity(gal.ColdGas, gal.MetalsColdGas), &gal, &run_params);
+
+    ASSERT_TRUE(gal.H1gas <= HYDROGEN_MASS_FRAC * gal.ColdGas * (1.0 + H1_CLAMP_TOL),
+                "H1gas does not exceed the remaining hydrogen");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Conservation Laws");
     
@@ -499,6 +533,7 @@ int main() {
     test_edge_cases();
     test_multi_timestep_evolution();
     test_performance_regression();
+    test_h1_clamped_without_h2_tracking();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

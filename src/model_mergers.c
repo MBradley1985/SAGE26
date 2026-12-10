@@ -610,7 +610,7 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
             galaxies[t].SFHMassBulge[snap] += galaxies[p].SFHMassDisk[snap] + galaxies[p].SFHMassBulge[snap];
         }
     }
-    if(run_params->SaveFullMH) {
+    if(run_params->SaveFullSFH && run_params->SaveFullMH) {
         for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
             galaxies[t].MHMetalsBulge[snap] += galaxies[p].MHMetalsDisk[snap] + galaxies[p].MHMetalsBulge[snap];
         }
@@ -897,6 +897,12 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
     const double recycled_stars = (1 - run_params->RecycleFraction) * stars;
     
     galaxies[merger_centralgal].BulgeMass += recycled_stars;
+    // The same increment went into StellarMass in update_from_star_formation(),
+    // so the bulge cannot exceed the stellar mass except by float rounding;
+    // clamp so that BulgeMass <= StellarMass always holds.
+    if(galaxies[merger_centralgal].BulgeMass > galaxies[merger_centralgal].StellarMass) {
+        galaxies[merger_centralgal].BulgeMass = galaxies[merger_centralgal].StellarMass;
+    }
     // Written as reservoir += (increment); locked_dust is 0 unless
     // DustySAGEMode = 2, so this matches the disk path's single update of
     // MetalsStellarMass in every default-configuration run.
@@ -968,13 +974,15 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
     // FFB galaxies: only the FFB star-formation path skips the instability
     // check, and mergers are meant to be able to trigger one.
     if(run_params->DiskInstabilityOn && mode == 0) {
-        if(mass_ratio < run_params->ThreshMajorMerger) {
+        if(mass_ratio <= run_params->ThreshMajorMerger) {
             check_disk_instability(merger_centralgal, centralgal, halonr, time, dt, step, galaxies, run_params);
         }
     }
 
     // formation of new metals - instantaneous recycling approximation - only SNII
-    if(galaxies[merger_centralgal].ColdGas > 1e-8 && mass_ratio < run_params->ThreshMajorMerger) {
+    // A merger is major when mass_ratio > ThreshMajorMerger (as in deal_with_galaxy_merger),
+    // so its complement, <=, marks a minor merger here.
+    if(galaxies[merger_centralgal].ColdGas > 1e-8 && mass_ratio <= run_params->ThreshMajorMerger) {
         // MINOR MERGER with sufficient cold gas: some metals stay in disk
         const double FracZleaveDiskVal = run_params->FracZleaveDisk * exp(-1.0 * galaxies[centralgal].Mvir / KD11_METAL_HALO_MASS);
         

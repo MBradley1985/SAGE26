@@ -329,13 +329,21 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
                     galaxies[ngal].Mvir = 0.0;
 
                     if(galaxies[ngal].MergTime > 999.0 || galaxies[ngal].Type == 0) {
-                        // here the galaxy has gone from type 0 to type 2 - merge it!
+                        // No merger clock: a central that lost its subhalo directly
+                        // (type 0 -> 2) merges at once.  (A Type 1 always has a
+                        // clock, since estimate_merging_time returns <= 998 or -1.)
                         galaxies[ngal].MergTime = 0.0;
+                    }
 
+                    if(galaxies[ngal].Type == 0) {
+                        // Remember the infall properties, as the satellite branch above
+                        // does when a central first becomes a satellite.  A Type 1 keeps
+                        // the values recorded at its infall.
                         galaxies[ngal].infallMvir = previousMvir;
                         galaxies[ngal].infallVvir = previousVvir;
                         galaxies[ngal].infallVmax = previousVmax;
                         galaxies[ngal].infallStellarMass = galaxies[ngal].StellarMass;
+                        galaxies[ngal].TimeOfInfall = halos[halonr].SnapNum;  // Track snapshot of infall
                     }
 
                     galaxies[ngal].Type = 2;
@@ -417,9 +425,14 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
      * dT, then move SnapNum to the snapshot being evolved to, so that every
      * routine reading redshift or snapshot-indexed arrays from SnapNum (FIRE
      * and DB06 redshift terms, the regime draw, the SFH bins) sees the current
-     * snapshot rather than lagging by one. */
+     * snapshot rather than lagging by one.
+     *
+     * A galaxy created at snapshot s carries SnapNum = s - 1 from init_galaxy,
+     * so its first interval runs from the previous snapshot.  A galaxy created
+     * at the first snapshot (s = 0) has no previous snapshot: it gets dT = 0
+     * and, below, no interval to evolve over. */
     for(int p = 0; p < ngal; p++) {
-        galaxies[p].dT = run_params->Age[galaxies[p].SnapNum] - halo_age;
+        galaxies[p].dT = (galaxies[p].SnapNum >= 0) ? run_params->Age[galaxies[p].SnapNum] - halo_age : 0.0;
         galaxies[p].SnapNum = halo_snapnum;
     }
 
@@ -472,6 +485,18 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
     }
     if(effective_steps > cap_steps) {
         effective_steps = cap_steps;
+    }
+
+    /* No interval to evolve over (a group created at the first snapshot, where
+     * every galaxy is new and has dT = 0): the infall, reionization and regime
+     * classification above still apply, so the infalling gas is added to the
+     * central at once, but cooling, star formation and feedback, black-hole
+     * growth, disk instability and mergers need a positive interval and do not
+     * run.  SubstepsUsed = 0 makes the writers fall back to STEPS for the (zero)
+     * SFR bins. */
+    if(deltaT_total <= 0.0) {
+        add_infall_to_hot(centralgal, infallingGas, galaxies, run_params);
+        effective_steps = 0;
     }
 
     /* Record the substep count on every galaxy in this halo. The Sfr* arrays accumulate one
@@ -628,8 +653,8 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
             continue;
         }
 
-        // Each galaxy accumulated its rates over its own interval
-        const double inv_deltaT = 1.0/galaxies[p].dT;
+        // Each galaxy accumulated its rates over its own interval (none when dT = 0)
+        const double inv_deltaT = (galaxies[p].dT > 0.0) ? 1.0/galaxies[p].dT : 0.0;
 
         galaxies[p].Cooling *= inv_deltaT;
         galaxies[p].Heating *= inv_deltaT;
