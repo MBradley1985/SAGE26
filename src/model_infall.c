@@ -61,8 +61,10 @@ static const double TVIR_VCHAR_COEFF = 36.0;
  *
  * Sums all baryonic mass in the FOF group, then computes infallingMass as
  * Omega_b/Omega * Mvir - baryons_already_present, modulated by
- * do_reionization() for low-mass haloes.  Calls strip_from_satellite() for
- * each satellite, then add_infall_to_hot() for the central.
+ * do_reionization() for low-mass haloes.  Satellite ejected gas and ICS
+ * are moved to the central here; satellite stripping (strip_from_satellite)
+ * and the addition of the infall to the central (add_infall_to_hot) are
+ * called per substep from evolve_galaxies().
  * Returns the infalling mass (may be negative if the halo lost mass).
  */
 double infall_recipe(const int centralgal, const int ngal, const double Zcurr, struct GALAXY *galaxies, const struct params *run_params)
@@ -101,9 +103,11 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
             // if the satellite carried ICS it was a former group central
             if(galaxies[i].ICS > 0.0) {
                 // Ex-situ channel: this ICS was formed elsewhere (by disruption in
-                // the satellite's own halo) and is now being brought in.  Note this
-                // runs every snapshot for every satellite, so ICS that a progenitor
-                // group built in-situ is re-booked as accreted once it falls in.
+                // the satellite's own halo) and is now being brought in.  Each
+                // parcel is booked once, at the first snapshot after infall (the
+                // satellite's ICS is zeroed below and satellites never gain new
+                // ICS), so ICS that a progenitor group built in-situ is re-booked
+                // as accreted when its group falls in.
                 galaxies[centralgal].ICS_accrete += galaxies[i].ICS;
                 // Inherit the satellite's mass-weighted deposit-time accumulator
                 galaxies[centralgal].ICS_sum_mt += galaxies[i].ICS_sum_mt;
@@ -248,7 +252,16 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
 /*
  * strip_from_satellite -- remove excess gas from a satellite and donate it to
  * the central galaxy's hot/CGM reservoir.
- *  
+ *
+ * Called once per substep from evolve_galaxies().  The excess is the
+ * satellite's baryons above reionization_modifier * BaryonFrac * Mvir, and
+ * each call removes excess / nsteps from the satellite's hot-phase
+ * reservoir (CGMgas in Regime 0, HotGas in Regime 1; no fallback between
+ * them).  Because the excess is recomputed every substep at fixed Mvir, the
+ * fraction of the initial excess removed per snapshot is
+ * 1 - (1 - 1/nsteps)^nsteps, so the result depends on the substep count.
+ * Known limitation: this should be made substep-independent, and a
+ * ram-pressure term is probably needed (docs/physics/infall.md).
  */
 
 void strip_from_satellite(const int centralgal, const int gal, const double Zcurr, const int nsteps,

@@ -34,7 +34,7 @@ struct HDF5_GALAXY_OUTPUT
 
     int64_t *TaskForestNr;   /* cpu-local forest number; internal bookkeeping, never written */
 
-    /* cumulative star formation history - tracks stellar mass formed at each snapshot (controlled by SaveFullSFH) */
+    /* per-snapshot star formation history - stellar mass formed in the interval ending at each snapshot (controlled by SaveFullSFH) */
     float *SFHMassDisk;      /* Shape: [ngalaxies, SimMaxSnaps] - mass formed in disk at each snapshot */
     float *SFHMassBulge;     /* Shape: [ngalaxies, SimMaxSnaps] - mass formed in bulge at each snapshot */
 

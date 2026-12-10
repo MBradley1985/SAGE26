@@ -324,18 +324,18 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
 
         }
         
-        // Conditionally create 2D datasets for cumulative SFH if SaveFullSFH is enabled
+        // Conditionally create 2D datasets for per-snapshot SFH if SaveFullSFH is enabled
         if(run_params->SaveFullSFH) {
             herr_t sfh_status;  // Use different name to avoid shadowing macro's 'status'
             
-            // Create 2D datasets for cumulative SFH (stellar mass formed at each snapshot)
+            // Create 2D datasets for per-snapshot SFH (stellar mass formed at each snapshot)
             // and, with SaveFullMH, the metal mass in those stars
             const char *cum_sfh_names[4] = {"SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge"};
             const char *cum_sfh_descriptions[4] = {
-                "Cumulative star formation history - stellar mass formed in disk at each snapshot (10^10 Msun/h)",
-                "Cumulative star formation history - stellar mass formed in bulge (starbursts) at each snapshot (10^10 Msun/h)",
-                "Metallicity history - metal mass in stars formed in disk at each snapshot (10^10 Msun/h)",
-                "Metallicity history - metal mass in stars formed in bulge (starbursts) at each snapshot (10^10 Msun/h)"
+                "Star formation history - stellar mass formed in the disk during the interval ending at each snapshot (one bin per snapshot, not cumulative) (10^10 Msun/h)",
+                "Star formation history - stellar mass formed in the bulge (starbursts) during the interval ending at each snapshot (one bin per snapshot, not cumulative) (10^10 Msun/h)",
+                "Metallicity history - metal mass in the disk stars formed during the interval ending at each snapshot (10^10 Msun/h)",
+                "Metallicity history - metal mass in the bulge stars formed during the interval ending at each snapshot (10^10 Msun/h)"
             };
             const char *cum_sfh_units[4] = {"10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h"};
             const int num_cum_datasets = run_params->SaveFullMH ? 4 : 2;
@@ -350,20 +350,20 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                 
                 hid_t prop_cum = H5Pcreate(H5P_DATASET_CREATE);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(prop_cum, (int32_t) prop_cum,
-                                                "Could not create property list for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not create property list for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 sfh_status = H5Pset_chunk(prop_cum, 2, chunk_dims_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Could not set chunking for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not set chunking for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 hid_t dataspace_cum = H5Screate_simple(2, dims_cum, maxdims_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(dataspace_cum, (int32_t) dataspace_cum,
-                                                "Could not create dataspace for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not create dataspace for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 hid_t dataset_cum = H5Dcreate2(file_id, full_field_name, H5T_NATIVE_FLOAT, dataspace_cum,
                                                H5P_DEFAULT, prop_cum, H5P_DEFAULT);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(dataset_cum, (int32_t) dataset_cum,
-                                                "Could not create cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not create per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 // Set metadata attributes. The attribute datatype is MAX_STRING_LEN
                 // wide and H5Awrite reads that many bytes from the source, so the
@@ -380,15 +380,15 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                 
                 sfh_status = H5Dclose(dataset_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Failed to close cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Failed to close per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 sfh_status = H5Pclose(prop_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Failed to close property list for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Failed to close property list for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 sfh_status = H5Sclose(dataspace_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Failed to close dataspace for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Failed to close dataspace for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
             }
         }
     }
@@ -424,9 +424,9 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
 #undef SAGE_FIELD_MALLOC
         MALLOC_GALAXY_OUTPUT_INNER_ARRAY(snap_idx, TaskForestNr);
         
-        /* Conditionally allocate cumulative SFH arrays if SaveFullSFH is enabled */
+        /* Conditionally allocate per-snapshot SFH arrays if SaveFullSFH is enabled */
         if(run_params->SaveFullSFH) {
-            /* Allocate memory for cumulative SFH - SimMaxSnaps elements per galaxy */
+            /* Allocate memory for per-snapshot SFH - SimMaxSnaps elements per galaxy */
             save_info->buffer_output_gals[snap_idx].SFHMassDisk = malloc(save_info->buffer_size * run_params->SimMaxSnaps * sizeof(float));
             save_info->buffer_output_gals[snap_idx].SFHMassBulge = malloc(save_info->buffer_size * run_params->SimMaxSnaps * sizeof(float));
             
@@ -1011,9 +1011,9 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
     save_info->buffer_output_gals[output_snap_idx].SfrDiskZ[gals_in_buffer] = tmp_SfrDiskZ;
     save_info->buffer_output_gals[output_snap_idx].SfrBulgeZ[gals_in_buffer] = tmp_SfrBulgeZ;
     
-    // Conditionally save cumulative SFH arrays if SaveFullSFH is enabled
+    // Conditionally save per-snapshot SFH arrays if SaveFullSFH is enabled
     if(run_params->SaveFullSFH) {
-        // Save cumulative star formation history (stellar mass formed at each snapshot)
+        // Copy the per-snapshot SFH bins (stellar mass formed in the interval ending at each snapshot)
         for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             const int idx = gals_in_buffer * run_params->SimMaxSnaps + snap;  // Index into flattened 2D array
             save_info->buffer_output_gals[output_snap_idx].SFHMassDisk[idx] = g->SFHMassDisk[snap];
@@ -1246,9 +1246,9 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
 #undef SAGE_FIELD_WRITE
 
 
-    // Conditionally write cumulative SFH datasets if SaveFullSFH is enabled
+    // Conditionally write per-snapshot SFH datasets if SaveFullSFH is enabled
     if(run_params->SaveFullSFH) {
-        // Write cumulative SFH datasets (SFHMassDisk, SFHMassBulge) and, with
+        // Write per-snapshot SFH datasets (SFHMassDisk, SFHMassBulge) and, with
         // SaveFullMH, the metallicity histories (MHMetalsDisk, MHMetalsBulge)
         const char *cum_sfh_field_names[4] = {"SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge"};
         float *cum_sfh_data_ptrs[4] = {
@@ -1267,7 +1267,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
             // Open dataset
             hid_t dataset_cum = H5Dopen2(save_info->file_id, full_field_name, H5P_DEFAULT);
             CHECK_STATUS_AND_RETURN_ON_FAIL(dataset_cum, (int32_t) dataset_cum,
-                                            "Could not open cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not open per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Get current dimensions
             hid_t space_cum = H5Dget_space(dataset_cum);
@@ -1279,7 +1279,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
             hsize_t new_dims_cum[2] = {current_dims_cum[0] + num_to_write, (hsize_t)run_params->SimMaxSnaps};
             status = H5Dset_extent(dataset_cum, new_dims_cum);
             CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
-                                            "Could not extend cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not extend per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Select hyperslab in file space
             hid_t filespace_cum = H5Dget_space(dataset_cum);
@@ -1287,17 +1287,17 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
             hsize_t count_cum[2] = {(hsize_t)num_to_write, (hsize_t)run_params->SimMaxSnaps};
             status = H5Sselect_hyperslab(filespace_cum, H5S_SELECT_SET, offset_cum, NULL, count_cum, NULL);
             CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
-                                            "Could not select hyperslab for cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not select hyperslab for per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Create memory space
             hid_t memspace_cum = H5Screate_simple(2, count_cum, NULL);
             CHECK_STATUS_AND_RETURN_ON_FAIL(memspace_cum, (int32_t) memspace_cum,
-                                            "Could not create memspace for cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not create memspace for per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Write data
             status = H5Dwrite(dataset_cum, H5T_NATIVE_FLOAT, memspace_cum, filespace_cum, H5P_DEFAULT, cum_sfh_data_ptrs[cum_idx]);
             CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
-                                            "Could not write cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not write per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Cleanup
             H5Sclose(memspace_cum);

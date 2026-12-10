@@ -102,10 +102,11 @@ velocity-thresholded recipe scaled by `ReIncorporationFactor`:
 reincorporated = (Vvir / Vcrit - 1) * EjectedMass * dt / t_dyn
 ```
 
-where `t_dyn = Rvir / Vvir` and `Vcrit = 354.26 km/s * ReIncorporationFactor`.
+where `t_dyn = Rvir / Vvir` and `Vcrit = 354.53 km/s * ReIncorporationFactor`.
 The constant is `V_SN/sqrt(2)`, the halo virial velocity at which the escape
-velocity `sqrt(2)*Vvir` matches the supernova ejecta velocity `V_SN = 501 km/s`
-(Paper I eq. 11). An earlier version used `V_SN = 630 km/s`, giving `445.48`;
+velocity `sqrt(2)*Vvir` matches the supernova ejecta velocity
+`V_SN = sqrt(eta_SN * E_SN) = 501.38 km/s` (Paper I eq. 11, which quotes it
+as 501 km/s). An earlier version used `V_SN = 630 km/s`, giving `445.48`;
 `ReIncorporationFactor` was `0.15` against that constant and is `0.19` against
 this one, which preserves the effective threshold to better than 1%.
 The function only fires when `Vvir > Vcrit`, so low-mass halos do not
@@ -119,21 +120,31 @@ and is routed by regime: `CGMgas` if Regime 0, `HotGas` if Regime 1
 ## `strip_from_satellite()` -- satellite hot-gas stripping
 
 For Type 1 satellites (those with their own dark matter subhalo) the
-function transfers excess hot-phase gas from the satellite to the central,
-once per snapshot, outside the substep loop. The "excess" is the
-satellite's current baryons above `BaryonFrac * Mvir_sat *
-reionization_modifier`. The stripped fraction is analytic --
-`1 - exp(-dT/t_strip)`, where `t_strip = Rvir/Vvir` is the host dynamical
-time -- so it is exactly the physical (cadence- and substep-invariant)
-amount: no dependence on the adaptive substep count or on how the interval
-is split into snapshots.
+function transfers excess hot-phase gas from the satellite to the central.
+It is called from `evolve_galaxies()` once per substep, as in the original
+SAGE. The "excess" is the satellite's current baryons (stars, cold, hot and
+CGM gas, ejected mass, black hole and ICS) above `BaryonFrac * Mvir_sat *
+reionization_modifier`, and each call removes `excess / N`, where `N` is
+the number of substeps in the snapshot interval.
 
-For CGM-regime satellites the bulk transfer has already happened in
-`infall_recipe()` (CGMgas was zeroed and merged into the central's
-reservoir). If the satellite's `CGMgas` is empty but `HotGas` remains
--- typical of a satellite that crossed the M_shock threshold during its
-lifetime -- the function falls back to stripping `HotGas` so that residual
-hot gas is not stranded.
+Because the excess is recomputed from the reduced baryons on every
+substep while `Mvir_sat` is fixed over the interval, the fraction of the
+initial excess removed per snapshot is `1 - (1 - 1/N)^N`: 100% for
+`N = 1`, 75% for `N = 2`, and about 63% (`1 - 1/e`) for large `N`. The
+amount stripped therefore depends on the substep count (see
+[`SATELLITE_STRIPPING_FINDINGS.md`](../developer/SATELLITE_STRIPPING_FINDINGS.md)).
+
+The gas is taken from the reservoir the satellite holds its hot-phase gas
+in -- `CGMgas` for a Regime 0 satellite, `HotGas` for a Regime 1 satellite
+-- and given to the central's reservoir for the central's regime. There is
+no fallback between the two: a Regime 0 satellite's `HotGas` is never
+stripped, and a Regime 1 satellite's `CGMgas` is never stripped. With
+`CGMrecipeOn = 1` satellites keep their `CGMgas` across snapshots
+(`infall_recipe()` zeroes it only when the recipe is off).
+
+**Known limitation (open).** The stripping should be made independent of
+the substep count, and a ram-pressure stripping term is probably needed;
+neither is in the current code.
 
 Type 2 satellites (orphan satellites with no remaining subhalo) have no
 hot reservoir and are skipped.

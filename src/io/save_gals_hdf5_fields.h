@@ -113,13 +113,13 @@
       "km/s") \
     X(Spinx, Spinx, float, H5T_NATIVE_FLOAT, \
       "Halo spin in the x direction.", \
-      "Mpc * km/s") \
+      "(Mpc/h)(km/s)") \
     X(Spiny, Spiny, float, H5T_NATIVE_FLOAT, \
       "Halo spin in the y direction.", \
-      "Mpc * km/s") \
+      "(Mpc/h)(km/s)") \
     X(Spinz, Spinz, float, H5T_NATIVE_FLOAT, \
       "Halo spin in the z direction.", \
-      "Mpc * km/s") \
+      "(Mpc/h)(km/s)") \
     X(Len, Len, int32_t, H5T_NATIVE_INT, \
       "Number of particles in this galaxy's halo.", \
       "Unitless") \
@@ -142,7 +142,7 @@
       "Velocity dispersion for this galaxy's halo.", \
       "km/s") \
     X(ColdGas, ColdGas, float, H5T_NATIVE_FLOAT, \
-      "Mass of gas in the cold reseroivr.", \
+      "Mass of gas in the cold reservoir.", \
       "1.0e10 Msun/h") \
     X(StellarMass, StellarMass, float, H5T_NATIVE_FLOAT, \
       "Mass of stars.", \
@@ -154,7 +154,7 @@
       "Mass of gas in the hot reservoir.", \
       "1.0e10 Msun/h") \
     X(EjectedMass, EjectedMass, float, H5T_NATIVE_FLOAT, \
-      "Mass of gass in the ejected reseroivr.", \
+      "Mass of gas in the ejected reservoir.", \
       "1.0e10 Msun/h") \
     X(BlackHoleMass, BlackHoleMass, float, H5T_NATIVE_FLOAT, \
       "Mass of this galaxy's black hole.", \
@@ -163,7 +163,7 @@
       "Mass of intra-cluster stars.", \
       "1.0e10 Msun/h") \
     X(MetalsColdGas, MetalsColdGas, float, H5T_NATIVE_FLOAT, \
-      "Mass of metals in the cold reseroivr.", \
+      "Mass of metals in the cold reservoir.", \
       "1.0e10 Msun/h") \
     X(MetalsStellarMass, MetalsStellarMass, float, H5T_NATIVE_FLOAT, \
       "Mass of metals in stars.", \
@@ -175,7 +175,7 @@
       "Mass of metals in the hot reservoir.", \
       "1.0e10 Msun/h") \
     X(MetalsEjectedMass, MetalsEjectedMass, float, H5T_NATIVE_FLOAT, \
-      "Mass of metals in the ejected reseroivr.", \
+      "Mass of metals in the ejected reservoir.", \
       "1.0e10 Msun/h") \
     X(MetalsIntraClusterStars, MetalsICS, float, H5T_NATIVE_FLOAT, \
       "Mass of metals in intra-cluster stars.", \
@@ -226,11 +226,11 @@
       "Diagnostic: radio-mode accretion since the previous snapshot before the cap that limits the heating to the cooling (Bondi rate x RadioModeEfficiency, Eddington- and reservoir-limited). Not used by the model.", \
       "1.0e10 Msun/h") \
     X(TimeOfLastMajorMerger, TimeOfLastMajorMerger, float, H5T_NATIVE_FLOAT, \
-      "Time since this galaxy had a major merger.", \
-      "Myr") \
+      "Lookback time to z=0 of this galaxy's last major merger; negative if none.", \
+      "Myr/h") \
     X(TimeOfLastMinorMerger, TimeOfLastMinorMerger, float, H5T_NATIVE_FLOAT, \
-      "Time since this galaxy had a minor merger.", \
-      "Myr") \
+      "Lookback time to z=0 of this galaxy's last minor merger; negative if none.", \
+      "Myr/h") \
     X(TimeOfLastQuasarBurst, TimeOfLastQuasarBurst, float, H5T_NATIVE_FLOAT, \
       "Lookback time to z=0 of this galaxy's last quasar-mode accretion, from a merger or disk instability; negative if none.", \
       "Myr/h") \
@@ -307,7 +307,7 @@
       "Peak NFW gravitational acceleration of this galaxy's halo at this snapshot (Boylan-Kolchin 2025 FFB test).", \
       "(km/s)^2/(Mpc/h)") \
     X(r_heat, r_heat, float, H5T_NATIVE_FLOAT, \
-      "AGN radio-mode heating radius (ratchet, capped at Rvir in the CGM regime). Cooling is suppressed at r < r_heat.", \
+      "AGN radio-mode heating radius (ratchet; used in the hot regime only). Cooling is suppressed at r < r_heat.", \
       "Mpc/h")\
     X(CoolingRate, CoolingRate, float, H5T_NATIVE_FLOAT, \
       "Cooling rate of the CGM gas in the halo.", \

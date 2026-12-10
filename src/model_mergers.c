@@ -897,6 +897,9 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
     const double recycled_stars = (1 - run_params->RecycleFraction) * stars;
     
     galaxies[merger_centralgal].BulgeMass += recycled_stars;
+    // Written as reservoir += (increment); locked_dust is 0 unless
+    // DustySAGEMode = 2, so this matches the disk path's single update of
+    // MetalsStellarMass in every default-configuration run.
     galaxies[merger_centralgal].MetalsBulgeMass += metallicity * recycled_stars + locked_dust;
 
     // DarkSAGEMode: the burst's stars take the dispersion of the bulge they join; an empty bulge
@@ -961,7 +964,9 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
         if(galaxies[merger_centralgal].H1gas < 0.0) galaxies[merger_centralgal].H1gas = 0.0;
     }
 
-    // check for disk instability
+    // Check for disk instability after a minor merger.  This also runs for
+    // FFB galaxies: only the FFB star-formation path skips the instability
+    // check, and mergers are meant to be able to trigger one.
     if(run_params->DiskInstabilityOn && mode == 0) {
         if(mass_ratio < run_params->ThreshMajorMerger) {
             check_disk_instability(merger_centralgal, centralgal, halonr, time, dt, step, galaxies, run_params);

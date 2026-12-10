@@ -13,6 +13,11 @@
 > the *cadence-dependence of that scheme* therefore still applies to the current
 > code; the sections presenting the dynamical-time scheme as the default
 > describe a proposal, not the shipped behaviour.
+>
+> **Open item (2026-12-11):** the stripping is still the substep-count-dependent
+> scheme (per-snapshot fraction `1 - (1 - 1/N)^N`). It needs to be made
+> independent of the timestep, and a ram-pressure stripping term probably needs
+> to be added. See `docs/physics/infall.md`.
 **Context:** Follow-up to `DYNAMIC_TIMESTEP_CONVERGENCE.md`, which flagged that
 satellite stripping in stock SAGE is tied to the substep *count* rather than to
 elapsed time — a latent issue that becomes visible now that SAGE26 uses

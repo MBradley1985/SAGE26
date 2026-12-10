@@ -143,7 +143,7 @@ optional parameters take the listed default if omitted.
 
 | Parameter | Units | Default | Description |
 |-----------|-------|---------|-------------|
-| `ReIncorporationFactor` | dimensionless | `0.19` | Scales the reincorporation velocity threshold: `Vcrit = 354.26 km/s * ReIncorporationFactor`, so it is not a mass fraction despite the name. Reincorporation runs only where `Vvir > Vcrit`, at a rate `(Vvir/Vcrit - 1) * EjectedMass / t_dyn`. The `354.26 = V_SN/sqrt(2)` follows from `V_SN = 501 km/s` (Paper I eq. 11, from `eta_SN = 5e-3 Msun^-1` and `E_SN = 1e51 erg`). An earlier version used `V_SN = 630 km/s`, giving `445.48`, and `0.15` was fitted against that; `0.19` restores the same effective threshold (`445.48*0.15 = 66.8` vs `354.26*0.19 = 67.3 km/s`) with the correct `V_SN`. |
+| `ReIncorporationFactor` | dimensionless | `0.19` | Scales the reincorporation velocity threshold: `Vcrit = 354.53 km/s * ReIncorporationFactor`, so it is not a mass fraction despite the name. Reincorporation runs only where `Vvir > Vcrit`, at a rate `(Vvir/Vcrit - 1) * EjectedMass / t_dyn`. The `354.53 = V_SN/sqrt(2)` follows from `V_SN = sqrt(eta_SN * E_SN) = 501.38 km/s` with `eta_SN = 5e-3 Msun^-1` and `E_SN = 1e51 erg` (Paper I eq. 11, which quotes it as 501 km/s). An earlier version used `V_SN = 630 km/s`, giving `445.48`, and `0.15` was fitted against that; `0.19` restores the same effective threshold (`445.48*0.15 = 66.8` vs `354.53*0.19 = 67.4 km/s`) with the correct `V_SN`. |
 
 ### Cooling and cold streams
 

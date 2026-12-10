@@ -517,8 +517,10 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
             } else if(galaxies[p].Type == 1) {
                 // Satellites hand their baryon excess to the central once per
                 // substep, in the same place and on the same cadence as the
-                // original SAGE. strip_from_satellite divides by the substep
-                // count, so the per-snapshot fraction does not depend on it.
+                // original SAGE. strip_from_satellite removes excess / N per
+                // substep with the excess recomputed each time, so the
+                // per-snapshot fraction is 1 - (1 - 1/N)^N and does depend on
+                // the substep count N (see docs/physics/infall.md).
                 strip_from_satellite(centralgal, p, Zcurr, effective_steps, galaxies, run_params);
             }
 

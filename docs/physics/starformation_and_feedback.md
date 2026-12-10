@@ -155,8 +155,12 @@ in microUchuu, and by under 3 per cent above ~25 km/s. The peak-retained value
 is no longer written to the output catalogue, so feedback quantities cannot be
 paired against it directly.
 
-**Neither `eta_reheat` nor `reheated_mass` is capped directly.** What limits
-the reheating is the cold gas balance: if `stars + reheated_mass > ColdGas`
+**With `FIREmodeOn = 1`, `eta_reheat` is capped by `capped_eta_reheat()`**
+(`src/model_misc.h`), so that the reheating cost `0.5 * eta_reheat * Vvir^2`
+cannot exceed `MAX_SN_ENERGY_COUPLING` times the SN energy per unit stellar
+mass; the same cap is applied on the merger-burst path. With
+`FIREmodeOn = 0`, `eta_reheat = FeedbackReheatingEpsilon` is not capped.
+Beyond that, the reheating is limited by the cold gas balance: if `stars + reheated_mass > ColdGas`
 both are rescaled by `ColdGas / (stars + reheated_mass)`, so the stars formed
 in a substep cannot exceed `ColdGas / (1 + eta_reheat)`.  In practice this
 rescale fires in a few tenths of a per cent of star formation events and
@@ -220,6 +224,11 @@ standard `starformation_and_feedback()` path are:
    threshold, no mediation by molecular fraction in `ColdGas` modes.
 2. **No disk-instability check** after SF -- rapid burst SF is assumed
    to stabilise the disk.
+
+These differences apply to the FFB star-formation path only. A merger
+burst on an FFB galaxy goes through `collisional_starburst_recipe()` with
+the standard merger-burst feedback, and after a minor merger it runs
+`check_disk_instability()` as for any other galaxy. This is intended.
 
 Everything else still runs:
 

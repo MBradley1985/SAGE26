@@ -1608,7 +1608,9 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
                                        sfr_shape, dt, galaxies, run_params);
     }
 
-    // check for disk instability
+    // Check for disk instability.  This runs before this substep's metal
+    // yield is added to the cold gas below, so an instability burst sees the
+    // pre-yield gas metallicity.  The order is deliberate.
     if(run_params->DiskInstabilityOn) {
         check_disk_instability(p, centralgal, halonr, time, dt, step, galaxies, run_params);
     }
