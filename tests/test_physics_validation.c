@@ -285,6 +285,59 @@ void test_ffb_efficiency_bounds() {
     ASSERT_LESS_THAN(gal.StellarMass, 1.0, "Doesn't convert all gas to stars instantly");
 }
 
+/* Masses are floats of O(1); sums carry float round-off. */
+static const double FFB_BALANCE_TOL = 1e-6;
+
+void test_ffb_ejection_uses_reheated_mass_removed() {
+    /*
+     * Asserts: on the FFB path the SN ejection is computed from the reheated
+     *          mass actually removed from the cold gas, and the stars are
+     *          capped at ColdGas without being rescaled against the reheating.
+     *
+     * Setup: FFB galaxy (its own central, Regime-free: CGM recipe off), FIRE
+     *        on at z = 0 with Vvir = 60 km/s, so the FIRE scaling is 1 and
+     *        eta_reheat = FeedbackReheatingEpsilon = 1.5.  EtaSN * E_SN =
+     *        2 Vvir^2 and FeedbackEjectionEfficiency = 1, so the energy budget
+     *        lifts 2 x stars of gas in total.  ColdGas = 1 and a long substep
+     *        make the uncapped burst 10x the cold gas.
+     *
+     * Physical reason: stars = ColdGas = 1 (capped, not balanced); the burst
+     *        leaves R = 0.43 of cold gas, so reheated = min(1.5, 0.43) = 0.43;
+     *        ejected = 2 x 1 - 0.43 = 1.57.  Computing the lift cost from the
+     *        uncapped reheated mass (1.5 x 10) would leave no energy to eject.
+     */
+    BEGIN_TEST("FFB burst: ejection from the reheated mass actually removed");
+
+    struct GALAXY gal;
+    memset(&gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.EnhancedSFEfficiency = 1.0;
+    run_params.RecycleFraction = 0.43;
+    run_params.SupernovaRecipeOn = 1;
+    run_params.FIREmodeOn = 1;
+    run_params.FeedbackReheatingEpsilon = 1.5;
+    run_params.FeedbackEjectionEfficiency = 1.0;
+    run_params.EtaSNcode = 1.0;
+    run_params.EnergySNcode = 2.0 * 60.0 * 60.0;
+    run_params.Yield = 0.0;
+
+    gal.ColdGas = 1.0f;
+    gal.MetalsColdGas = 0.02f;
+    gal.HotGas = 5.0f;
+    gal.Vvir = 60.0f;
+    gal.Rvir = 0.05f;
+    gal.Mvir = 1.0f;
+    gal.DiskScaleRadius = 0.001f;
+    gal.FFBRegime = 1;
+
+    starformation_ffb(0, 0, 10.0, 0, &gal, &run_params);
+
+    ASSERT_CLOSE(1.0 - 0.43, gal.StellarMass, FFB_BALANCE_TOL, "Stars capped at ColdGas, not rescaled");
+    ASSERT_CLOSE(1.57, gal.EjectedMass, FFB_BALANCE_TOL, "Ejection uses the reheated mass removed");
+    ASSERT_CLOSE(5.0 + 0.43 - 1.57, gal.HotGas, FFB_BALANCE_TOL, "Hot gas gains the reheated, loses the ejected");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Physics Validation");
     
@@ -295,6 +348,7 @@ int main() {
     test_no_runaway_growth();
     test_quenching_in_massive_halos();
     test_ffb_efficiency_bounds();
+    test_ffb_ejection_uses_reheated_mass_removed();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

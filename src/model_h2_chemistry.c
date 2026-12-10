@@ -76,7 +76,7 @@ static float calculate_molecular_fraction_BR06_from_hstar(float gas_surface_dens
             effective_sigma_stars = 0.1;
         }
         const float v_g = 8.0;  // km/s, gas velocity dispersion (BR06)
-        // BR06 Equation (5) - stellar-dominated approximation:
+        // BR06 Equation (5):
         // P_ext/k = 272 * Sigma_gas * sqrt(Sigma_*) * v_g * h_*^(-0.5)
         pressure = 272.0 * gas_surface_density_msun_pc2 * sqrt(effective_sigma_stars) * v_g / sqrt(h_star_pc);
     }

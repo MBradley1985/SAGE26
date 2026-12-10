@@ -215,15 +215,21 @@ gas reservoirs the SN energy escapes the cloud before it can disrupt the
 burst, so the *star formation efficiency* reaches
 `epsilon_FFB ~ 0.2-1.0` instead of the usual few percent. The code still
 bookkeeps the resulting SN feedback; it just does not let feedback
-throttle the SFR.
+throttle the SFR. Unlike the main path, the stars and the reheated mass
+are not rescaled together against `ColdGas`: the stars are capped at
+`ColdGas`, the reheated mass is `eta_reheat` times the capped stars,
+limited to the cold gas the burst leaves behind, and the ejection is
+computed from that reheated mass.
 
-Specifically, the only differences between `starformation_ffb()` and the
+Specifically, the differences between `starformation_ffb()` and the
 standard `starformation_and_feedback()` path are:
 
 1. **SFR formula:** `epsilon_FFB * gas_for_sf / t_dyn` -- no cold-gas
    threshold, no mediation by molecular fraction in `ColdGas` modes.
 2. **No disk-instability check** after SF -- rapid burst SF is assumed
    to stabilise the disk.
+3. **No stars + reheated balance** -- the stars are capped at `ColdGas`
+   alone (see above), so the feedback does not reduce the stars formed.
 
 These differences apply to the FFB star-formation path only. A merger
 burst on an FFB galaxy goes through `collisional_starburst_recipe()` with

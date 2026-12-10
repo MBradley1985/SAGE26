@@ -1008,9 +1008,19 @@ XASSERT(reheated_mass >= 0.0, -1,
         "Error: Expected reheated gas-mass = %g to be >=0.0\n", reheated_mass);
 
 // No stars + reheated balance here: the burst is feedback-free, so the stars
-// are not limited by the reheated mass.  The caller clamps reheated_mass to
-// the cold gas left after the burst.
-if(stars > galaxies[p].ColdGas) stars = galaxies[p].ColdGas;
+// are capped at the cold gas but not rescaled against the reheated mass.
+// The reheated mass is formed from the capped stars and limited to the cold
+// gas the burst leaves behind, so the ejection below is computed from the
+// reheated mass that is actually removed (the caller's clamp then does
+// nothing).
+if(stars > galaxies[p].ColdGas) {
+    reheated_mass *= galaxies[p].ColdGas / stars;
+    stars = galaxies[p].ColdGas;
+}
+{
+    const double cold_left = galaxies[p].ColdGas - (1.0 - run_params->RecycleFraction) * stars;
+    if(reheated_mass > cold_left) reheated_mass = (cold_left > 0.0) ? cold_left : 0.0;
+}
 
 if(run_params->SupernovaRecipeOn == 1) {
     if(galaxies[p].Vvir > 0.0) {
