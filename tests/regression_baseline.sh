@@ -33,7 +33,7 @@ fi
 # release-time spot checks, not as the default sweep.
 #
 # Currently:
-#   - input/millennium.par   ~11s, 1.5 GB output, exercises classical cooling/SF/feedback.
+#   - input/millennium.par   ~11s, 0.3 GB output (8 snapshots), exercises classical cooling/SF/feedback.
 #
 # Available but not in the default sweep (too slow for per-commit use):
 #   - input/microuchuu.par   ~255s, 17 GB output. Exercises CGM + FFB + FIRE on
