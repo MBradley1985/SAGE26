@@ -508,6 +508,116 @@ void test_rheat_ratchet_hot() {
 }
 
 // ============================================================================
+// TEST 13: Diagnostic outputs of the cooling recipes
+// ============================================================================
+/* The diagnostics are float fields compared against double arithmetic. */
+static const double COOLING_DIAG_TOL = 1e-5;
+
+void test_cooling_rate_has_no_h() {
+    /*
+     * Asserts: CoolingRate is the cooled mass per unit time in Msun/Gyr with
+     *          no residual factor of h.
+     *
+     * Setup: a CGM-regime galaxy cooled over one substep with h = 0.5.
+     *
+     * Why: the code mass unit is 1e10 Msun/h and the code time unit is
+     *        UnitTime_in_s / h, so the h cancels in a rate; the expected value
+     *        is (cooled / dt) * 1e10 * SEC_PER_GIGAYEAR / UnitTime_in_s.  A
+     *        stray 1/h would make CoolingRate 2x too large at h = 0.5.
+     */
+    BEGIN_TEST("CoolingRate: Msun/Gyr with no factor of h");
+
+    struct GALAXY gal[1];
+    memset(gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.CGMrecipeOn = 1;
+    run_params.UnitTime_in_s = 3.08568e+16;
+    run_params.UnitDensity_in_cgs = 6.76991e-31;
+    run_params.Hubble_h = 0.5;
+    run_params.G = 43007.1;
+    gal[0].Regime = 0;
+    gal[0].CGMgas = 0.5;
+    gal[0].MetalsCGMgas = 0.005;
+    gal[0].Vvir = 150.0;
+    gal[0].Rvir = 0.15;
+    gal[0].Mvir = 0.078;
+
+    const double dt = 1.0e-4;
+    const double cooled = cooling_recipe_cgm(0, dt, gal, &run_params);
+    const double expected = (cooled / dt) * 1.0e10 * SEC_PER_GIGAYEAR / run_params.UnitTime_in_s;
+
+    ASSERT_TRUE(cooled > 0.0, "Setup: the galaxy cools");
+    ASSERT_CLOSE(1.0, gal[0].CoolingRate / expected, COOLING_DIAG_TOL, "CoolingRate carries no 1/h");
+}
+
+void test_rcool_reset_in_cgm_regime() {
+    /*
+     * Asserts: a CGM-regime galaxy reports RcoolToRvir = -1 after cooling.
+     *
+     * Setup: a Regime 0 galaxy with CGM gas and a stale RcoolToRvir = 0.5
+     *        left from an earlier hot-regime phase.
+     *
+     * Why: RcoolToRvir comes from the hot-halo path only; the CGM recipe has
+     *        no cooling radius, so the documented value is -1, not the stale
+     *        one.
+     */
+    BEGIN_TEST("RcoolToRvir: -1 for a CGM-regime galaxy");
+
+    struct GALAXY gal[1];
+    memset(gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.CGMrecipeOn = 1;
+    run_params.UnitTime_in_s = 3.08568e+16;
+    run_params.UnitDensity_in_cgs = 6.76991e-31;
+    run_params.Hubble_h = 0.7;
+    run_params.G = 43007.1;
+    gal[0].Regime = 0;
+    gal[0].CGMgas = 0.5;
+    gal[0].MetalsCGMgas = 0.005;
+    gal[0].Vvir = 150.0;
+    gal[0].Rvir = 0.15;
+    gal[0].Mvir = 0.078;
+    gal[0].RcoolToRvir = 0.5f;
+
+    cooling_recipe_regime_aware(0, 1.0e-4, gal, &run_params);
+
+    ASSERT_CLOSE(-1.0, gal[0].RcoolToRvir, COOLING_DIAG_TOL, "Stale RcoolToRvir replaced by -1");
+}
+
+void test_mdot_is_applied_rate() {
+    /*
+     * Asserts: mdot_cool + mdot_stream is the rate actually applied, after
+     *          the cap that limits the cooled mass to HotGas.
+     *
+     * Setup: a hot-regime galaxy with the CGM recipe on, no AGN, and a long
+     *        substep, so the uncapped rate would cool more than HotGas.
+     *
+     * Why: the stored rates are documented as the applied ones; the sum times
+     *        dt must equal the mass returned by cooling_recipe_hot (= HotGas
+     *        here, since the cap engages).
+     */
+    BEGIN_TEST("mdot_cool + mdot_stream: the applied, capped rate");
+
+    struct GALAXY gal[1];
+    struct params run_params;
+    setup_rheat_ratchet(&gal[0], &run_params);
+    run_params.AGNrecipeOn = 0;
+    run_params.CGMrecipeOn = 1;
+    run_params.MShockMsun = 6.0e11;
+    run_params.Omega = 0.25;
+    gal[0].Regime = 1;
+
+    const double dt = 10.0;
+    const double cooled = cooling_recipe_hot(0, dt, gal, &run_params);
+
+    ASSERT_CLOSE(gal[0].HotGas, cooled, COOLING_DIAG_TOL, "Setup: the cap engages (all HotGas cools)");
+    ASSERT_CLOSE(1.0, (gal[0].mdot_cool + gal[0].mdot_stream) * dt / cooled, COOLING_DIAG_TOL,
+                 "Stored rates times dt equal the cooled mass");
+}
+
+// ============================================================================
 // MAIN TEST RUNNER
 // ============================================================================
 int main(void) {
@@ -529,6 +639,9 @@ int main(void) {
     test_cooling_time_scaling();
     test_temperature_cooling_regulation();
     test_rheat_ratchet_hot();
+    test_cooling_rate_has_no_h();
+    test_rcool_reset_in_cgm_regime();
+    test_mdot_is_applied_rate();
 
     PRINT_TEST_SUMMARY();
     

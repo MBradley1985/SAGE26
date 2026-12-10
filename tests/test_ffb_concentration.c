@@ -245,6 +245,32 @@ void test_concentration_vmax_vvir_edge_cases()
     ASSERT_EQUAL_DOUBLE(0.0, c_sub, "c = 0 when Vmax/Vvir < 1 (unresolved)");
 }
 
+/* Bisection to 60 halvings of [2.16, 200]; the residual is round-off. */
+static const double NFW_ROOT_TOL = 1e-6;
+
+void test_concentration_vmax_vvir_near_unity()
+{
+    /*
+     * Asserts: for Vmax/Vvir just above 1 the inversion returns the root on
+     *          the rising branch of A c / mu(c), not the bracket end c = 1.
+     *
+     * Setup: Vmax/Vvir = 1.001, inside the range the old [1, 200] bracket
+     *        locked to c = 1.
+     *
+     * Why: A c / mu(c) has a minimum of 0.99997 at c = 2.1626, so every ratio
+     *        >= 1 has one root with c > 2.1626; the returned c must satisfy
+     *        A c / mu(c) = (Vmax/Vvir)^2.
+     */
+    BEGIN_TEST("Vmax/Vvir concentration: ratio just above 1");
+
+    const double ratio = 1.001;
+    const double c = concentration_from_vmax_vvir(ratio * 100.0, 100.0);
+    const double mu = log(1.0 + c) - c / (1.0 + c);
+
+    ASSERT_GREATER_THAN(c, 2.16, "Root lies on the rising branch");
+    ASSERT_CLOSE(ratio * ratio, 0.21621 * c / mu, NFW_ROOT_TOL, "Returned c solves the NFW relation");
+}
+
 /* ═══════════════════════════════════════════════════════════════════
  *  5.  Concentration selection (get_halo_concentration)
  * ═══════════════════════════════════════════════════════════════════ */
@@ -903,6 +929,7 @@ int main()
     test_concentration_vmax_vvir_known_values();
     test_concentration_vmax_vvir_monotonic();
     test_concentration_vmax_vvir_edge_cases();
+    test_concentration_vmax_vvir_near_unity();
 
     /* Concentration mode selection */
     test_concentration_off();

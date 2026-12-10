@@ -309,15 +309,19 @@ double interpolate_concentration_ishiyama21(const double logM, const double z, c
  * Infer NFW concentration from V_max / V_vir via bisection.
  *
  * Inverts (Vmax/Vvir)^2 = 0.2162 * c / mu(c) where mu(c) = ln(1+c) - c/(1+c).
- * Returns 0 when either velocity is non-positive or Vmax < Vvir.  The bisection
- * bracket [1, 200] is not checked, so the result is clamped to it: 1 <= Vmax/Vvir
- * < 1.058 returns c = 1, and Vmax/Vvir > 3.168 returns c = 200.
+ * The right-hand side is not monotonic: it falls from 1.119 at c = 1 to a
+ * minimum of 0.99997 at c = NFW_C_MIN = 2.1626 (where Vmax/Vvir = 1, i.e.
+ * the radius of peak circular velocity equals Rvir) and rises above it.  The
+ * bisection therefore brackets the rising branch [NFW_C_MIN, 200], on which
+ * every ratio >= 1 has exactly one root.  Returns 0 when either velocity is
+ * non-positive or Vmax < Vvir, and saturates at c = 200 for
+ * Vmax/Vvir > 3.168.
  */
 double concentration_from_vmax_vvir(const double Vmax, const double Vvir)
 {
     // Invert the NFW relation: (Vmax/Vvir)^2 = 0.2162 * c / mu(c)
     // where mu(c) = ln(1+c) - c/(1+c)
-    // Uses bisection since the RHS is monotonically increasing in c.
+    // Uses bisection on the branch c >= NFW_C_MIN, where the RHS increases with c.
 
     if(Vvir <= 0.0 || Vmax <= 0.0) return 0.0;
 
@@ -327,8 +331,9 @@ double concentration_from_vmax_vvir(const double Vmax, const double Vvir)
     // The constant 0.2162 = f(s_max)/s_max where s_max ~ 2.1626 is the
     // location of max V_circ for an NFW profile.
     const double A = 0.21621;  // f(2.1626)/2.1626
+    const double NFW_C_MIN = 2.1626;  // minimum of A*c/mu(c); Vmax/Vvir = 1 there
 
-    double c_lo = 1.0, c_hi = 200.0;
+    double c_lo = NFW_C_MIN, c_hi = 200.0;
 
     // Quick sanity: if ratio < 1 it's unphysical for NFW, return 0 (unresolved)
     if(ratio_sq < 1.0) return 0.0;

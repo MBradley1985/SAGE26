@@ -1218,8 +1218,10 @@ static void darksage_form_stars(const int p, const int centralgal, const double 
     }
     const double FracZleaveDiskVal = run_params->FracZleaveDisk * exp(-1.0 * galaxies[centralgal].Mvir / KD11_METAL_HALO_MASS);
 
-    galaxies[p].SfrDiskColdGas[step] = galaxies[p].ColdGas;
-    galaxies[p].SfrDiskColdGasMetals[step] = galaxies[p].MetalsColdGas;
+    // Accumulate (+=) per substep bin, as the merger burst does for the bulge,
+    // so SfrDiskZ is the gas-weighted metallicity of all samples in the bin.
+    galaxies[p].SfrDiskColdGas[step] += galaxies[p].ColdGas;
+    galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
 
     /* Step 1: star formation, reheating and yields in each annulus */
     double new_stars[N_BINS], new_stars_metals[N_BINS];
@@ -1571,8 +1573,10 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
 
     // update the star formation rate
     galaxies[p].SfrDisk[step] += stars / dt;
-    galaxies[p].SfrDiskColdGas[step] = galaxies[p].ColdGas;
-    galaxies[p].SfrDiskColdGasMetals[step] = galaxies[p].MetalsColdGas;
+    // Accumulate (+=) per substep bin, as the merger burst does for the bulge,
+    // so SfrDiskZ is the gas-weighted metallicity of all samples in the bin.
+    galaxies[p].SfrDiskColdGas[step] += galaxies[p].ColdGas;
+    galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
 
     // update for star formation
     metallicity = get_metallicity(galaxies[p].ColdGas, galaxies[p].MetalsColdGas);
@@ -1898,8 +1902,8 @@ void starformation_ffb(const int p, const int centralgal, const double dt, const
     // SFR TRACKING AND STAR FORMATION UPDATE
     // ========================================================================
     galaxies[p].SfrDisk[step] += stars / dt;
-    galaxies[p].SfrDiskColdGas[step]       = galaxies[p].ColdGas;
-    galaxies[p].SfrDiskColdGasMetals[step] = galaxies[p].MetalsColdGas;
+    galaxies[p].SfrDiskColdGas[step]       += galaxies[p].ColdGas;        /* accumulate, as the main path */
+    galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
 
     metallicity = get_metallicity(galaxies[p].ColdGas, galaxies[p].MetalsColdGas);
     const double locked_dust = update_from_star_formation(p, stars, metallicity, galaxies, run_params);

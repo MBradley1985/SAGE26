@@ -143,11 +143,24 @@ double cooling_recipe(const int gal, const double dt, struct GALAXY *galaxies, c
     }
 }
 
+/*
+ * cooling_rate_msun_per_gyr -- convert a mass cooled over dt (code units) to the
+ * CoolingRate diagnostic in Msun/Gyr.  The code mass unit is 1e10 Msun/h and
+ * the code time unit is UnitTime_in_s / h, so the factors of h cancel in the
+ * rate, as in the mdot_cool / mdot_stream conversion in the output writer.
+ */
+static float cooling_rate_msun_per_gyr(const double cooled, const double dt, const struct params *run_params)
+{
+    return (dt > 0.0) ? (float)((cooled / dt) * 1.0e10 * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s) : 0.0f;
+}
+
 double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params)
 {
     double coolingGas;
+    double uncapped_cooling = 0.0;   /* stream + quasi-static rate before the reservoir cap and AGN */
 
     galaxies[gal].tcool = 0.0f;
+    galaxies[gal].RcoolToRvir = -1.0f;   /* set below whenever the cooling radius is evaluated */
 
     if(galaxies[gal].HotGas > 0.0 && galaxies[gal].Vvir > 0.0) {
         const double tcool = galaxies[gal].Rvir / galaxies[gal].Vvir;
@@ -300,6 +313,7 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
             galaxies[gal].mdot_stream = cold_stream_cooling / dt;
             
             coolingGas = cold_stream_cooling + hot_halo_cooling;
+            uncapped_cooling = coolingGas;
         }
 
         if(coolingGas > galaxies[gal].HotGas) {
@@ -318,16 +332,21 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
         if (coolingGas > 0.0) {
             galaxies[gal].Cooling += 0.5 * coolingGas * galaxies[gal].Vvir * galaxies[gal].Vvir;
         }
+
+        // Store the stream and quasi-static rates as applied: scale both by the
+        // factor the reservoir cap and the AGN suppression applied to their sum.
+        if(uncapped_cooling > 0.0) {
+            const double applied = coolingGas / uncapped_cooling;
+            galaxies[gal].mdot_cool *= applied;
+            galaxies[gal].mdot_stream *= applied;
+        }
     } else {
         coolingGas = 0.0;
     }
 
     XASSERT(coolingGas >= 0.0, -1,
             "Error: Cooling gas mass = %g should be >= 0.0", coolingGas);
-        galaxies[gal].CoolingRate = (dt > 0.0)
-            ? (float)((coolingGas / dt) * 1.0e10 / run_params->Hubble_h
-                      * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s)
-            : 0.0f;
+    galaxies[gal].CoolingRate = cooling_rate_msun_per_gyr(coolingGas, dt, run_params);
     return coolingGas;
 }
 
@@ -335,7 +354,10 @@ double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxie
 {
     double coolingGas = 0.0;
 
-    if(galaxies[gal].CGMgas > 0.0 && galaxies[gal].Vvir > 0.0) {
+    // An orphan has Mvir = 0 (and so no free-fall time); guard it explicitly,
+    // as the hot recipe does, rather than letting tff become infinite.
+    if(galaxies[gal].CGMgas > 0.0 && galaxies[gal].Vvir > 0.0
+       && galaxies[gal].Mvir > 0.0 && galaxies[gal].Rvir > 0.0) {
         const double temp = VIRIAL_TEMP_COEFF * galaxies[gal].Vvir * galaxies[gal].Vvir;  // in Kelvin
 
         double logZ = -10.0;
@@ -394,10 +416,7 @@ double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxie
         }
     }
 
-    galaxies[gal].CoolingRate = (dt > 0.0)
-        ? (float)((coolingGas / dt) * 1.0e10 / run_params->Hubble_h
-                  * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s)
-        : 0.0f;
+    galaxies[gal].CoolingRate = cooling_rate_msun_per_gyr(coolingGas, dt, run_params);
 
     XASSERT(coolingGas >= 0.0, -1,
             "Error: Cooling gas mass = %g should be >= 0.0", coolingGas);
@@ -604,6 +623,10 @@ double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY
      * streams in haloes with HotGas == 0 at z < 1.1, where no gas was moving. */
     galaxies[gal].mdot_cool = 0.0;
     galaxies[gal].mdot_stream = 0.0;
+    /* RcoolToRvir comes from the hot-halo path only (cooling_recipe_hot sets
+     * it); the CGM recipe has no cooling radius, so reset it here and it stays
+     * -1 for Regime 0 galaxies and for hot-regime galaxies without hot gas. */
+    galaxies[gal].RcoolToRvir = -1.0f;
 
     if(galaxies[gal].Regime == 0) {
         // CGM REGIME: CGM physics dominates
@@ -678,10 +701,7 @@ double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY
     }
 
     double total_cooling = cgm_cooling + hot_cooling;
-    galaxies[gal].CoolingRate = (dt > 0.0)
-        ? (float)((total_cooling / dt) * 1.0e10 / run_params->Hubble_h
-                  * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s)
-        : 0.0f;
+    galaxies[gal].CoolingRate = cooling_rate_msun_per_gyr(total_cooling, dt, run_params);
     XASSERT(total_cooling >= 0.0, -1,
             "Error: Cooling gas mass = %g should be >= 0.0", total_cooling);
     return total_cooling;

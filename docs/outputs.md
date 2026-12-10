@@ -218,8 +218,8 @@ section below) and the unit actually written.
 |-------|-------|-------------|
 | `SfrDisk` | Msun / yr | Disk SFR averaged over the snapshot interval (mean over the STEPS sub-steps). |
 | `SfrBulge` | Msun / yr | Bulge SFR averaged over the snapshot interval (starburst component). |
-| `SfrDiskZ` | dimensionless | Mass-weighted metallicity of the star-forming disk gas (`MetalsColdGas / ColdGas` averaged over sub-steps). |
-| `SfrBulgeZ` | dimensionless | Mass-weighted metallicity of the star-forming bulge gas. Same caveat as `SfrDiskZ`. |
+| `SfrDiskZ` | dimensionless | Metallicity of the star-forming disk gas: within each substep bin the cold gas and its metals are summed over the samples in the bin (gas-weighted), and the bin metallicities are averaged. |
+| `SfrBulgeZ` | dimensionless | Metallicity of the star-forming bulge (burst) gas, formed the same way as `SfrDiskZ`. |
 | `OutflowRate` | Msun / yr | Cold-gas reheating rate (cold -> hot) integrated over the substep. |
 | `MassLoading` | dimensionless | SN mass-loading factor (outflow rate / SFR). |
 | `Cooling` | log10(erg / s) | log10 of cooling energy rate. Stored as 0.0 when no cooling occurred (i.e. zero, not "1 erg/s"). |
@@ -253,11 +253,11 @@ section below) and the unit actually written.
 | `Regime` | -- | CGM regime flag (see flag table above). |
 | `tcool` | Gyr/h | Meaning depends on regime. Regime 0: bulk cooling time of the Carr et al. (2023) `alpha = 1.4` CGM profile. Regime 1: the halo dynamical time `R_vir / V_vir`. |
 | `tff` | Gyr/h | Regime 0: halo free-fall time at the virial radius. Regime 1: set to **-1** as a sentinel -- the hot path has no CGM free-fall time. |
-| `CoolingRate` | Msun / Gyr | Cooled gas rate, `coolingGas / dt`, including the active regime's final suppression. On the regime-aware path this is the sum of both reservoirs' contributions. |
+| `CoolingRate` | Msun / Gyr | Rate at which gas cooled onto the galaxy in the last substep, `coolingGas / dt`, including the active regime's final suppression. On the regime-aware path this is the sum of both reservoirs' contributions. A last-substep value, not a snapshot average. |
 | `H2DepletionTime_Gyr` | Gyr | H2 depletion time from the K13 prescription. Set to -1 when not applicable. |
 | `RcoolToRvir` | dimensionless | Ratio of the cooling radius to the virial radius, from the hot-halo path only. **Uncapped**, so values > 1 occur and are physical (a corona cooling faster than it can be shock-heated). Set to **-1** when the cooling radius was never evaluated for this halo. |
-| `mdot_cool` | Msun / yr | Quasi-static hot-halo cooling rate, `(1 - f_stream)` share of the flow out of `HotGas`. Hot-regime path only. |
-| `mdot_stream` | Msun / yr | Dekel & Birnboim cold-stream accretion rate, `f_stream` share of the flow out of **`HotGas`** -- a hot-regime quantity, not a CGM one. Zero for Regime 0 galaxies. |
+| `mdot_cool` | Msun / yr | Quasi-static hot-halo cooling rate, the `(1 - f_stream)` share of the flow out of `HotGas`, in the last substep and after the reservoir cap and AGN suppression. Hot-regime path only. |
+| `mdot_stream` | Msun / yr | Dekel & Birnboim cold-stream accretion rate, the `f_stream` share of the flow out of **`HotGas`** -- a hot-regime quantity, not a CGM one -- in the last substep and after the reservoir cap and AGN suppression. Zero for Regime 0 galaxies. |
 | `r_heat` | Mpc / h | AGN heating radius; the monotonic ratchet that suppresses cooling by `(1 - r_heat / r_cool)`. Set by the hot-halo (Regime 1) radio mode only; it keeps its last value while a halo is in Regime 0. |
 
 A halo that has drained its `CGMgas` has `tcool`, `tff` and `RcoolToRvir`

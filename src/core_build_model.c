@@ -277,6 +277,10 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
                         galaxies[ngal].mergeType = 0;
                         galaxies[ngal].mergeIntoID = -1;
                         galaxies[ngal].MergTime = 999.9f;
+                        // Set the type first: a former satellite that has just become
+                        // the central must be treated as a central from here on
+                        // (the concentration below tests Type).
+                        galaxies[ngal].Type = 0;
 
                         // Compute and store halo concentration if enabled
                         if(run_params->ConcentrationOn > 0) {
@@ -300,8 +304,6 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
                                 for(int j = 0; j < 3; j++) galaxies[ngal].SpinHot[j] = (float)(halos[halonr].Spin[j] / spin_mag);
                             }
                         }
-
-                        galaxies[ngal].Type = 0;
                     } else {
                         // a satellite with subhalo
                         galaxies[ngal].mergeType = 0;

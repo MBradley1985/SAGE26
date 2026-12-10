@@ -187,10 +187,10 @@
       "Star formation rate within the bulge.", \
       "Msun/yr") \
     X(SfrDiskZ, SfrDiskZ, float, H5T_NATIVE_FLOAT, \
-      "Average metallicity of star-forming disk gas.", \
+      "Metallicity of the star-forming disk gas: gas-weighted within each substep bin, averaged over the bins.", \
       "Unitless") \
     X(SfrBulgeZ, SfrBulgeZ, float, H5T_NATIVE_FLOAT, \
-      "Average metallicity of star-forming bulge gas.", \
+      "Metallicity of the star-forming bulge (burst) gas: gas-weighted within each substep bin, averaged over the bins.", \
       "Unitless") \
     X(DiskRadius, DiskScaleRadius, float, H5T_NATIVE_FLOAT, \
       "Disk scale radius based on Mo, Shude & White (1998)", \
@@ -289,10 +289,10 @@
       "NFW halo concentration parameter, set by ConcentrationOn: 1 Ishiyama+21 c-M relation; 2 Vmax/Vvir; 3 Vmax/Vvir, infall values for satellites; 4 Dutton & Maccio 2014 with the Di Cintio et al. 2014 baryonic factor.", \
       "Unitless") \
     X(mdot_cool, mdot_cool, float, H5T_NATIVE_FLOAT, \
-      "Cooling rate of hot halo gas.", \
+      "Quasi-static cooling rate of the hot halo gas in the last substep, after the reservoir cap and AGN suppression (hot regime only).", \
       "Msun/yr") \
     X(mdot_stream, mdot_stream, float, H5T_NATIVE_FLOAT, \
-      "Cooling rate of cold streams.", \
+      "Cold-stream accretion rate from the hot halo gas in the last substep, after the reservoir cap and AGN suppression (hot regime only).", \
       "Msun/yr") \
     X(ICS_disrupt, ICS_disrupt, float, H5T_NATIVE_FLOAT, \
       "In-situ ICS: cumulative satellite stellar mass stripped directly into THIS halo's ICS reservoir. Channel of last transfer, not of origin -- all ICS originates in disruption, but a packet formed in a progenitor group is booked under ICS_accrete once that group falls in.", \
@@ -310,5 +310,5 @@
       "AGN radio-mode heating radius (ratchet; used in the hot regime only). Cooling is suppressed at r < r_heat.", \
       "Mpc/h")\
     X(CoolingRate, CoolingRate, float, H5T_NATIVE_FLOAT, \
-      "Cooling rate of the CGM gas in the halo.", \
+      "Total rate at which gas cooled onto the galaxy (hot halo plus CGM) in the last substep, after suppression.", \
       "Msun/Gyr")
