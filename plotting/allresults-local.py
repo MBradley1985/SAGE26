@@ -555,7 +555,7 @@ if __name__ == '__main__':
     xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
 
     centrals = np.where(Type[w] == 0)[0]
-    satellites = np.where(Type[w] == 1)[0]
+    satellites = np.where(Type[w] >= 1)[0]
 
     centrals_mass = mass[centrals]
     satellites_mass = mass[satellites]
@@ -1819,7 +1819,7 @@ if __name__ == '__main__':
             if i == len(levels) - 1:
                 ax.contourf(x_centers, y_centers, H_smooth, 
                         levels=[level, H_smooth.max()],
-                        colors=[color], alpha=alpha, label=label)
+                        colors=[color], alpha=alpha)
             else:
                 ax.contourf(x_centers, y_centers, H_smooth, 
                         levels=[level, levels[i+1] if i+1 < len(levels) else H_smooth.max()],
@@ -1828,6 +1828,9 @@ if __name__ == '__main__':
         # Add contour lines
         ax.contour(x_centers, y_centers, H_smooth, 
                 levels=levels, colors=color, linewidths=1.0, alpha=0.8)
+
+        # contourf takes no legend label, so add an empty proxy patch for the legend
+        ax.fill_between([], [], color=color, alpha=0.6, label=label)
 
     # Plot quiescent population (red) - clip above -11
     if len(mass_q) > 0:
@@ -1853,7 +1856,8 @@ if __name__ == '__main__':
     # plt.grid(True, alpha=0.3, linestyle=':', linewidth=0.5)
     plt.tight_layout()
 
-    plt.savefig(OutputDir + 'specific_star_formation_rate' + OutputFormat, dpi=150)
+    outputFile = OutputDir + 'specific_star_formation_rate' + OutputFormat
+    plt.savefig(outputFile, dpi=150)
     print('Saved file to', outputFile, '\n')
     plt.close()
 
@@ -1908,7 +1912,7 @@ if __name__ == '__main__':
     HaloAccretionRate = MdotCool + MdotStream
 
     w = np.where(
-        # (Type == 0) &
+        (Type == 0) &
         (SFR > 0.0) &
         (HaloAccretionRate > 0.0)
     )[0]
@@ -1954,18 +1958,19 @@ if __name__ == '__main__':
 
 #--------------------------------------------------------
 
-    # Plotting tcool/tff vs Mvir
+    # Plotting the cooling rate vs Mvir (centrals only)
 
     plt.figure()
     ax = plt.subplot(111)
 
-    tcool = read_hdf(file_list, Snapshot, 'CoolingRate')
+    tcool = read_hdf(file_list, Snapshot, 'CoolingRate')  # cooling rate (Msun/Gyr), not a time
+    GalType = read_hdf(file_list, Snapshot, 'Type')
     Mvir = read_hdf(file_list, Snapshot, 'Mvir') *1.0e10 / Hubble_h # Convert to solar masses
     Rvir = read_hdf(file_list, Snapshot, 'Rvir')
     Regime = read_hdf(file_list, Snapshot, 'Regime')
 
     # Cooled gas rate vs Mvir
-    w = np.where((Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
+    w = np.where((GalType == 0) & (Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
 
     Rvir = Rvir[w]
     log_Mvir = np.log10(Mvir)[w]
@@ -2016,7 +2021,8 @@ if __name__ == '__main__':
     # ax.set_xlim(10.0, 12.0)
     # ax.set_ylim(0.0, 40.0)
 
-    plt.savefig(OutputDir + 'tcool_vs_mvir' + OutputFormat, dpi=150)
+    outputFile = OutputDir + 'cooling_rate_vs_mvir' + OutputFormat
+    plt.savefig(outputFile, dpi=150)
     print('Saved file to', outputFile, '\n')
     plt.close()
 
@@ -2034,7 +2040,7 @@ if __name__ == '__main__':
     log_Mvir = Mvir
     log_CGM = CGMgas
 
-    CGM_fraction = np.log10(CGMgas / Mvir) * 0.17  # Normalize by cosmic baryon fraction
+    CGM_fraction = np.log10(CGMgas / (0.17 * Mvir))  # CGM mass in units of the cosmic baryon share of Mvir
 
     print('  CGM fraction vs Mvir sample stats:')
     print(f'    CGM fraction: {CGM_fraction.min():.4f} to {CGM_fraction.max():.4f}')
@@ -2042,7 +2048,7 @@ if __name__ == '__main__':
     plt.scatter(np.log10(Mvir), CGM_fraction, s=2, alpha=0.5, rasterized=True)
 
     ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ (M_{\odot})$')
-    ax.set_ylabel(r'$\mathrm{CGM\ Fraction}$')
+    ax.set_ylabel(r'$\log_{10}\ M_{\rm CGM} / (f_{\rm b} M_{\rm vir})$')
     ax.set_xlim(10.0, 12.0)
     ax.set_ylim(-2.5, 0.0)
     # ax.set_xscale('log')
@@ -2050,7 +2056,8 @@ if __name__ == '__main__':
 
     # ax.set_xlim(1.0e10, 1.0e12)
 
-    plt.savefig(OutputDir + 'cgm_fraction_vs_mvir' + OutputFormat, dpi=150)
+    outputFile = OutputDir + 'cgm_fraction_vs_mvir' + OutputFormat
+    plt.savefig(outputFile, dpi=150)
     print('Saved file to', outputFile, '\n')
     plt.close()
 
@@ -2129,7 +2136,8 @@ if __name__ == '__main__':
     ax.set_ylabel(r'$\mathrm{Ejection\ Efficiency}$')
     # ax.set_xlim(1.0, 3.0)
 
-    plt.savefig(OutputDir + 'ejection_efficiency_vs_vvir' + OutputFormat, dpi=150)
+    outputFile = OutputDir + 'ejection_efficiency_vs_vvir' + OutputFormat
+    plt.savefig(outputFile, dpi=150)
     print('Saved file to', outputFile, '\n')
 
 
@@ -2199,7 +2207,8 @@ if __name__ == '__main__':
     ax.set_yscale('log')
     ax.legend(loc='upper left', frameon=False, fontsize=11)
 
-    plt.savefig(OutputDir + 'disk_radius_vs_stellar_mass' + OutputFormat, dpi=150)
+    outputFile = OutputDir + 'disk_radius_vs_stellar_mass' + OutputFormat
+    plt.savefig(outputFile, dpi=150)
     print('Saved file to', outputFile, '\n')
 
 #--------------------------------------------------------

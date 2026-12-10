@@ -3,6 +3,7 @@
 import h5py as h5
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
 import os
 import re
 import sys
@@ -362,7 +363,8 @@ if __name__ == '__main__':
         BulgeRadiusFull[snap] = read_hdf(file_list, Snapshot, 'BulgeRadius') / Hubble_h
         RvirFull[snap] = read_hdf(file_list, Snapshot, 'Rvir') / Hubble_h
         ConcentrationFull[snap] = read_hdf(file_list, Snapshot, 'Concentration')
-        MetallicityFull[snap] = read_hdf(file_list, Snapshot, 'MetalsStellarMass')
+        # Stellar metallicity Z = M_Z,* / M_* (both in the same code units, so h cancels)
+        MetallicityFull[snap] = read_hdf(file_list, Snapshot, 'MetalsStellarMass') / np.maximum(read_hdf(file_list, Snapshot, 'StellarMass'), 1e-30)
         RcoolToRvirFull[snap] = read_hdf(file_list, Snapshot, 'RcoolToRvir')
 
 # --------------------------------------------------------
@@ -1184,7 +1186,7 @@ if __name__ == '__main__':
             # Only plot where we have data
             valid = phi > 0
             if np.any(valid):
-                label = f'z = {actual_z:.1f} (SAGE)'
+                label = f'z = {actual_z:.1f} (SAGE26)'
                 ax.plot(bhmf_mass_centers[valid], phi[valid], 
                        color=colors_bhmf[i], linewidth=2, linestyle='-', label=label)
     
@@ -1304,7 +1306,7 @@ if __name__ == '__main__':
                     central_snapshots.append(cen_frac)
                     
                     # Satellites
-                    sat_mask = gtype == 1
+                    sat_mask = gtype >= 1  # orphans (Type 2) are satellites too
                     sat_frac = np.full(len(mass_centers), np.nan)
                     for j in range(len(mass_centers)):
                         mask = (masses >= mass_bins[j]) & (masses < mass_bins[j+1]) & sat_mask
@@ -1344,7 +1346,7 @@ if __name__ == '__main__':
         ax.plot(mass_centers[valid_sat], sat_frac_mean[valid_sat], color=colors[i], linestyle=':', linewidth=2, alpha=0.25)
 
     ax.set_xlim(8.0, 12.5)
-    ax.set_ylim(0, 0.8)
+    ax.set_ylim(0, 1.0)
     ax.set_xlabel(r'$\log_{10} M_* [M_\odot]$', fontsize=14)
     ax.set_ylabel('Quenched Fraction', fontsize=14)
     ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
@@ -1833,17 +1835,20 @@ if __name__ == '__main__':
         central_mean = np.mean(central_counts)
         satellite_mean = np.mean(satellite_counts)
         label = f'{z_min:.1f} < z < {z_max:.1f}'
-        ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i], label=label + ' (Centrals)')
-        ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5, label=label + ' (Satellites)')
+        ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i])
+        ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5)
 
     ax.set_xlim(-0.5, len(z_bins) - 0.5)
     ax.set_ylim(0, 1.1 * max(ax.get_ylim()))
     ax.set_xticks(range(len(z_bins)))
     ax.set_xticklabels([f'{z_min:.1f}-{z_max:.1f}' for z_min, z_max in z_bins], rotation=45, ha='right')
+    ax.set_xlabel('Redshift range', fontsize=14)
     ax.set_ylabel('Average Count', fontsize=14)
-    # leg = ax.legend(loc='upper left', fontsize=8, frameon=False, ncol=2)
-    # for text in leg.get_texts():
-    #     text.set_fontsize(8)
+    # Bar colour follows the redshift bin (labelled on the x axis); the key
+    # only distinguishes the solid central bars from the lighter satellite bars.
+    key = [Patch(facecolor='grey', label='Centrals (left bar)'),
+           Patch(facecolor='grey', alpha=0.5, label='Satellites (right bar)')]
+    ax.legend(handles=key, loc='upper right', fontsize=10, frameon=False)
 
     plt.tight_layout()
     outputFile = OutputDir + 'CentralSatelliteCounts' + OutputFormat
@@ -2014,17 +2019,20 @@ if __name__ == '__main__':
         central_mean = np.mean(quenched_central_counts)
         satellite_mean = np.mean(quenched_satellite_counts)
         label = f'{z_min:.1f} < z < {z_max:.1f}'
-        ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i], label=label + ' (Quenched Centrals)')
-        ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5, label=label + ' (Quenched Satellites)')
+        ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i])
+        ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5)
 
     ax.set_xlim(-0.5, len(z_bins) - 0.5)
     ax.set_ylim(0, 1.1 * max(ax.get_ylim()))
     ax.set_xticks(range(len(z_bins)))
     ax.set_xticklabels([f'{z_min:.1f}-{z_max:.1f}' for z_min, z_max in z_bins], rotation=45, ha='right')
+    ax.set_xlabel('Redshift range', fontsize=14)
     ax.set_ylabel('Average Count', fontsize=14)
-    # leg = ax.legend(loc='upper left', fontsize=8, frameon=False, ncol=2)
-    # for text in leg.get_texts():
-    #     text.set_fontsize(8)
+    # Bar colour follows the redshift bin (labelled on the x axis); the key
+    # only distinguishes the solid central bars from the lighter satellite bars.
+    key = [Patch(facecolor='grey', label='Quenched Centrals (left bar)'),
+           Patch(facecolor='grey', alpha=0.5, label='Quenched Satellites (right bar)')]
+    ax.legend(handles=key, loc='upper right', fontsize=10, frameon=False)
 
     plt.tight_layout()
     outputFile = OutputDir + 'QuenchedCentralSatelliteCounts' + OutputFormat

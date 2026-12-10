@@ -590,7 +590,7 @@ def local_baryonic_mass_function(models):
         xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
 
         centrals_mass = mass[Type[w] == 0]
-        satellites_mass = mass[Type[w] == 1]
+        satellites_mass = mass[Type[w] >= 1]
 
         mi = np.floor(min(centrals_mass)) - 2
         ma = np.floor(max(centrals_mass)) + 2
@@ -1804,20 +1804,21 @@ def local_sfr_vs_halo_accretion_rate(models):
     save_figure('sfr_vs_halo_accretion_rate', fig, dpi=150)
 
 
-def local_tcool_vs_mvir(models):
-    print('Plotting cooling rate vs Mvir')
+def local_cooling_rate_vs_mvir(models):
+    print('Plotting cooling rate vs Mvir (centrals)')
 
     fig, axes = model_panels(models, sharex=True, sharey=True)
 
     for ax, m in zip(axes, models):
         snap = m.local_snap
-        tcool = m.get(snap, 'CoolingRate')
+        tcool = m.get(snap, 'CoolingRate')  # cooling rate (Msun/Gyr), not a time
+        GalType = m.get(snap, 'Type')
         Mvir = m.get(snap, 'Mvir')
         Rvir = m.get(snap, 'Rvir')
         Regime = m.get(snap, 'Regime')
         Tvir = 35.9 * m.get(snap, 'Vvir')**2  # in Kelvin
 
-        w = np.where((Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
+        w = np.where((GalType == 0) & (Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
         log_Mvir = np.log10(Mvir[w])
         tcool = tcool[w]
         Regime = Regime[w]
@@ -1850,7 +1851,7 @@ def local_tcool_vs_mvir(models):
         ax.legend(frameon=False, markerscale=5)
 
     axes[0].set_ylabel(r'$\mathrm{Cooling\ rate}\ (M_{\odot}\ \mathrm{Gyr}^{-1})$')
-    save_figure('tcool_vs_mvir', fig, dpi=150)
+    save_figure('cooling_rate_vs_mvir', fig, dpi=150)
 
 
 def local_cgm_fraction_vs_mvir(models):
@@ -2080,7 +2081,7 @@ LOCAL_PLOTS_B = [
     local_ssfr_vs_stellar_mass,
     local_concentration_vs_mvir,
     local_sfr_vs_halo_accretion_rate,
-    local_tcool_vs_mvir,
+    local_cooling_rate_vs_mvir,
     local_cgm_fraction_vs_mvir,
     local_ejection_efficiency_vs_vvir,
     local_disk_radius_vs_stellar_mass,
