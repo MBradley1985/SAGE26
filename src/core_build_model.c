@@ -609,8 +609,12 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
 
                     int merger_centralgal = galaxies[p].Type==1 ? centralgal:galaxies[p].CentralGal;
 
+                    // If the orphan's host has itself merged earlier in this snapshot it is
+                    // no longer output, so the orphan goes to the FoF central instead.  (A
+                    // merged Type 1's CentralGal points to itself, so following CentralGal
+                    // again would not help; the Type 0 central never merges.)
                     if(galaxies[merger_centralgal].mergeType > 0) {
-                        merger_centralgal = galaxies[merger_centralgal].CentralGal;
+                        merger_centralgal = centralgal;
                     }
 
                     galaxies[p].mergeIntoID = *numgals + merger_centralgal;  // position in output
