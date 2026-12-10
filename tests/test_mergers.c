@@ -496,6 +496,41 @@ void test_quasar_wind_clears_hydrogen_phases() {
     ASSERT_EQUAL_FLOAT(0.0, gals[0].H1gas, "H1gas zeroed");
 }
 
+void test_satellite_disk_follows_premerger_morphology() {
+    /*
+     * Asserts: the satellite's disk stars join the instability bulge when the
+     *          central is disk-dominated before the merger, even if adding the
+     *          satellite's stars would make it bulge-dominated.
+     *
+     * Setup: central with disk fraction 0.55 (StellarMass 1.0, BulgeMass
+     *        0.45); satellite with 1.0 of stars, all in the disk.  After the
+     *        addition the central's disk fraction would be 0.275.
+     *
+     * Physical reason: deal_with_galaxy_merger places the burst with the
+     *        central's pre-merger morphology; one merger must use one
+     *        morphology, so the satellite's disk follows the same test.
+     */
+    BEGIN_TEST("Merger: satellite disk placed by the pre-merger morphology");
+
+    static struct GALAXY gals[2];
+    memset(gals, 0, sizeof(gals));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.BulgeSizeOn = 3;
+    run_params.Hubble_h = 0.73;
+
+    gals[0].StellarMass = 1.0f;
+    gals[0].BulgeMass = 0.45f;
+    gals[0].MergerBulgeMass = 0.45f;
+    gals[0].DiskScaleRadius = 0.005f;
+    gals[1].StellarMass = 1.0f;
+
+    add_galaxies_together(0, 1, gals, &run_params);
+
+    ASSERT_CLOSE(1.0, gals[0].InstabilityBulgeMass, MERGER_GAS_SUM_TOL, "Satellite disk joins the instability bulge");
+    ASSERT_CLOSE(0.45, gals[0].MergerBulgeMass, MERGER_GAS_SUM_TOL, "Merger bulge unchanged");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Galaxy Merger Physics");
 
@@ -510,6 +545,7 @@ int main() {
     test_merger_hot_gas_without_cgm_recipe();
     test_burst_at_major_threshold_is_minor();
     test_quasar_wind_clears_hydrogen_phases();
+    test_satellite_disk_follows_premerger_morphology();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

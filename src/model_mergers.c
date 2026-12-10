@@ -490,6 +490,13 @@ void quasar_mode_wind(const int gal, const double BHaccrete, struct GALAXY *gala
  */
 void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, const struct params *run_params)
 {
+    // The central's morphology before the satellite is added.  It decides
+    // which bulge the satellite's disk stars join below, and is the same test
+    // deal_with_galaxy_merger uses to place the burst, so one merger uses one
+    // morphology for both.
+    const int central_disk_dominated =
+        (galaxies[t].StellarMass - galaxies[t].BulgeMass > 0.5 * galaxies[t].StellarMass);
+
     if(run_params->DarkSAGEMode >= 1) {
         // Satellite gas joins the central's annuli by its orbital angular momentum (DarkSage
         // add_galaxies_together()); its stars all join a bulge below, so DiscStars are not added
@@ -578,15 +585,12 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
     galaxies[t].InstabilityBulgeMass += galaxies[p].InstabilityBulgeMass;
     galaxies[t].MergerBulgeMass += galaxies[p].MergerBulgeMass;
 
-    // The satellite's DISK mass (StellarMass - BulgeMass) becomes new bulge mass
-    // Track this based on the central's current morphology (Tonini+2016 logic)
+    // The satellite's DISK mass (StellarMass - BulgeMass) becomes new bulge mass,
+    // placed by the central's morphology before the merger (Tonini+2016 logic)
     const double satellite_disk_mass = galaxies[p].StellarMass - galaxies[p].BulgeMass;
 
     if(satellite_disk_mass > 0.0) {
-        const double disk_mass = galaxies[t].StellarMass - galaxies[t].BulgeMass;
-        const double disk_fraction = (galaxies[t].StellarMass > 0.0) ?
-                                     disk_mass / galaxies[t].StellarMass : 0.0;
-        if(disk_fraction > 0.5) {
+        if(central_disk_dominated) {
             // Disc-dominated: minor merger triggers instability
             galaxies[t].InstabilityBulgeMass += satellite_disk_mass;
             const double old_disk_radius = galaxies[t].DiskScaleRadius;
