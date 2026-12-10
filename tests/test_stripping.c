@@ -436,6 +436,47 @@ void test_stripping_converges_to_baryon_floor() {
     ASSERT_CLOSE(1.7, h_many, 0.05, "Converges onto the BF*Mvir floor");
 }
 
+/* Metal totals are sums of a few floats of O(0.1). */
+static const double STRIP_METAL_TOL = 1e-6;
+
+void test_stripping_conserves_metals_at_metallicity_cap() {
+    /*
+     * Asserts: stripping conserves metals even when the satellite's metals
+     *          exceed its gas, so that get_metallicity caps Z at 1.
+     *
+     * Setup: a hot-regime satellite with HotGas = 0.1, MetalsHotGas = 0.5 and
+     *        a large baryon excess, stripped in one substep.
+     *
+     * Physical reason: the central must receive exactly the metals the
+     *        satellite loses.  The debit is capped at the satellite's metals
+     *        and the gas at its hot gas; crediting strippedGas * Z instead
+     *        would give the central only 0.1 of the 0.5 removed.
+     */
+    BEGIN_TEST("Stripping conserves metals when Z is capped at 1");
+
+    struct GALAXY galaxies[2];
+    memset(galaxies, 0, sizeof(galaxies));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.CGMrecipeOn = 1;
+    run_params.BaryonFrac = 0.17;
+
+    galaxies[0].Regime = 1;
+    galaxies[0].HotGas = 10.0f;
+    galaxies[0].MetalsHotGas = 0.1f;
+    galaxies[1].Regime = 1;
+    galaxies[1].Mvir = 1.0f;
+    galaxies[1].HotGas = 0.1f;
+    galaxies[1].MetalsHotGas = 0.5f;
+    galaxies[1].StellarMass = 2.0f;
+    const double metals_before = galaxies[0].MetalsHotGas + galaxies[1].MetalsHotGas;
+
+    strip_from_satellite(0, 1, 0.0, 1, galaxies, &run_params);
+
+    ASSERT_CLOSE(metals_before, galaxies[0].MetalsHotGas + galaxies[1].MetalsHotGas, STRIP_METAL_TOL,
+                 "Metals conserved by stripping");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Satellite Gas Stripping");
 
@@ -449,6 +490,7 @@ int main() {
     test_stripping_timescale();
     test_stripping_removes_excess_over_nsteps();
     test_stripping_converges_to_baryon_floor();
+    test_stripping_conserves_metals_at_metallicity_cap();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

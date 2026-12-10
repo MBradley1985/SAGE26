@@ -617,6 +617,45 @@ void test_mdot_is_applied_rate() {
                  "Stored rates times dt equal the cooled mass");
 }
 
+void test_cooling_emptying_cgm_moves_all_metals() {
+    /*
+     * Asserts: when the regime-aware cooling empties the CGM, MetalsCGMgas is
+     *          exactly 0 and the metals arrive in the cold gas.
+     *
+     * Setup: a Regime 0 galaxy cooled over a long substep, so the cap moves
+     *        all of CGMgas; CGMgas = 0.3, MetalsCGMgas = 0.007, for which
+     *        (M_Z / M) * M differs from M_Z in the last bit.
+     *
+     * Physical reason: as in cool_gas_onto_galaxy, an emptied reservoir must
+     *        hand over all its metals; a residue of order 1e-18 would remain
+     *        otherwise.
+     */
+    BEGIN_TEST("Cooling that empties the CGM moves all its metals");
+
+    struct GALAXY gal[1];
+    memset(gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.CGMrecipeOn = 1;
+    run_params.UnitTime_in_s = 3.08568e+16;
+    run_params.UnitDensity_in_cgs = 6.76991e-31;
+    run_params.Hubble_h = 0.7;
+    run_params.G = 43007.1;
+    gal[0].Regime = 0;
+    gal[0].CGMgas = 0.3f;
+    gal[0].MetalsCGMgas = 0.007f;
+    gal[0].Vvir = 150.0;
+    gal[0].Rvir = 0.15;
+    gal[0].Mvir = 0.078;
+    const double metals_before = gal[0].MetalsCGMgas;
+
+    cooling_recipe_regime_aware(0, 100.0, gal, &run_params);
+
+    ASSERT_EQUAL_FLOAT(0.0, gal[0].CGMgas, "Setup: the CGM is emptied");
+    ASSERT_TRUE(gal[0].MetalsCGMgas == 0.0f, "No metals left in the empty CGM (exactly 0)");
+    ASSERT_CLOSE(metals_before, gal[0].MetalsColdGas, COOLING_DIAG_TOL, "Metals arrive in the cold gas");
+}
+
 // ============================================================================
 // MAIN TEST RUNNER
 // ============================================================================
@@ -642,6 +681,7 @@ int main(void) {
     test_cooling_rate_has_no_h();
     test_rcool_reset_in_cgm_regime();
     test_mdot_is_applied_rate();
+    test_cooling_emptying_cgm_moves_all_metals();
 
     PRINT_TEST_SUMMARY();
     

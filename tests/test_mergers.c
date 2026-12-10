@@ -463,6 +463,39 @@ void test_burst_at_major_threshold_is_minor() {
     ASSERT_CLOSE(0.0, gals[0].MetalsHotGas, BURST_METAL_TOL, "No yield leaves the disk at the threshold");
 }
 
+void test_quasar_wind_clears_hydrogen_phases() {
+    /*
+     * Asserts: a quasar wind that removes all the cold gas also zeroes H2gas
+     *          and H1gas, with DarkSAGEMode off.
+     *
+     * Setup: a galaxy with a small cold-gas reservoir and a large black-hole
+     *        accretion, so the wind energy exceeds the cold-gas binding energy.
+     *
+     * Physical reason: H2gas and H1gas are parts of ColdGas; with ColdGas = 0
+     *        they must be 0, or they reach the output non-zero.
+     */
+    BEGIN_TEST("Quasar wind: emptied cold gas leaves no H2 or HI");
+
+    static struct GALAXY gals[1];
+    memset(gals, 0, sizeof(gals));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.QuasarModeEfficiency = 0.005;
+    run_params.UnitVelocity_in_cm_per_s = 1.0e5;
+
+    gals[0].ColdGas = 0.01f;
+    gals[0].MetalsColdGas = 0.0002f;
+    gals[0].H2gas = 0.003f;
+    gals[0].H1gas = 0.004f;
+    gals[0].Vvir = 100.0f;
+
+    quasar_mode_wind(0, 0.01, gals, &run_params);
+
+    ASSERT_EQUAL_FLOAT(0.0, gals[0].ColdGas, "Setup: the wind removes the cold gas");
+    ASSERT_EQUAL_FLOAT(0.0, gals[0].H2gas, "H2gas zeroed");
+    ASSERT_EQUAL_FLOAT(0.0, gals[0].H1gas, "H1gas zeroed");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Galaxy Merger Physics");
 
@@ -476,6 +509,7 @@ int main() {
     test_merger_hot_into_cgm_regime_target();
     test_merger_hot_gas_without_cgm_recipe();
     test_burst_at_major_threshold_is_minor();
+    test_quasar_wind_clears_hydrogen_phases();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

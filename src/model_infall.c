@@ -306,12 +306,14 @@ void strip_from_satellite(const int centralgal, const int gal, const double Zcur
         *sat_gas    -= strippedGas;
         *sat_metals -= strippedGasMetals;
 
+        // Credit exactly the metals debited above (they differ from
+        // strippedGas * metallicity when the metallicity cap engages).
         if(give_to_cgm) {
             galaxies[centralgal].CGMgas       += strippedGas;
-            galaxies[centralgal].MetalsCGMgas += strippedGas * metallicity;
+            galaxies[centralgal].MetalsCGMgas += strippedGasMetals;
         } else {
             galaxies[centralgal].HotGas       += strippedGas;
-            galaxies[centralgal].MetalsHotGas += strippedGas * metallicity;
+            galaxies[centralgal].MetalsHotGas += strippedGasMetals;
         }
     }
 }

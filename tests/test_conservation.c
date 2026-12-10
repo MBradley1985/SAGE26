@@ -522,6 +522,45 @@ void test_h1_clamped_without_h2_tracking() {
                 "H1gas does not exceed the remaining hydrogen");
 }
 
+/* Metal totals are sums of a few floats of O(1e-2). */
+static const double METAL_SUM_TOL = 1e-6;
+
+void test_feedback_emptying_cold_gas_moves_all_metals() {
+    /*
+     * Asserts: when SN reheating takes all the remaining cold gas, all of its
+     *          metals leave too: MetalsColdGas is exactly 0 and the metals are
+     *          conserved.
+     *
+     * Setup: reheated_mass equal to ColdGas, with a metallicity argument that
+     *        differs slightly from MetalsColdGas / ColdGas (callers pass a
+     *        recomputed double quotient), CGM recipe off.
+     *
+     * Physical reason: an empty reservoir holds no metals.  Subtracting
+     *        metallicity * reheated_mass would leave a residue of either sign
+     *        (negative MetalsColdGas was seen in the v1.0.1 output).
+     */
+    BEGIN_TEST("Feedback that empties the cold gas moves all its metals");
+
+    struct GALAXY gal[2];
+    memset(gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.SupernovaRecipeOn = 1;
+
+    gal[0].ColdGas = 0.3f;
+    gal[0].MetalsColdGas = 0.007f;
+    gal[1].HotGas = 1.0f;
+    gal[1].MetalsHotGas = 0.02f;
+    const double metals_before = gal[0].MetalsColdGas + gal[1].MetalsHotGas;
+    const double metallicity = 1.0001 * gal[0].MetalsColdGas / gal[0].ColdGas;
+
+    update_from_feedback(0, 1, gal[0].ColdGas, 0.0, metallicity, gal, &run_params);
+
+    ASSERT_EQUAL_FLOAT(0.0, gal[0].ColdGas, "Cold gas emptied");
+    ASSERT_TRUE(gal[0].MetalsColdGas == 0.0f, "No metals left in the empty reservoir (exactly 0)");
+    ASSERT_CLOSE(metals_before, gal[0].MetalsColdGas + gal[1].MetalsHotGas, METAL_SUM_TOL, "Metals conserved");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Conservation Laws");
     
@@ -534,6 +573,7 @@ int main() {
     test_multi_timestep_evolution();
     test_performance_regression();
     test_h1_clamped_without_h2_tracking();
+    test_feedback_emptying_cold_gas_moves_all_metals();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

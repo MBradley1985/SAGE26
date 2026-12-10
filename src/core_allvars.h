@@ -123,7 +123,7 @@ struct GALAXY
     int32_t   mergeType;  /* 0=none; 1=minor merger; 2=major merger; 3=disk instability; 4=disrupt to ICS */
     int32_t   mergeIntoID;       /* GalaxyIndex of the merger target (output-array index before offset correction) */
     int32_t   mergeIntoSnapNum;  /* snapshot at which the merger is recorded */
-    float dT;                    /* total time interval for this snapshot step [code time units] */
+    double dT;                   /* total time interval for this snapshot step [code time units]; double so the substep arithmetic keeps the precision of Age[] */
 
     /* (sub)halo properties */
     float Pos[3];        /* comoving position, copied from the host halo [Mpc/h] */

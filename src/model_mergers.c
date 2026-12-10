@@ -420,11 +420,14 @@ void quasar_mode_wind(const int gal, const double BHaccrete, struct GALAXY *gala
                 galaxies[gal].DiscGasMetals[i] = galaxies[gal].DiscDust[i] = 0.0f;
                 galaxies[gal].DiscH2[i] = galaxies[gal].DiscHI[i] = 0.0f;
             }
-            galaxies[gal].H2gas = galaxies[gal].H1gas = 0.0f;
         }
 
+        // The wind removes all the cold gas, so its hydrogen phases go too
+        // (in every mode; otherwise they survive to output if this is the
+        // last substep).
         galaxies[gal].ColdGas = 0.0;
         galaxies[gal].MetalsColdGas = 0.0;
+        galaxies[gal].H2gas = galaxies[gal].H1gas = 0.0f;
     }
 
     // compare quasar wind and cold+hot/CGM gas energies and eject from appropriate reservoir

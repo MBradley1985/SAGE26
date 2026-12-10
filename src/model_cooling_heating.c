@@ -669,16 +669,19 @@ double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY
         if(cgm_cooling > galaxies[gal].CGMgas) {
             cgm_cooling = galaxies[gal].CGMgas;
         }
+        // Cooling that empties the reservoir moves all of its metals (as in
+        // cool_gas_onto_galaxy), leaving no round-off residue behind.
         const double metallicity = get_metallicity(galaxies[gal].CGMgas, galaxies[gal].MetalsCGMgas);
+        const double cgm_metals = (cgm_cooling >= galaxies[gal].CGMgas) ? galaxies[gal].MetalsCGMgas : metallicity * cgm_cooling;
         if(run_params->DarkSAGEMode >= 1) {
-            darksage_deposit_cooling(gal, cgm_cooling, metallicity * cgm_cooling,
+            darksage_deposit_cooling(gal, cgm_cooling, cgm_metals,
                                      dust_to_gas(galaxies[gal].CGMgas, galaxies[gal].CGMDust) * cgm_cooling, 0, galaxies, run_params);
         }
         dust_move(&galaxies[gal].CGMDust, galaxies[gal].CGMgas, cgm_cooling, &galaxies[gal].ColdDust);
         galaxies[gal].ColdGas += cgm_cooling;
-        galaxies[gal].MetalsColdGas += metallicity * cgm_cooling;
+        galaxies[gal].MetalsColdGas += cgm_metals;
         galaxies[gal].CGMgas -= cgm_cooling;
-        galaxies[gal].MetalsCGMgas -= metallicity * cgm_cooling;
+        galaxies[gal].MetalsCGMgas -= cgm_metals;
     }
 
     // Apply HotGas cooling (clamp to available HotGas after AGN heating)
@@ -687,17 +690,18 @@ double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY
             hot_cooling = galaxies[gal].HotGas;
         }
         const double metallicity = get_metallicity(galaxies[gal].HotGas, galaxies[gal].MetalsHotGas);
+        const double hot_metals = (hot_cooling >= galaxies[gal].HotGas) ? galaxies[gal].MetalsHotGas : metallicity * hot_cooling;
         if(run_params->DarkSAGEMode >= 1) {
-            darksage_deposit_cooling(gal, hot_cooling, metallicity * hot_cooling,
+            darksage_deposit_cooling(gal, hot_cooling, hot_metals,
                                      dust_to_gas(galaxies[gal].HotGas, galaxies[gal].HotDust) * hot_cooling,
                                      galaxies[gal].RcoolToRvir > 0.0f && galaxies[gal].RcoolToRvir < 1.0f,
                                      galaxies, run_params);
         }
         dust_move(&galaxies[gal].HotDust, galaxies[gal].HotGas, hot_cooling, &galaxies[gal].ColdDust);
         galaxies[gal].ColdGas += hot_cooling;
-        galaxies[gal].MetalsColdGas += metallicity * hot_cooling;
+        galaxies[gal].MetalsColdGas += hot_metals;
         galaxies[gal].HotGas -= hot_cooling;
-        galaxies[gal].MetalsHotGas -= metallicity * hot_cooling;
+        galaxies[gal].MetalsHotGas -= hot_metals;
     }
 
     double total_cooling = cgm_cooling + hot_cooling;

@@ -1809,13 +1809,24 @@ void update_from_feedback(const int p, const int centralgal, double reheated_mas
             reheated_mass, galaxies[p].ColdGas);
 
     if(run_params->SupernovaRecipeOn == 1) {
-        // Remove reheated mass from cold gas (same for all regimes)
+        // Remove reheated mass from cold gas (same for all regimes).  When the
+        // reheating takes all the remaining cold gas, all of its metals go with
+        // it: metallicity * reheated_mass would leave a round-off residue of
+        // either sign in an empty reservoir, so the metals moved are set to
+        // MetalsColdGas and the reheated gas carries their metallicity.
         const double reheated_dust = dust_move(&galaxies[p].ColdDust, galaxies[p].ColdGas, reheated_mass, NULL);
-        galaxies[p].ColdGas -= reheated_mass;
-        galaxies[p].MetalsColdGas -= metallicity * reheated_mass;
+        double reheated_metallicity = metallicity;
+        if(reheated_mass > 0.0 && reheated_mass >= galaxies[p].ColdGas) {
+            reheated_metallicity = galaxies[p].MetalsColdGas / reheated_mass;
+            galaxies[p].ColdGas = 0.0;
+            galaxies[p].MetalsColdGas = 0.0;
+        } else {
+            galaxies[p].ColdGas -= reheated_mass;
+            galaxies[p].MetalsColdGas -= metallicity * reheated_mass;
+        }
         clamp_phases_to_hydrogen(&galaxies[p]);  /* all prescriptions; see update_from_star_formation */
 
-        route_feedback_to_reservoirs(p, centralgal, reheated_mass, ejected_mass, metallicity, reheated_dust, galaxies, run_params);
+        route_feedback_to_reservoirs(p, centralgal, reheated_mass, ejected_mass, reheated_metallicity, reheated_dust, galaxies, run_params);
     }
 }
 
