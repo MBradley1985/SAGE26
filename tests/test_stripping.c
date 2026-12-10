@@ -436,6 +436,203 @@ void test_stripping_converges_to_baryon_floor() {
     ASSERT_CLOSE(1.7, h_many, 0.05, "Converges onto the BF*Mvir floor");
 }
 
+/* -------------------------------------------------------------------------
+ * Ram-pressure stripping of the cold disc (RamPressureOn).
+ *
+ * Shared setup: a central of Mvir = 1000, Rvir = 1 (code units) at the origin
+ * and a satellite with ColdGas = 1, a pure stellar disc of 1, DiskScaleRadius
+ * 0.003 and Rvir 0.05, at r_sat = 0.5 from the central.  G is the code-unit
+ * value (Mpc/h, km/s, 10^10 Msun/h).
+ * -------------------------------------------------------------------------*/
+
+#define RPS_G 43.0071
+
+static void rps_setup(struct GALAXY *g, struct params *rp, const int mode)
+{
+    memset(g, 0, sizeof(struct GALAXY) * 2);
+    memset(rp, 0, sizeof(struct params));
+    rp->RamPressureOn = mode;
+    rp->CGMrecipeOn = 1;
+    rp->G = RPS_G;
+    rp->BoxSize = 100.0;
+    rp->AA[0] = 1.0;
+    rp->ThreshMajorMerger = 0.3;
+
+    g[0].Type = 0;
+    g[0].Regime = 1;
+    g[0].Mvir = 1000.0;
+    g[0].Rvir = 1.0;
+    g[0].HotGas = 100.0;
+
+    g[1].Type = 1;
+    g[1].Regime = 1;
+    g[1].Mvir = 10.0;
+    g[1].Rvir = 0.05;
+    g[1].ColdGas = 1.0;
+    g[1].MetalsColdGas = 0.02;
+    g[1].StellarMass = 1.0;
+    g[1].MetalsStellarMass = 0.02;
+    g[1].DiskScaleRadius = 0.003;
+    g[1].Pos[0] = 0.5;
+}
+
+/* Gunn & Gott (1972) stripping radius of an exponential disc whose gas and stars share
+ * one scale length: P_grav(r) = P_0 exp(-2 r / r_d), so x = r / r_d = 0.5 ln(P_0 / P_ram). */
+static double rps_expected_x(const struct GALAXY *sat, const double P_ram)
+{
+    const double area = 2.0 * M_PI * sat->DiskScaleRadius * sat->DiskScaleRadius;
+    const double P0 = 2.0 * M_PI * RPS_G * (sat->ColdGas + sat->StellarMass - sat->BulgeMass) / area
+                    * sat->ColdGas / area;
+    return 0.5 * log(P0 / P_ram);
+}
+
+static double rps_beyond(const double x)
+{
+    return (1.0 + x) * exp(-x);
+}
+
+void test_rps_off_changes_nothing() {
+    /* RamPressureOn = 0: the function must leave the satellite untouched even
+     * at a speed that would strip the whole disc. */
+    BEGIN_TEST("RPS: RamPressureOn = 0 Changes Nothing");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 0);
+    g[1].Vel[0] = 1.0e5;
+    const int disrupt = ram_pressure_stripping(0, 1, 1.0, g, &rp);
+    ASSERT_EQUAL_INT(0, disrupt, "No disruption flag");
+    ASSERT_EQUAL_FLOAT(1.0, g[1].ColdGas, "Cold gas unchanged");
+    ASSERT_EQUAL_FLOAT(0.0, g[1].HotGas, "Hot gas unchanged");
+}
+
+void test_rps_strong_pressure_strips_whole_disc() {
+    /* P_ram above the central restoring pressure strips the innermost gas, and
+     * DarkSage then strips the whole cold disc.  The gas joins the satellite's
+     * own hot gas (Regime 1), with its metals; nothing reaches the central. */
+    BEGIN_TEST("RPS: Central Gas Stripped -> Whole Disc to Satellite HotGas");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 1);
+    g[1].Vel[0] = 1.0e5;
+    ram_pressure_stripping(0, 1, 1.0, g, &rp);
+    ASSERT_EQUAL_FLOAT(0.0, g[1].ColdGas, "Satellite cold gas emptied");
+    ASSERT_CLOSE(1.0, g[1].HotGas, 1e-6, "Stripped gas in satellite HotGas");
+    ASSERT_CLOSE(0.02, g[1].MetalsHotGas, 1e-6, "Stripped metals in satellite MetalsHotGas");
+    ASSERT_CLOSE(100.0, g[0].HotGas, 1e-6, "Central HotGas unchanged");
+}
+
+void test_rps_cgm_satellite_keeps_gas_in_cgm() {
+    /* A Regime 0 satellite holds its hot-phase gas as CGMgas, so stripped cold
+     * gas must go there, not to HotGas. */
+    BEGIN_TEST("RPS: Regime 0 Satellite -> Stripped Gas to CGMgas");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 1);
+    g[1].Regime = 0;
+    g[1].Vel[0] = 1.0e5;
+    ram_pressure_stripping(0, 1, 1.0, g, &rp);
+    ASSERT_CLOSE(1.0, g[1].CGMgas, 1e-6, "Stripped gas in satellite CGMgas");
+    ASSERT_EQUAL_FLOAT(0.0, g[1].HotGas, "Satellite HotGas untouched");
+}
+
+void test_rps_partial_hot_host() {
+    /* v = 1000 km/s through the central's isothermal hot gas,
+     * rho = HotGas / (4 pi Rvir r^2).  P_ram is below the central restoring
+     * pressure, so only gas beyond x = 0.5 ln(P_0 / P_ram) goes, a fraction
+     * (1 + x) exp(-x) of the exponential disc (about 7 per cent here).  The
+     * satellite has no hot gas, so the disc is not shielded. */
+    BEGIN_TEST("RPS: Partial Stripping in a Hot-Halo Host");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 1);
+    g[1].Vel[0] = 1000.0;
+    const double rho = g[0].HotGas / (4.0 * M_PI * g[0].Rvir * 0.25);
+    const double f = rps_beyond(rps_expected_x(&g[1], rho * 1.0e6));
+    ram_pressure_stripping(0, 1, 1.0, g, &rp);
+    ASSERT_CLOSE(1.0 - f, g[1].ColdGas, 1e-5, "Gas beyond the stripping radius removed");
+    ASSERT_CLOSE(f, g[1].HotGas, 1e-5, "Removed gas in satellite HotGas");
+}
+
+void test_rps_partial_cgm_host() {
+    /* A Regime 0 central holds CGMgas with the Carr et al. (2023) profile of
+     * cooling_recipe_cgm(): rho = rho_0 (r / r_0)^-1.4, r_0 = 0.1 Rvir,
+     * rho_0 = CGMgas / (4 pi r_0^3 I_M), I_M = (10^1.6 - 1) / 1.6. */
+    BEGIN_TEST("RPS: Partial Stripping in a CGM-Regime Host");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 1);
+    g[0].Regime = 0;
+    g[0].CGMgas = g[0].HotGas;
+    g[0].HotGas = 0.0;
+    g[1].Vel[0] = 1000.0;
+    const double r0 = 0.1 * g[0].Rvir;
+    const double I_M = (pow(10.0, 1.6) - 1.0) / 1.6;
+    const double rho = g[0].CGMgas / (4.0 * M_PI * r0 * r0 * r0 * I_M) * pow(0.5 / r0, -1.4);
+    const double f = rps_beyond(rps_expected_x(&g[1], rho * 1.0e6));
+    ram_pressure_stripping(0, 1, 1.0, g, &rp);
+    ASSERT_CLOSE(1.0 - f, g[1].ColdGas, 1e-5, "Gas beyond the stripping radius removed");
+}
+
+void test_rps_hot_gas_shields_disc() {
+    /* When the satellite's hot gas outweighs its cold gas and stars, DarkSage
+     * strips only gas outside the hot gas's mean radius sqrt(<r^2>), 0.5 Rvir
+     * for the isothermal HotGas.  Here that is beyond the Gunn & Gott radius,
+     * so it sets the stripped fraction. */
+    BEGIN_TEST("RPS: Satellite Hot Gas Shields the Inner Disc");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 1);
+    g[1].HotGas = 5.0;
+    g[1].Vel[0] = 1000.0;
+    const double f = rps_beyond(0.5 * g[1].Rvir / g[1].DiskScaleRadius);
+    ram_pressure_stripping(0, 1, 1.0, g, &rp);
+    ASSERT_CLOSE(1.0 - f, g[1].ColdGas, 1e-5, "Only gas beyond 0.5 Rvir removed");
+}
+
+void test_rps_tidal_truncation_mode2() {
+    /* Mode 2 adds DarkSage's tidal radius, r_t = r (M_sat / (2 M_host - r dM/dr))^(1/3),
+     * with the isothermal host M_host = Mvir r / Rvir inside Rvir, so
+     * r_t = r (M_sat / M_host)^(1/3).  At r = 0.01, M_host = 10 and M_sat = 2:
+     * r_t ~ 0.0058, about two disc scale lengths.  With no motion there is no ram
+     * pressure; gas beyond r_t joins the satellite's hot gas and disc stars beyond
+     * r_t join the central's ICS. */
+    BEGIN_TEST("RPS: Mode 2 Tidal Truncation of the Disc");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 2);
+    g[1].Mvir = 1.0;
+    g[1].Pos[0] = 0.01;
+    const double r_t = 0.01 * cbrt(2.0 / 10.0);
+    const double f = rps_beyond(r_t / g[1].DiskScaleRadius);
+    const int disrupt = ram_pressure_stripping(0, 1, 1.0, g, &rp);
+    ASSERT_EQUAL_INT(0, disrupt, "No full disruption");
+    ASSERT_CLOSE(1.0 - f, g[1].ColdGas, 1e-5, "Gas beyond r_t removed");
+    ASSERT_CLOSE(f, g[1].HotGas, 1e-5, "Removed gas in satellite HotGas");
+    ASSERT_CLOSE(1.0 - f, g[1].StellarMass, 1e-5, "Disc stars beyond r_t removed");
+    ASSERT_CLOSE(f, g[0].ICS, 1e-5, "Removed stars in central ICS");
+}
+
+void test_rps_tidal_disruption_mode2() {
+    /* r_t inside the disc scale radius disrupts the satellite (DarkSage: inside
+     * its first annulus); the caller then sends it to the ICS. */
+    BEGIN_TEST("RPS: Mode 2 Full Tidal Disruption");
+    struct GALAXY g[2];
+    struct params rp;
+    rps_setup(g, &rp, 2);
+    g[1].Mvir = 0.02;
+    g[1].ColdGas = 0.01;
+    g[1].StellarMass = 0.01;
+    g[1].Pos[0] = 0.002;
+    ASSERT_EQUAL_INT(1, ram_pressure_stripping(0, 1, 1.0, g, &rp), "Disruption flagged");
+
+    rps_setup(g, &rp, 1);
+    g[1].Mvir = 0.02;
+    g[1].ColdGas = 0.01;
+    g[1].StellarMass = 0.01;
+    g[1].Pos[0] = 0.002;
+    ASSERT_EQUAL_INT(0, ram_pressure_stripping(0, 1, 1.0, g, &rp), "Mode 1 has no tidal disruption");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Satellite Gas Stripping");
 
@@ -449,6 +646,14 @@ int main() {
     test_stripping_timescale();
     test_stripping_removes_excess_over_nsteps();
     test_stripping_converges_to_baryon_floor();
+    test_rps_off_changes_nothing();
+    test_rps_strong_pressure_strips_whole_disc();
+    test_rps_cgm_satellite_keeps_gas_in_cgm();
+    test_rps_partial_hot_host();
+    test_rps_partial_cgm_host();
+    test_rps_hot_gas_shields_disc();
+    test_rps_tidal_truncation_mode2();
+    test_rps_tidal_disruption_mode2();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

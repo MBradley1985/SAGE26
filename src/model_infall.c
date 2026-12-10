@@ -1,7 +1,7 @@
 /*
  * model_infall.c -- baryon infall, satellite stripping, and reionisation.
  *
- * Implements four routines called from evolve_galaxies() each timestep:
+ * Implements five routines called from evolve_galaxies() each timestep:
  *   infall_recipe      -- computes the net infalling mass for a central halo,
  *                         pools satellite ejecta/ICS into the central, and
  *                         migrates the central's gas between the HotGas and
@@ -14,6 +14,10 @@
  *                         low-mass haloes using the Gnedin (2000) model.
  *   add_infall_to_hot  -- adds (or subtracts) infallingGas to the appropriate
  *                         hot reservoir; regime-aware with CGMrecipeOn.
+ *   ram_pressure_stripping -- RamPressureOn: strips a satellite's cold disc by ram
+ *                         pressure into its own hot/CGM reservoir and, in mode 2,
+ *                         truncates or disrupts the disc at the tidal radius
+ *                         (DarkSage, Stevens et al. 2017).
  *
  * SAGE26 -- released under MIT (see LICENSE).
  */
@@ -301,6 +305,195 @@ void strip_from_satellite(const int centralgal, const int gal, const double Zcur
             galaxies[centralgal].MetalsHotGas += strippedGas * metallicity;
         }
     }
+}
+
+// ============================================================================
+// Ram-pressure stripping of satellite discs
+// ============================================================================
+
+/* Carr et al. (2023) CGM profile used by cooling_recipe_cgm(): rho = rho_0 (r / r_0)^-alpha
+ * between r_0 = CGM_R0_FRAC Rvir and Rvir. */
+static const double CGM_ALPHA   = 1.4;
+static const double CGM_R0_FRAC = 0.1;
+
+/* Mean radius sqrt(<r^2>) of an isothermal hot halo as DarkSage takes it (R2_hot_av for
+ * HotGasProfileType 0, model_cooling.c), in units of Rvir.  Hot gas shields the disc inside it. */
+static const double SIS_SHIELD_RADIUS_FRAC = 0.5;
+
+/* Mass integral of the CGM profile from r_0 to Rvir with r in units of r_0:
+ * int_1^(1/CGM_R0_FRAC) x^(2 - alpha + n) dx, n = 0 for the mass (cooling_recipe_cgm()'s I_M)
+ * and n = 2 for the r^2-weighted mass. */
+static double cgm_profile_integral(const int n)
+{
+    const double p = 3.0 - CGM_ALPHA + n;
+    return (pow(1.0 / CGM_R0_FRAC, p) - 1.0) / p;
+}
+
+/* Density of a galaxy's hot-phase gas at physical radius r: HotGas as a singular isothermal
+ * sphere, rho = HotGas / (4 pi Rvir r^2) (DarkSage HotGasProfileType 0), plus CGMgas with the
+ * Carr et al. (2023) profile of cooling_recipe_cgm(). */
+static double hot_phase_density(const struct GALAXY *g, const double r)
+{
+    double rho = g->HotGas / (4.0 * M_PI * g->Rvir * r * r);
+    if(g->CGMgas > 0.0) {
+        const double r0 = CGM_R0_FRAC * g->Rvir;
+        const double rho0 = g->CGMgas / (4.0 * M_PI * r0 * r0 * r0 * cgm_profile_integral(0));
+        rho += rho0 * pow(r / r0, -CGM_ALPHA);
+    }
+    return rho;
+}
+
+/* Mass fraction of an exponential disc beyond x = r / r_d */
+static double exp_disc_mass_beyond(const double x)
+{
+    return (x > 0.0) ? (1.0 + x) * exp(-x) : 1.0;
+}
+
+/*
+ * ram_pressure_stripping -- strip cold gas from a satellite's disc by ram pressure
+ * (RamPressureOn 1) and, with RamPressureOn 2, also truncate or disrupt the disc at the
+ * tidal radius.  DarkSage's ram_pressure_stripping() (RamPressureOn 1 and 3, Stevens et
+ * al. 2017) on SAGE26's single exponential disc, gas and stars sharing DiskScaleRadius.
+ *
+ * Algorithm:
+ *   1. Physical distance r and relative speed v of the satellite from the central.
+ *   2. RamPressureOn 2: tidal radius r_t = r (M_sat / (2 M_host - r dM_host/dr))^(1/3), with
+ *      the central an isothermal sphere out to Rvir (M_host = Mvir r / Rvir inside, Mvir
+ *      outside) and M_sat = max(Mvir, baryons).  Only for minor-merger mass ratios,
+ *      M_sat < ThreshMajorMerger M_host.  If r_t < DiskScaleRadius (DarkSage: inside the first
+ *      annulus) the satellite is fully disrupted: return 1 for the caller to send it to the ICS.
+ *   3. Ram pressure P_ram = rho v^2, rho the central's hot-phase gas at r
+ *      (hot_phase_density()).
+ *   4. Restoring pressure of the disc, P_grav(r) = 2 pi G Sigma_disc Sigma_gas (Gunn & Gott
+ *      1972), Sigma_disc counting gas and disc stars.  For a shared exponential profile
+ *      P_grav = P_0 exp(-2 r / r_d), so gas goes beyond x_s = 0.5 ln(P_0 / P_ram) r_d.
+ *      P_ram >= P_0 strips the innermost gas, and then all of it.  Otherwise, if the
+ *      satellite's hot-phase gas outweighs its cold gas and stars, it shields the disc
+ *      inside its mean radius sqrt(<r^2>): 0.5 Rvir for HotGas, the Carr et al. profile's
+ *      value for CGMgas.
+ *   5. Cold gas beyond min(stripping radius, r_t) joins the satellite's own hot-phase
+ *      reservoir (CGMgas in Regime 0, HotGas otherwise), with its metals and dust;
+ *      strip_from_satellite() hands it on to the central's reservoir.
+ *   6. RamPressureOn 2: disc stars beyond r_t join the central's ICS as newly stripped stars
+ *      (ICS_disrupt, deposited at `time`).  As in DarkSage, not when the whole disc's gas was
+ *      stripped by ram pressure in step 4.
+ *
+ * SAGE26 keeps no truncated profile: the remaining gas is an exponential disc again at the
+ * next call, so the stripping continues every substep while P_ram stays high.
+ *
+ * Inputs:
+ *   centralgal, gal -- the halo's central and a Type 1 satellite in galaxies[].
+ *   time            -- lookback time of this substep [code units], for the ICS assembly time.
+ *
+ * Returns:
+ *   1 if the satellite is tidally disrupted (RamPressureOn 2), else 0.
+ *
+ * Invariants:
+ *   Gas, metals, dust and stars move between reservoirs only; their totals are conserved.
+ */
+int ram_pressure_stripping(const int centralgal, const int gal, const double time,
+                           struct GALAXY *galaxies, const struct params *run_params)
+{
+    struct GALAXY *sat = &galaxies[gal];
+    struct GALAXY *cen = &galaxies[centralgal];
+    const double r_d = sat->DiskScaleRadius;
+    if(run_params->RamPressureOn == 0 || sat->ColdGas <= 0.0 || r_d <= 0.0 || cen->Rvir <= 0.0) {
+        return 0;
+    }
+
+    /* Step 1: satellite position and velocity relative to the central (periodic box) */
+    double r2 = 0.0, v2 = 0.0;
+    for(int k = 0; k < 3; k++) {
+        double dx = sat->Pos[k] - cen->Pos[k];
+        if(dx > 0.5 * run_params->BoxSize) dx -= run_params->BoxSize;
+        if(dx < -0.5 * run_params->BoxSize) dx += run_params->BoxSize;
+        r2 += dx * dx;
+        const double dv = sat->Vel[k] - cen->Vel[k];
+        v2 += dv * dv;
+    }
+    const double r = sqrt(r2) * run_params->AA[sat->SnapNum];
+    if(r <= 0.0) {
+        return 0;
+    }
+
+    double disc_stars = sat->StellarMass - sat->BulgeMass;
+    if(disc_stars < 0.0) disc_stars = 0.0;
+
+    /* Step 2: tidal radius in an isothermal host */
+    double x_tidal = INFINITY;
+    if(run_params->RamPressureOn == 2) {
+        const double baryons = sat->StellarMass + sat->ColdGas + sat->HotGas + sat->CGMgas
+                             + sat->EjectedMass + sat->BlackHoleMass + sat->ICS;
+        const double M_sat = (sat->Mvir > baryons) ? sat->Mvir : baryons;
+        const double M_host = (r < cen->Rvir) ? cen->Mvir * r / cen->Rvir : cen->Mvir;
+        const double denom = (r < cen->Rvir) ? M_host : 2.0 * M_host;
+        if(M_sat < run_params->ThreshMajorMerger * M_host && denom > 0.0) {
+            const double r_t = r * cbrt(M_sat / denom);
+            if(r_t < r_d) {
+                return 1;
+            }
+            x_tidal = r_t / r_d;
+        }
+    }
+
+    /* Step 3: ram pressure from the central's hot-phase gas */
+    const double P_ram = hot_phase_density(cen, r) * v2;
+
+    /* Step 4: stripping radius of the exponential disc, in units of r_d */
+    double x_strip = INFINITY;
+    if(P_ram > 0.0) {
+        const double area = 2.0 * M_PI * r_d * r_d;
+        const double P0 = 2.0 * M_PI * run_params->G * ((sat->ColdGas + disc_stars) / area) * (sat->ColdGas / area);
+        if(P_ram >= P0) {
+            x_strip = 0.0;
+        } else {
+            x_strip = 0.5 * log(P0 / P_ram);
+            const double M_hot = sat->HotGas + sat->CGMgas;
+            if(sat->ColdGas + sat->StellarMass <= M_hot && M_hot > 0.0) {
+                const double shield_frac = (run_params->CGMrecipeOn == 1 && sat->Regime == 0)
+                    ? CGM_R0_FRAC * sqrt(cgm_profile_integral(2) / cgm_profile_integral(0))
+                    : SIS_SHIELD_RADIUS_FRAC;
+                const double x_shield = shield_frac * sat->Rvir / r_d;
+                if(x_strip < x_shield) x_strip = x_shield;
+            }
+        }
+    }
+
+    /* Step 5: gas beyond the stripping or tidal radius joins the satellite's hot-phase gas */
+    const double x_gas = (x_strip < x_tidal) ? x_strip : x_tidal;
+    if(isfinite(x_gas)) {
+        const double f = exp_disc_mass_beyond(x_gas);
+        const double gas = f * sat->ColdGas;
+        const double metals = f * sat->MetalsColdGas;
+        const double dust = dust_move(&sat->ColdDust, sat->ColdGas, gas, NULL);
+        sat->ColdGas -= gas;
+        sat->MetalsColdGas -= metals;
+        sat->H2gas *= (1.0 - f);
+        sat->H1gas *= (1.0 - f);
+        add_gas_to_hot_reservoir(sat, run_params, gas, metals);
+        add_dust_to_hot_reservoir(sat, run_params, dust);
+    }
+
+    /* Step 6: disc stars beyond r_t join the central's ICS */
+    if(isfinite(x_tidal) && x_strip > 0.0 && disc_stars > 0.0) {
+        const double f = exp_disc_mass_beyond(x_tidal);
+        const double stars = f * disc_stars;
+        const double metals = f * (sat->MetalsStellarMass - sat->MetalsBulgeMass);
+        sat->StellarMass -= stars;
+        sat->MetalsStellarMass -= metals;
+        cen->ICS += stars;
+        cen->MetalsICS += metals;
+        cen->ICS_disrupt += stars;
+        cen->ICS_sum_mt += stars * time;
+        if(run_params->SaveFullSFH) {
+            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) sat->SFHMassDisk[snap] *= (1.0 - f);
+        }
+        if(run_params->SaveFullMH) {
+            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) sat->MHMetalsDisk[snap] *= (1.0 - f);
+        }
+    }
+
+    return 0;
 }
 
 // ============================================================================

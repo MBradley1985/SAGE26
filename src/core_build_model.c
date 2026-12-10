@@ -520,6 +520,16 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
                 // original SAGE. strip_from_satellite divides by the substep
                 // count, so the per-snapshot fraction does not depend on it.
                 strip_from_satellite(centralgal, p, Zcurr, effective_steps, galaxies, run_params);
+
+                // RamPressureOn: ram pressure (and in mode 2 the tidal field) strips the
+                // satellite's cold disc, before it cools (DarkSage order).  A disc whose
+                // tidal radius falls inside its scale radius is disrupted into the ICS.
+                if(run_params->RamPressureOn > 0 && galaxies[centralgal].mergeType == 0
+                   && ram_pressure_stripping(centralgal, p, time, galaxies, run_params)) {
+                    galaxies[p].mergeIntoID = *numgals + centralgal;
+                    disrupt_satellite_to_ICS(centralgal, p, time, galaxies, run_params);
+                    continue;
+                }
             }
 
             // Determine the cooling gas given the halo properties

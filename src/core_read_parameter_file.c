@@ -131,6 +131,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->ThresholdSatDisruption     = 1.0;
     run_params->MergerTimeFactor           = 2.0;  /* as input/millennium.par (published value 2.0) */
     run_params->Exponent_Forest_Dist_Scheme = 0.7;
+    run_params->RamPressureOn              = 0; /* 0: off; 1: cold-disc ram-pressure stripping; 2: as 1 plus tidal stripping (DarkSage modes 1 and 3) */
     run_params->KarpovModeOn               = 0; /* 0: full Karpov+2023 recipe, 1: low-metallicity floor (Z/Z_sun = 0.01) for reheated and ejected gas */
 
     // DarkSAGEMode: 0 = standard SAGE26; 1, 2 = SAGE26 with radially resolved discs (1: bulk recipes shared over the annuli; 2: recipes per annulus)
@@ -225,6 +226,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("EnhancedSFEfficiency",       &(run_params->EnhancedSFEfficiency),       DOUBLE, 0);
     REG("ConcentrationScatter",       &(run_params->ConcentrationScatter),       DOUBLE, 0);
     REG("KarpovModeOn",               &(run_params->KarpovModeOn),               INT, 0);
+    REG("RamPressureOn",              &(run_params->RamPressureOn),              INT, 0);
 
     REG("DarkSAGEMode",                &(run_params->DarkSAGEMode),               INT, 0);
     REG("DustySAGEMode",               &(run_params->DustySAGEMode),              INT, 0);
@@ -561,6 +563,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"StarburstColdGasOn",     run_params->StarburstColdGasOn,     0, 1},
             {"H2DepletionMode",        run_params->H2DepletionMode,        0, H2DEPLETIONMODE_MAX},
             {"KarpovModeOn",            run_params->KarpovModeOn,            0, 1},
+            {"RamPressureOn",          run_params->RamPressureOn,          0, 2},
             {"DarkSAGEMode",           run_params->DarkSAGEMode,           0, 3},
             {"DustySAGEMode",          run_params->DustySAGEMode,          0, 2},
             {"DustSNIIYields",         run_params->DustSNIIYields,         0, 1},
@@ -580,6 +583,13 @@ int read_parameter_file(const char *fname, struct params *run_params)
     /* A dust-to-metals ceiling is a fraction of the metals. */
     if(!(run_params->DustGrowthMaxDtoZ > 0.0 && run_params->DustGrowthMaxDtoZ <= 1.0)) {
         fprintf(stderr, "Error: DustGrowthMaxDtoZ = %g is not valid; it must be in (0, 1].\n", run_params->DustGrowthMaxDtoZ);
+        ABORT(EXIT_FAILURE);
+    }
+
+    /* Ram-pressure stripping works on SAGE26's bulk exponential disc; the DarkSAGEMode annuli
+       would not see the gas and stars it removes. */
+    if(run_params->RamPressureOn > 0 && run_params->DarkSAGEMode > 0) {
+        fprintf(stderr, "Error: RamPressureOn = %d needs DarkSAGEMode = 0.\n", run_params->RamPressureOn);
         ABORT(EXIT_FAILURE);
     }
 

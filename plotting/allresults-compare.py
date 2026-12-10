@@ -43,10 +43,11 @@ warnings.filterwarnings("ignore")
 # path is taken from the SAGE26 top directory. 'color' and 'ls' are optional and override
 # the automatic choice below for that model only.
 MODELS = [
-    {'dir': 'output/millennium/',          'label': 'SAGE26 Millennium'},
-    {'dir': 'output/millennium_vanilla/',  'label': 'SAGE26 vanilla'},]
+    {'dir': 'output/millennium_rps0/',     'label': 'RamPressureOn 0 (off)'},
+    {'dir': 'output/millennium_rps1/',     'label': 'RamPressureOn 1 (ram pressure)'},
+    {'dir': 'output/millennium_rps2/',     'label': 'RamPressureOn 2 (ram pressure + tidal)'},]
 
-OUTPUT_DIR = 'output/compare_plots/'    # relative to the SAGE26 top directory
+OUTPUT_DIR = 'output/compare_plots_rps/'    # relative to the SAGE26 top directory
 DATA_DIR = None                         # None -> <script_dir>/../data
 
 # Galaxy selection, applied to every model, every snapshot and every plot

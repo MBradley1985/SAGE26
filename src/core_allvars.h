@@ -602,6 +602,7 @@ struct params
                                      behaviour [dimensionless] */
     double SubstepResolution;        // global multiplier on the adaptive substep count (floor STEPS and cap MAX_STEPS both scale by this); default 1.0. Runtime knob for convergence / N-invariance testing without recompiling.
 
+    int32_t RamPressureOn;  // 0 = off (default); 1 = ram-pressure stripping of satellites' cold discs (DarkSage RamPressureOn 1); 2 = as 1 plus tidal truncation and disruption of the disc (DarkSage RamPressureOn 3)
     int32_t KarpovModeOn;  // 0 = off (default, published behaviour); 1 = Karpov+2020 supernova feedback model (mdot_outflow = eta_SN * SFR, no energy budget, no cooling flow, no precipitation threshold, no cold streams)
     /* code unit definitions (set from parameter file; all other unit fields derived from these) */
     double UnitLength_in_cm;          /* 1 code length = this many cm (default: 1 Mpc/h) */
