@@ -8,7 +8,7 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
-## v1.1.0 -- unreleased
+## v1.1.0 -- 2026-12-11
 
 Bug fixes from the second Mimic review of v1.0.1, two new options and a new
 default for satellite stripping. **The model and its output change**; Paper I
