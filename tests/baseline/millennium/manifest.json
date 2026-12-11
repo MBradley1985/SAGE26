@@ -1,14 +1,14 @@
 {
   "build_env": {
     "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
-    "git_commit": "bbed39877c6f3003836d5523ecdfdfe38ede6c11",
+    "git_commit": "aa7a7092350b35d3acede781d6e1b80f8d2f4a69",
     "git_tag": "",
     "gsl": "2.9",
     "hdf5_runtime": "2.0.0 (h5py 3.16.0)",
     "platform": "Darwin 27.2.0 arm64",
     "python": "3.12.7"
   },
-  "captured_at": "2026-12-11T00:03:29Z",
+  "captured_at": "2026-12-11T00:05:40Z",
   "files": {
     "model.hdf5": {
       "datasets": {
@@ -29,7 +29,7 @@
           ]
         }
       },
-      "sha256": "b420f435ffb76e16b50ae9e426e06e4b502f224e75da085e19cc5ea0739f7da3",
+      "sha256": "8b37b0315752018899f2280e774d125f1456a4c3485d3475742e8dddae179225",
       "size_bytes": 10453,
       "smoke": {}
     },
@@ -166,7 +166,7 @@
         "Snap_16/H1gas": {
           "dtype": "float32",
           "nbytes": 15632,
-          "sha256": "70366b7e99d2381e627d346e36aa0d6da846b7cec53fc934aa30f2b7827628ac",
+          "sha256": "c119aa5e2d1fac5942c19d80ccaa7aa49231bb4c7d0b07cb479d5f28d33788e1",
           "shape": [
             3908
           ]
@@ -874,7 +874,7 @@
         "Snap_18/H1gas": {
           "dtype": "float32",
           "nbytes": 32780,
-          "sha256": "cd35b2f61cb2981d224417a00951ba2339d4e231a749e019a05929187496008e",
+          "sha256": "ccbb7cb381c2dea4533119dd14b17027ce0b3a9ae6a0d1356e7a92919f6f28d5",
           "shape": [
             8195
           ]
@@ -1582,7 +1582,7 @@
         "Snap_20/H1gas": {
           "dtype": "float32",
           "nbytes": 54172,
-          "sha256": "13e89692150a7552798a3ddaa03ae4aaa09362bbfea6afd83300edce574650fd",
+          "sha256": "ed62ddbf26370c34b8fe1624103b2b2fb00f4c03eafcf7eb93a82ef0a1e9066b",
           "shape": [
             13543
           ]
@@ -2290,7 +2290,7 @@
         "Snap_23/H1gas": {
           "dtype": "float32",
           "nbytes": 88088,
-          "sha256": "ddbe5ed408f6f098460bfdb85a3284c3db7a790896ab894919a1635e79739c45",
+          "sha256": "0acf94b47b6c823bc2b4a841be588fe202cb4ca01705a9c3fec1af1973115d51",
           "shape": [
             22022
           ]
@@ -2998,7 +2998,7 @@
         "Snap_27/H1gas": {
           "dtype": "float32",
           "nbytes": 122204,
-          "sha256": "98da2228687625f8dbb5e3bf50c1bc75c037bd0e45958f697fa1de50ae1f0ea2",
+          "sha256": "e6ba49d0dc7e6f51506f31674ec686269c6b429481ba15a57f41fa1d92c017a6",
           "shape": [
             30551
           ]
@@ -3706,7 +3706,7 @@
         "Snap_32/H1gas": {
           "dtype": "float32",
           "nbytes": 143528,
-          "sha256": "108e2b3674ef63715cfd8311f50f38a43133cb976650d0130fe24f801328a613",
+          "sha256": "e501c0b1589c297d0e42e1c3d9c55010aa95c065899ae68eb488a957bcce5830",
           "shape": [
             35882
           ]
@@ -4414,7 +4414,7 @@
         "Snap_37/H1gas": {
           "dtype": "float32",
           "nbytes": 148812,
-          "sha256": "48fdedb6232ac4cfd45d33c1b916b4550478947cc02b8caccebe8ffd484f858d",
+          "sha256": "4f2dba3ef60ef7e14765981f9eafa93098215fac303483142b5467e864b21431",
           "shape": [
             37203
           ]
@@ -5122,7 +5122,7 @@
         "Snap_63/H1gas": {
           "dtype": "float32",
           "nbytes": 146116,
-          "sha256": "ff5afcc1850cce7fa53c88222c81654a613494b957a07019590aa87acc833f88",
+          "sha256": "1c2022fa00e95e035d178ceba764a894621e64509c34104225d658bcdd1e99e1",
           "shape": [
             36529
           ]
@@ -5780,7 +5780,7 @@
           ]
         }
       },
-      "sha256": "d1911bbd5ff9afca524ace114e5b658e737294f9541c4983f3b0b4873fce4328",
+      "sha256": "de7c7001a14022493d825a935413aea8dfdf8f52029d199e0f3d6096564746fb",
       "size_bytes": 308422767,
       "smoke": {
         "Snap_16": {
@@ -5980,6 +5980,6 @@
   },
   "output_dir": "output/millennium",
   "par_file": "input/millennium.par",
-  "runtime_seconds": 8.6,
+  "runtime_seconds": 8.79,
   "schema_version": 1
 }
