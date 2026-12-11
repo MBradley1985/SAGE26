@@ -8,6 +8,18 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## v1.1.1 -- 2026-12-11
+
+Reverts one model change of v1.1.0: the feedback-free-burst (FFB) path keeps
+the v1.0.1 feedback, the model of SAGE26 Paper II. The stars are capped at
+ColdGas only, the reheated mass eta * stars sets the lift cost of the SN
+ejection as it stands, and the reheated mass is clamped afterwards to the
+cold gas the burst leaves; there is no stars + reheated balance, by design.
+The code comment and `docs/physics/starformation_and_feedback.md` now explain
+why. Against v1.1.0 on mini-Millennium: stellar mass +24% at z = 7.3, +11% at
+z = 6.2, < 0.4% below z = 3; cosmic SFR density +14% at z = 7.3. All other
+v1.1.0 changes are kept.
+
 ## v1.1.0 -- 2026-12-11
 
 Bug fixes from the second Mimic review of v1.0.1, two new options and a new
@@ -25,7 +37,7 @@ and Paper II were run with v1.0.x. Effects quoted are for mini-Millennium.
   (Carr et al. 2023 profile); bulk exponential disc in DarkSAGEMode 0-1
   (mode 1 stays identical to mode 0), per annulus as in DarkSage in modes 2-3.
 - FFB bursts compute the SN ejection from the reheated mass actually removed
-  (z = 7.3: M* -19%, SFRD -12%; < 0.4% below z = 3).
+  (z = 7.3: M* -19%, SFRD -12%; < 0.4% below z = 3). Reverted in v1.1.1.
 - The CGM cooling time and the hot-halo cooling density carry their factor
   1/h (CGM t_cool +0.13 dex, r_cool -0.07 dex; z = 0 M* -1.4%).
 - The Bondi-Hoyle radio-mode rate carries its factor 1/h;

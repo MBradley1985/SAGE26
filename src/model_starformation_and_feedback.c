@@ -1028,20 +1028,20 @@ if(run_params->SupernovaRecipeOn == 1) {
 XASSERT(reheated_mass >= 0.0, -1,
         "Error: Expected reheated gas-mass = %g to be >=0.0\n", reheated_mass);
 
-// No stars + reheated balance here: the burst is feedback-free, so the stars
-// are capped at the cold gas but not rescaled against the reheated mass.
-// The reheated mass is formed from the capped stars and limited to the cold
-// gas the burst leaves behind, so the ejection below is computed from the
-// reheated mass that is actually removed (the caller's clamp then does
-// nothing).
-if(stars > galaxies[p].ColdGas) {
-    reheated_mass *= galaxies[p].ColdGas / stars;
-    stars = galaxies[p].ColdGas;
-}
-{
-    const double cold_left = galaxies[p].ColdGas - (1.0 - run_params->RecycleFraction) * stars;
-    if(reheated_mass > cold_left) reheated_mass = (cold_left > 0.0) ? cold_left : 0.0;
-}
+// No stars + reheated balance here, unlike compute_sn_feedback() on the main
+// path, which rescales both when stars + reheated_mass > ColdGas.  This is
+// deliberate.  In the feedback-free regime the SN energy does not throttle the
+// burst (docs/physics/starformation_and_feedback.md), so the stars are capped
+// at the cold gas only and are never reduced by the feedback.  The reheated
+// mass, eta * stars (the caller has already capped the stars), sets the lift
+// cost E_lift of the ejection below as it stands; the caller then clamps it to
+// the cold gas the burst leaves behind.  Where that clamp acts, the ejection is
+// smaller than one computed from the gas actually reheated.  This is the model
+// of SAGE26 Paper II: computing the ejection from the clamped mass instead
+// (tried after v1.0.1) ejected more gas from the most massive FFB haloes and
+// lowered the stellar mass at z = 7.3 by 19%, and balancing as on the main
+// path lowered it by 35%.
+if(stars > galaxies[p].ColdGas) stars = galaxies[p].ColdGas;
 
 if(run_params->SupernovaRecipeOn == 1) {
     if(galaxies[p].Vvir > 0.0) {

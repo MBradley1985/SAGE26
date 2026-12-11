@@ -288,25 +288,25 @@ void test_ffb_efficiency_bounds() {
 /* Masses are floats of O(1); sums carry float round-off. */
 static const double FFB_BALANCE_TOL = 1e-6;
 
-void test_ffb_ejection_uses_reheated_mass_removed() {
+void test_ffb_no_stars_reheated_balance() {
     /*
-     * Asserts: on the FFB path the SN ejection is computed from the reheated
-     *          mass actually removed from the cold gas, and the stars are
-     *          capped at ColdGas without being rescaled against the reheating.
+     * Asserts: the FFB path keeps its deliberate form: the stars are capped at
+     *          ColdGas only (never reduced by the feedback), the ejection is
+     *          computed from the full reheated mass eta * stars, and the
+     *          reheated mass is clamped afterwards to the gas the burst leaves.
      *
-     * Setup: FFB galaxy (its own central, Regime-free: CGM recipe off), FIRE
-     *        on at z = 0 with Vvir = 60 km/s, so the FIRE scaling is 1 and
-     *        eta_reheat = FeedbackReheatingEpsilon = 1.5.  EtaSN * E_SN =
-     *        2 Vvir^2 and FeedbackEjectionEfficiency = 1, so the energy budget
-     *        lifts 2 x stars of gas in total.  ColdGas = 1 and a long substep
-     *        make the uncapped burst 10x the cold gas.
+     * Setup: FFB galaxy (its own central, CGM recipe off), FIRE on at z = 0
+     *        with Vvir = 60 km/s, so the FIRE scaling is 1 and eta = 1.5;
+     *        EtaSN * E_SN = 2 Vvir^2 and FeedbackEjectionEfficiency = 1, so
+     *        E_FB lifts 2 x stars of gas.  ColdGas = 1 and a long substep, so
+     *        the burst takes all of it.
      *
-     * Physical reason: stars = ColdGas = 1 (capped, not balanced); the burst
-     *        leaves R = 0.43 of cold gas, so reheated = min(1.5, 0.43) = 0.43;
-     *        ejected = 2 x 1 - 0.43 = 1.57.  Computing the lift cost from the
-     *        uncapped reheated mass (1.5 x 10) would leave no energy to eject.
+     * Expected: stars = 1, so (1 - R) = 0.57 joins the stars; E_lift is
+     *        charged for eta * stars = 1.5, leaving (2 - 1.5) x stars = 0.5
+     *        to eject; the reheated mass is then clamped to the 0.43 left.
+     *        Hot gas: 5 + 0.43 - 0.5.  This is the SAGE26 Paper II model.
      */
-    BEGIN_TEST("FFB burst: ejection from the reheated mass actually removed");
+    BEGIN_TEST("FFB burst: no stars + reheated balance (Paper II model)");
 
     struct GALAXY gal;
     memset(&gal, 0, sizeof(gal));
@@ -333,9 +333,9 @@ void test_ffb_ejection_uses_reheated_mass_removed() {
 
     starformation_ffb(0, 0, 10.0, 0, &gal, &run_params);
 
-    ASSERT_CLOSE(1.0 - 0.43, gal.StellarMass, FFB_BALANCE_TOL, "Stars capped at ColdGas, not rescaled");
-    ASSERT_CLOSE(1.57, gal.EjectedMass, FFB_BALANCE_TOL, "Ejection uses the reheated mass removed");
-    ASSERT_CLOSE(5.0 + 0.43 - 1.57, gal.HotGas, FFB_BALANCE_TOL, "Hot gas gains the reheated, loses the ejected");
+    ASSERT_CLOSE(1.0 - 0.43, gal.StellarMass, FFB_BALANCE_TOL, "Stars capped at ColdGas, not reduced by feedback");
+    ASSERT_CLOSE(0.5, gal.EjectedMass, FFB_BALANCE_TOL, "Ejection from the full eta * stars lift cost");
+    ASSERT_CLOSE(5.0 + 0.43 - 0.5, gal.HotGas, FFB_BALANCE_TOL, "Reheated mass clamped to the gas left");
 }
 
 int main() {
@@ -348,7 +348,7 @@ int main() {
     test_no_runaway_growth();
     test_quenching_in_massive_halos();
     test_ffb_efficiency_bounds();
-    test_ffb_ejection_uses_reheated_mass_removed();
+    test_ffb_no_stars_reheated_balance();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

@@ -17,7 +17,7 @@ authors:
 doi: "10.5281/zenodo.24966616"
 repository-code: "https://github.com/MBradley1985/SAGE26"
 license: MIT
-version: "1.1.0"
+version: "1.1.1"
 date-released: "2026-12-11"
 preferred-citation:
   type: article
