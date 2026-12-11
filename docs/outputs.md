@@ -252,7 +252,7 @@ section below) and the unit actually written.
 | Field | Units | Description |
 |-------|-------|-------------|
 | `Regime` | -- | CGM regime flag (see flag table above). |
-| `tcool` | Gyr/h | Meaning depends on regime. Regime 0: bulk cooling time of the Carr et al. (2023) `alpha = 1.4` CGM profile. Regime 1: the halo dynamical time `R_vir / V_vir`. |
+| `tcool` | Gyr/h | Meaning depends on regime. Regime 0: bulk cooling time of the Carr et al. (2023) `alpha = 1.4` CGM profile. Regime 1: the halo dynamical time `R_vir / V_vir`. Both are code times converted with `UnitTime_in_s`, so both carry the same factor of h (divide by h for Gyr). |
 | `tff` | Gyr/h | Regime 0: halo free-fall time at the virial radius. Regime 1: set to **-1** as a sentinel -- the hot path has no CGM free-fall time. |
 | `CoolingRate` | Msun / Gyr | Rate at which gas cooled onto the galaxy in the last substep, `coolingGas / dt`, including the active regime's final suppression. On the regime-aware path this is the sum of both reservoirs' contributions. A last-substep value, not a snapshot average. |
 | `H2DepletionTime_Gyr` | Gyr | H2 depletion time from the K13 prescription. Set to -1 when not applicable. |

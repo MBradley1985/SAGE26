@@ -94,7 +94,11 @@ With `CGMrecipeOn = 0`, `core_build_model.c` instead calls `cooling_recipe()`
    `get_metaldependent_cooling_rate()`.
 4. Compute the cooling radius `r_cool` for a singular isothermal hot-gas
    profile (`rho_0 = HotGas / (4 pi R_vir)`) as the radius at which
-   `t_cool = R_vir / V_vir`. `RcoolToRvir` is stored for diagnostics.
+   `t_cool = R_vir / V_vir`: the density there is
+   `rho_rcool = (3/2) mu x / (t_cool h)`, with the same `1/h` as the CGM
+   cooling time (inherited from SAGE without it, which made `r_cool` too
+   large by `1/sqrt(h)`; corrected after v1.0.1). `RcoolToRvir` is stored for
+   diagnostics.
 
    `r_cool` is **not capped** at `R_vir` on either path: `r_cool > R_vir` is a
    meaningful state (a corona cooling faster than it can be shock-heated) and
@@ -202,12 +206,15 @@ it selected, have been removed.)
 ### Step 2 -- timescales
 
 ```
-t_cool = (3/2) * mu * x / rho_eff        with x = m_p k_B T / Lambda(T, Z)
+t_cool = (3/2) * mu * x / (rho_eff * h)  with x = m_p k_B T / Lambda(T, Z)
 t_ff   = sqrt(2 R_vir / g),  g = G Mvir / R_vir^2
 ```
 
-`t_ff` is evaluated at the virial radius, as in the paper. Both are stored
-as diagnostics in Gyr.
+`t_ff` is evaluated at the virial radius, as in the paper. The factor `1/h`
+in `t_cool` comes from the units: the unit system carries no h while
+`CGMgas` and `R_vir` are per h, so a code density is `rho / h^2` and a code
+time is `t * h`; without it `t_cool` would be `h` times too short relative
+to `t_ff` (corrected after v1.0.1). Both are stored as diagnostics in Gyr/h.
 
 ### Step 3 -- bulk cooling rate
 

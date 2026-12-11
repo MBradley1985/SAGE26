@@ -187,7 +187,12 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
 
         double x = PROTONMASS * BOLTZMANN * temp / lambda;        // now this has units sec g/cm^3
         x /= (run_params->UnitDensity_in_cgs * run_params->UnitTime_in_s);         // now in internal units
-        const double rho_rcool = x / tcool * (1.5 * MU_IONISED);  // 3/2 * mu for a fully ionized gas
+        // Density at which the cooling time equals tcool (3/2 * mu for a fully
+        // ionized gas).  The unit system carries no h, while stored masses are
+        // 1e10 Msun/h and lengths Mpc/h, so a code density is rho / h^2 (in
+        // UnitDensity) and a code time is t * h (in UnitTime); a cooling time
+        // 1.5 mu x / rho in code units therefore carries a factor 1/h.
+        const double rho_rcool = x / tcool * (1.5 * MU_IONISED) / run_params->Hubble_h;
 
         if(rho_rcool <= 0.0) {
             return 0.0;
@@ -385,8 +390,12 @@ double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxie
             const double rho0 = galaxies[gal].CGMgas / (4.0 * M_PI * r0 * r0 * r0 * I_M);
             const double rho_eff = rho0 * (I_cool / I_M);
 
-            // 3. True thermal cooling time of the alpha=1.4 profile
-            const double tcool = (x / rho_eff) * (1.5 * MU_IONISED);
+            // 3. True thermal cooling time of the alpha=1.4 profile, in code
+            // time units.  The unit system carries no h while CGMgas and Rvir are
+            // per h, so the code density is rho / h^2 and a code time is t * h:
+            // the cooling time 1.5 mu x / rho needs a factor 1/h to be in the
+            // same units as tff below.
+            const double tcool = (x / rho_eff) * (1.5 * MU_IONISED) / run_params->Hubble_h;
 
             // 4. Free-fall time at Rvir (as defined in the paper)
             const double g_accel = run_params->G * galaxies[gal].Mvir / (galaxies[gal].Rvir * galaxies[gal].Rvir);

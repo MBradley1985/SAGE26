@@ -676,6 +676,97 @@ void test_cooling_table_clamped_above() {
     ASSERT_CLOSE(1.0, get_metaldependent_cooling_rate(10.0, logZ) / rate_top, COOLING_DIAG_TOL, "log T = 10 gives the 8.5 rate");
 }
 
+/* Set a consistent SAGE unit system (Mpc, 1e10 Msun, km/s; no h). */
+static void set_sage_units(struct params *rp, const double h)
+{
+    rp->Hubble_h = h;
+    rp->UnitLength_in_cm = 3.08568e24;
+    rp->UnitMass_in_g = 1.989e43;
+    rp->UnitVelocity_in_cm_per_s = 1.0e5;
+    rp->UnitTime_in_s = rp->UnitLength_in_cm / rp->UnitVelocity_in_cm_per_s;
+    rp->UnitDensity_in_cgs = rp->UnitMass_in_g / (rp->UnitLength_in_cm * rp->UnitLength_in_cm * rp->UnitLength_in_cm);
+    rp->G = GRAVITY / (rp->UnitLength_in_cm * rp->UnitLength_in_cm * rp->UnitLength_in_cm)
+          * rp->UnitMass_in_g * rp->UnitTime_in_s * rp->UnitTime_in_s;
+}
+
+/* The two descriptions differ only in h; agreement is to double round-off
+ * through float storage of the galaxy fields. */
+static const double H_INVARIANCE_TOL = 1e-5;
+
+void test_cgm_cooling_independent_of_h() {
+    /*
+     * Asserts: the CGM recipe cools the same physical mass from the same
+     *          physical halo whatever value of h it is described with.
+     *
+     * Setup: one halo (Mvir = 1e11 Msun, Rvir = 150 kpc, Vvir from them,
+     *        CGM 1e10 Msun at Z = 0.002) over 10 Myr, written in code units
+     *        once with h = 0.5 and once with h = 1 (masses and lengths per h,
+     *        dt as t * h / UnitTime).
+     *
+     * Physical reason: h is a bookkeeping choice; the cooled mass in Msun,
+     *        coolingGas / h, must not depend on it.  A cooling time missing a
+     *        factor 1/h would make the result h-dependent.
+     */
+    BEGIN_TEST("CGM cooling: same physical halo, same cooled mass for any h");
+
+    double cooled_msun[2];
+    const double hs[2] = {0.5, 1.0};
+    for(int k = 0; k < 2; k++) {
+        const double h = hs[k];
+        struct GALAXY gal[1];
+        memset(gal, 0, sizeof(gal));
+        struct params rp;
+        memset(&rp, 0, sizeof(rp));
+        set_sage_units(&rp, h);
+        rp.CGMrecipeOn = 1;
+        gal[0].Regime = 0;
+        gal[0].Mvir = 10.0 * h;        /* 1e11 Msun */
+        gal[0].Rvir = 0.15 * h;        /* 150 kpc */
+        gal[0].Vvir = sqrt(rp.G * gal[0].Mvir / gal[0].Rvir);
+        gal[0].CGMgas = 1.0 * h;       /* 1e10 Msun */
+        gal[0].MetalsCGMgas = 0.002 * h;
+        const double dt = 10.0 * SEC_PER_MEGAYEAR / rp.UnitTime_in_s * h;
+        cooled_msun[k] = cooling_recipe_cgm(0, dt, gal, &rp) / h;
+    }
+    ASSERT_TRUE(cooled_msun[0] > 0.0, "Setup: the halo cools");
+    ASSERT_CLOSE(1.0, cooled_msun[1] / cooled_msun[0], H_INVARIANCE_TOL, "Cooled mass independent of h");
+}
+
+void test_hot_rcool_independent_of_h() {
+    /*
+     * Asserts: the hot-halo cooling radius, in units of Rvir, is the same for
+     *          the same physical halo whatever value of h describes it.
+     *
+     * Setup: a 1e13 Msun, 500 kpc halo with 1e12 Msun of hot gas at
+     *        Z = 0.004, classical cooling (CGM recipe off), no AGN; code units
+     *        written with h = 0.5 and with h = 1.
+     *
+     * Physical reason: rcool is where the cooling time equals Rvir / Vvir, a
+     *        physical statement; rcool / Rvir must not depend on h.
+     */
+    BEGIN_TEST("Hot halo: rcool / Rvir independent of h");
+
+    double ratio[2];
+    const double hs[2] = {0.5, 1.0};
+    for(int k = 0; k < 2; k++) {
+        const double h = hs[k];
+        struct GALAXY gal[1];
+        memset(gal, 0, sizeof(gal));
+        struct params rp;
+        memset(&rp, 0, sizeof(rp));
+        set_sage_units(&rp, h);
+        gal[0].Mvir = 1000.0 * h;
+        gal[0].Rvir = 0.5 * h;
+        gal[0].Vvir = sqrt(rp.G * gal[0].Mvir / gal[0].Rvir);
+        gal[0].HotGas = 100.0 * h;
+        gal[0].MetalsHotGas = 0.4 * h;
+        cooling_recipe_hot(0, 1.0e-4, gal, &rp);
+        ratio[k] = gal[0].RcoolToRvir;
+    }
+    ASSERT_TRUE(ratio[0] > 0.0, "Setup: rcool evaluated");
+    ASSERT_CLOSE(1.0, ratio[1] / ratio[0], H_INVARIANCE_TOL, "rcool / Rvir independent of h");
+}
+
 // ============================================================================
 // MAIN TEST RUNNER
 // ============================================================================
@@ -703,6 +794,8 @@ int main(void) {
     test_mdot_is_applied_rate();
     test_cooling_emptying_cgm_moves_all_metals();
     test_cooling_table_clamped_above();
+    test_cgm_cooling_independent_of_h();
+    test_hot_rcool_independent_of_h();
 
     PRINT_TEST_SUMMARY();
     
