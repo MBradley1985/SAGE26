@@ -1,14 +1,14 @@
 {
   "build_env": {
     "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
-    "git_commit": "7760ea1e4f3d56d59dcaa074b9f23cb1195da188",
+    "git_commit": "581d2214fdfb719235b549f566f424f7ddc97276",
     "git_tag": "",
     "gsl": "2.9",
     "hdf5_runtime": "2.0.0 (h5py 3.16.0)",
     "platform": "Darwin 27.2.0 arm64",
     "python": "3.12.7"
   },
-  "captured_at": "2026-12-11T02:03:01Z",
+  "captured_at": "2026-12-11T08:19:24Z",
   "files": {
     "model.hdf5": {
       "datasets": {
@@ -29,7 +29,7 @@
           ]
         }
       },
-      "sha256": "c2f091c06489ac78a60248c32e0344bed9dbe8e7489f6bc07762d3a04c8f76f8",
+      "sha256": "05fe5d8e769fd9f5bc809f90aceed8e3f06d0617aa9025ef9d75e5af05bfba72",
       "size_bytes": 10453,
       "smoke": {}
     },
@@ -203,30 +203,6 @@
             3908
           ]
         },
-        "Snap_16/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 15632,
-          "sha256": "6b39176392aa62df4f0979ef7bdcf95c6784a05020d8469c092f8b8847eacf52",
-          "shape": [
-            3908
-          ]
-        },
-        "Snap_16/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 15632,
-          "sha256": "2f715a84bce7480a818f50eacf08b0bda9e8ff5175cba46ab2886a0d00d2fc33",
-          "shape": [
-            3908
-          ]
-        },
-        "Snap_16/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 15632,
-          "sha256": "ebc8ba1224ac4ebb609a588c7239cda8d297d388a193045dd0bdff377f07c56e",
-          "shape": [
-            3908
-          ]
-        },
         "Snap_16/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 15632,
@@ -257,42 +233,6 @@
           "sha256": "1002da7c4d713d57ae5882f5be6a147c1d12cddbd70c3a06674fa5a3f7082d5c",
           "shape": [
             3908
-          ]
-        },
-        "Snap_16/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "1ae96e81871872d4f2250cb699e664fa453b599d16af46304e8eecf12c790318",
-          "shape": [
-            3908,
-            64
-          ]
-        },
-        "Snap_16/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "6af7650763f047b7a954408e71700a995dbf3218064d37ada2b86c449306f3ff",
-          "shape": [
-            3908,
-            64
-          ]
-        },
-        "Snap_16/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "fb070a952835b99f307e01feea85de8e54f0d64a5ddb687d904bd6724a579e25",
-          "shape": [
-            3908,
-            64
-          ]
-        },
-        "Snap_16/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "f8d62ff40a1a6f23306a37549186ac28cf7720cb9243a48446939957ff960622",
-          "shape": [
-            3908,
-            64
           ]
         },
         "Snap_16/MassLoading": {
@@ -477,42 +417,6 @@
           "sha256": "d972c4457b3ed2e7767c660e7ed35b3679f4c108ef2287d49acea1fab2f2433f",
           "shape": [
             3908
-          ]
-        },
-        "Snap_16/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "395b167855b0b8de250ebb2d522820ee081db81cb649b604297e6c74ac3a443c",
-          "shape": [
-            3908,
-            64
-          ]
-        },
-        "Snap_16/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "42928f1c645063ca2f232588c924e2c751badf5405c4dde3bbfc8407dff5b2d5",
-          "shape": [
-            3908,
-            64
-          ]
-        },
-        "Snap_16/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "05578f5774ab6261d84422860b772e583b10abbadab9abd7576f06fef7e15f60",
-          "shape": [
-            3908,
-            64
-          ]
-        },
-        "Snap_16/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 1000448,
-          "sha256": "65efa99d5c0501f18919c4eaf5f7c5c41cc1f34550c2ac77a405afce0e791b52",
-          "shape": [
-            3908,
-            64
           ]
         },
         "Snap_16/SfrBulge": {
@@ -947,30 +851,6 @@
             8195
           ]
         },
-        "Snap_18/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 32780,
-          "sha256": "5676451a5ca54363c0ea3547230824d2d0b3441ee44b371dfdd7cbe34fea6f19",
-          "shape": [
-            8195
-          ]
-        },
-        "Snap_18/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 32780,
-          "sha256": "7b8d918abfc8a3b116b0a65bdbb38016d7289440f7a67565cc095b3798ca3372",
-          "shape": [
-            8195
-          ]
-        },
-        "Snap_18/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 32780,
-          "sha256": "deacd7ea5d92deeb11554ee6e191b8c7b09384ac9bc852f0f9b0bb6f8bda4204",
-          "shape": [
-            8195
-          ]
-        },
         "Snap_18/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 32780,
@@ -1001,42 +881,6 @@
           "sha256": "18a8c29cff9db1043afd5d83bf68fd746602746128ad18fd8d0d9af7220e1585",
           "shape": [
             8195
-          ]
-        },
-        "Snap_18/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "bd71ed42d0a750ce7e49d3e335e1df063e18316bcc07f941c429f9f0919175ad",
-          "shape": [
-            8195,
-            64
-          ]
-        },
-        "Snap_18/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "f2bf3a338f4628b7301094b2f9b6fa8c5e3f43c4b097aaff904a8509acbc6ec3",
-          "shape": [
-            8195,
-            64
-          ]
-        },
-        "Snap_18/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "ad8dfc5b9c53365c12c14b25734b8c3c48d94f9f8b8408982e02b0dd1f7f7a54",
-          "shape": [
-            8195,
-            64
-          ]
-        },
-        "Snap_18/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "1f1570405ad4c9672d323dcdfaf56ee4ed245a54c523438d9b9aa790177117d7",
-          "shape": [
-            8195,
-            64
           ]
         },
         "Snap_18/MassLoading": {
@@ -1221,42 +1065,6 @@
           "sha256": "1ead895e79d6d65ce1e8c5aefd49933d95d01aea613c8e4f6a14fae395ba409c",
           "shape": [
             8195
-          ]
-        },
-        "Snap_18/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "9a206610b4f942ba8ebbbfc10b82e011e7e5329f7887e8c85d93a3b73af07ca5",
-          "shape": [
-            8195,
-            64
-          ]
-        },
-        "Snap_18/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "3dbe34c557fbd450c16192748c391bdba868afaf71afa477a103db63ac780d94",
-          "shape": [
-            8195,
-            64
-          ]
-        },
-        "Snap_18/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "d1a715896c93192b7db72c90425132851c877e86810f5403c552ba2d30e4a4dd",
-          "shape": [
-            8195,
-            64
-          ]
-        },
-        "Snap_18/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 2097920,
-          "sha256": "0b5e2bbba156d471379a8a3238e3b9a4e732dfcefcd3a4a476e3c66ae6db22c0",
-          "shape": [
-            8195,
-            64
           ]
         },
         "Snap_18/SfrBulge": {
@@ -1691,30 +1499,6 @@
             13543
           ]
         },
-        "Snap_20/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 54172,
-          "sha256": "9a65d2302d8e0dcb355c22b9b0403f57c6b09cce416cd7ed60db7c01a67f7283",
-          "shape": [
-            13543
-          ]
-        },
-        "Snap_20/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 54172,
-          "sha256": "2498d244c85eafcda07ed08ebab0282a2b026fea1d20c4182337e3218c63937f",
-          "shape": [
-            13543
-          ]
-        },
-        "Snap_20/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 54172,
-          "sha256": "4d9381cd6b96e0dae14f2d0f9704796b74d7b302aba1b54d75d0ad92ce883c82",
-          "shape": [
-            13543
-          ]
-        },
         "Snap_20/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 54172,
@@ -1745,42 +1529,6 @@
           "sha256": "665ce0eb54b0a113cd5aaf7c72bf89364155e0d7f8bf2d3b32be6c0e660070db",
           "shape": [
             13543
-          ]
-        },
-        "Snap_20/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "5a996dc9a010929ff18b0bd7d7b126b89527876939f97354e8fce40489db045a",
-          "shape": [
-            13543,
-            64
-          ]
-        },
-        "Snap_20/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "93250078c25e407268e1dafab929877ddfc89195a7684151ebc04e8dfd0e6577",
-          "shape": [
-            13543,
-            64
-          ]
-        },
-        "Snap_20/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "1d0d775ab336769f29a25b5b00f2676b225bf069101ede371bf4557894cc0412",
-          "shape": [
-            13543,
-            64
-          ]
-        },
-        "Snap_20/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "5bba34b4caf30b6b42c6b12315a6cbe07e3fdf76a20b01f01442fb1ec87c6410",
-          "shape": [
-            13543,
-            64
           ]
         },
         "Snap_20/MassLoading": {
@@ -1965,42 +1713,6 @@
           "sha256": "29f1e7db61e6150c66e056ee60664262e2068cd1cb0009fbea71a7d52c62a8c7",
           "shape": [
             13543
-          ]
-        },
-        "Snap_20/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "6b823ce786bdaf184b4ba67f573df269cacf59df44cbbb97ad5f1330e3a788c2",
-          "shape": [
-            13543,
-            64
-          ]
-        },
-        "Snap_20/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "08627463eedb047d020392286535a6780e476847a54cb2e2b853c12a11b2cd4a",
-          "shape": [
-            13543,
-            64
-          ]
-        },
-        "Snap_20/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "c58b0746803095a004d57f2a1d0ad3b320183a5f78c59c33a5c667ef21dad5a1",
-          "shape": [
-            13543,
-            64
-          ]
-        },
-        "Snap_20/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 3467008,
-          "sha256": "2e7a9f5c1b3544f03b3852a781e701b2ed01aa53a4a3f49177676a2bfa0c47cd",
-          "shape": [
-            13543,
-            64
           ]
         },
         "Snap_20/SfrBulge": {
@@ -2435,30 +2147,6 @@
             22022
           ]
         },
-        "Snap_23/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 88088,
-          "sha256": "c6f3919193d66e7d477eb1332f86e1429d5a3dfb0e08be5cd7e472566adb7c6c",
-          "shape": [
-            22022
-          ]
-        },
-        "Snap_23/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 88088,
-          "sha256": "1f9ee15bce0bf0a5e6125c414ea8835f6d329cc1250f8fe4f30184196c47ee64",
-          "shape": [
-            22022
-          ]
-        },
-        "Snap_23/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 88088,
-          "sha256": "2d31515ac068158b7d300499b0454a8e5e6a8b21569785eef7aebeae926ddabc",
-          "shape": [
-            22022
-          ]
-        },
         "Snap_23/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 88088,
@@ -2489,42 +2177,6 @@
           "sha256": "ef5ff6ab674f1a28c804bf8d4f3d8231eb912a807bb25de72f90666d697c1b9c",
           "shape": [
             22022
-          ]
-        },
-        "Snap_23/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "973a6dd4a2ac35fa7198b0e91a1356516369eda9eb56200243c75963fc0532f4",
-          "shape": [
-            22022,
-            64
-          ]
-        },
-        "Snap_23/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "0fa3d6bbc62e2be1682bb2229a6f9c576d73db8fe067094fc73a89e36816384d",
-          "shape": [
-            22022,
-            64
-          ]
-        },
-        "Snap_23/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "f50615f8cb7c01278dd09962b53a5086ebbbcc04bb16db7dd0ae2c658b221029",
-          "shape": [
-            22022,
-            64
-          ]
-        },
-        "Snap_23/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "61576788e4d682d5b69d21d65ad25e1c521ca19b1f85466b210cd0bb4989262b",
-          "shape": [
-            22022,
-            64
           ]
         },
         "Snap_23/MassLoading": {
@@ -2709,42 +2361,6 @@
           "sha256": "8efbffeb2cb9488623e12769cccdf6082806467c21633a0abd041c2a204dc249",
           "shape": [
             22022
-          ]
-        },
-        "Snap_23/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "ebcff2b96b4ab57b0020072401c81b6b0f3720317e2626ec05c3a74efe646e97",
-          "shape": [
-            22022,
-            64
-          ]
-        },
-        "Snap_23/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "9961bfc1d6ca6df96b388d2eeec09ecb364e26a7ccaf8e6a293dc6c72357f20d",
-          "shape": [
-            22022,
-            64
-          ]
-        },
-        "Snap_23/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "dbef97c2aa32326f32fe367ab099e56abd2acda10ccbc9b1a3db16f2e74e06b8",
-          "shape": [
-            22022,
-            64
-          ]
-        },
-        "Snap_23/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 5637632,
-          "sha256": "f8e8a90359d4d7c7f194b4504e541533d52852f1dfe2e62e65fe9571e073e43d",
-          "shape": [
-            22022,
-            64
           ]
         },
         "Snap_23/SfrBulge": {
@@ -3179,30 +2795,6 @@
             30551
           ]
         },
-        "Snap_27/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 122204,
-          "sha256": "f94b1c07ead7f16454412ce19c41900dd5587f6b16bc1a5a08eeec4fb51d620e",
-          "shape": [
-            30551
-          ]
-        },
-        "Snap_27/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 122204,
-          "sha256": "8fae4730737e2444b64e2a8ace6f3df4a691df274ce2cebc0bd097529a519277",
-          "shape": [
-            30551
-          ]
-        },
-        "Snap_27/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 122204,
-          "sha256": "80f782585e0ace93585c008a74e644afb82e0798c8e928936d8bdafe52aa8d15",
-          "shape": [
-            30551
-          ]
-        },
         "Snap_27/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 122204,
@@ -3233,42 +2825,6 @@
           "sha256": "618f6c02552b7801d7f1ed71123be041d15c5cf519ccc7f8419a71610e58bb72",
           "shape": [
             30551
-          ]
-        },
-        "Snap_27/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "12b177702be4e61ce5480b1090e9d77b62131f310d4f9eec8fb08d80a565563f",
-          "shape": [
-            30551,
-            64
-          ]
-        },
-        "Snap_27/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "6533b280f7b4c7331a6d129b125116002e44c2556ef8b46e6ded218157204d9a",
-          "shape": [
-            30551,
-            64
-          ]
-        },
-        "Snap_27/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "dda59c8a78a2217581477d48056a7d201b5fd37abf266584fdacdba1532bbeb2",
-          "shape": [
-            30551,
-            64
-          ]
-        },
-        "Snap_27/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "f93b8c29a53c3b2c9469ffb9027a1e8a63119a827d5d6d5dfccec1be3c911e0f",
-          "shape": [
-            30551,
-            64
           ]
         },
         "Snap_27/MassLoading": {
@@ -3453,42 +3009,6 @@
           "sha256": "ea7a03045222515caa2c4a671b6e2d4ee5f0f420b359e4357d4638e5f15cb799",
           "shape": [
             30551
-          ]
-        },
-        "Snap_27/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "4552d75bf7daa752777c5dae2bf3e89a15015a4209285960cf34970bf7ee3d88",
-          "shape": [
-            30551,
-            64
-          ]
-        },
-        "Snap_27/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "ad4c40a4ae0b15783df364b71aada274d5014148162e024c737422ec9fc8dd78",
-          "shape": [
-            30551,
-            64
-          ]
-        },
-        "Snap_27/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "f42f49b42dea131af4f52073514e4264af7a38250708b0113e347694b83f8f22",
-          "shape": [
-            30551,
-            64
-          ]
-        },
-        "Snap_27/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 7821056,
-          "sha256": "53cc70557d62e1a90a6106b40f309b42a923a957164d76ea7b91cb6ad5f056b9",
-          "shape": [
-            30551,
-            64
           ]
         },
         "Snap_27/SfrBulge": {
@@ -3923,30 +3443,6 @@
             35882
           ]
         },
-        "Snap_32/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 143528,
-          "sha256": "f571dfc5e7e4d29016a2cba2a60677d485cbeabe868b7a28b3dc16994c8d1352",
-          "shape": [
-            35882
-          ]
-        },
-        "Snap_32/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 143528,
-          "sha256": "96baf03c6782a46cf2cb3672dc843e8b70f9dfdc3ad04d3d757e861a542e14cf",
-          "shape": [
-            35882
-          ]
-        },
-        "Snap_32/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 143528,
-          "sha256": "ccb7f58dfb40759245c157aa2c05b7618c2e3a27a5e8195205c5f82edddb32cd",
-          "shape": [
-            35882
-          ]
-        },
         "Snap_32/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 143528,
@@ -3977,42 +3473,6 @@
           "sha256": "fbc6c705d7c2eefa112c6fcad6f7e196b3e9ad2df4513ae5866b318b3d021af1",
           "shape": [
             35882
-          ]
-        },
-        "Snap_32/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "a9d414927a70c2772c6c64bc50d3bff8d58d5d5ab88192d03349fb4fff34b488",
-          "shape": [
-            35882,
-            64
-          ]
-        },
-        "Snap_32/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "0b8df1fd6d1b0852aa206b7eee15a144c0f904d474b9534d9fa4fcfcd73ac08d",
-          "shape": [
-            35882,
-            64
-          ]
-        },
-        "Snap_32/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "1f62b613effa83007b96a1233171b7be51d51f43594583d1cc57864ff2288e8a",
-          "shape": [
-            35882,
-            64
-          ]
-        },
-        "Snap_32/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "c09626e924069f3212cbbe6afc157b15145f2a61f480eca662bf14877a7839df",
-          "shape": [
-            35882,
-            64
           ]
         },
         "Snap_32/MassLoading": {
@@ -4197,42 +3657,6 @@
           "sha256": "61cbdc7931716af8abb71c03aa57540c1ec8aa0e61e97b87a2bc2482f09999c4",
           "shape": [
             35882
-          ]
-        },
-        "Snap_32/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "88cb02a4e526bc9cf9e3205022cf03f3aad40d4d1b638ad800c7920994d7ad06",
-          "shape": [
-            35882,
-            64
-          ]
-        },
-        "Snap_32/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "ae15a212361cd7e2253e9da59f73dd5d5b198ca370ab23801ad865045aacca9f",
-          "shape": [
-            35882,
-            64
-          ]
-        },
-        "Snap_32/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "a6a8ae763808a03d732f23387d27aacf97e07ba0b70ca2af9247af7c739c524a",
-          "shape": [
-            35882,
-            64
-          ]
-        },
-        "Snap_32/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 9185792,
-          "sha256": "c39a2313e03083b1b4c64cc3132627ebf3605d070e82048dc03138c266d61888",
-          "shape": [
-            35882,
-            64
           ]
         },
         "Snap_32/SfrBulge": {
@@ -4667,30 +4091,6 @@
             37203
           ]
         },
-        "Snap_37/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 148812,
-          "sha256": "977f30064632d896c70ccddf909d2dfa4c804bc5c45b700d940372a40aa8350f",
-          "shape": [
-            37203
-          ]
-        },
-        "Snap_37/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 148812,
-          "sha256": "54e22a7ab21529642fd60719984f20c8c154138f56c1d38fa3ac5816aeebd830",
-          "shape": [
-            37203
-          ]
-        },
-        "Snap_37/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 148812,
-          "sha256": "b6cde7d22ce74b11f661c98fdf8dec83dc3b2a17fcd98643f8d957985032fc61",
-          "shape": [
-            37203
-          ]
-        },
         "Snap_37/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 148812,
@@ -4721,42 +4121,6 @@
           "sha256": "41908346d9aa6aec72bcfa0b704fc661d1d7e2b31cef509615143f004fd032aa",
           "shape": [
             37203
-          ]
-        },
-        "Snap_37/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "fbd9f24d5ccecf47edbb6c2fa015f442ccb83207b6a3b7f69e96fc3431f72d41",
-          "shape": [
-            37203,
-            64
-          ]
-        },
-        "Snap_37/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "88b0ca66defa959505620805563ef209fb0dbfb2656deea310d247a85b7a439f",
-          "shape": [
-            37203,
-            64
-          ]
-        },
-        "Snap_37/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "cc6417d03ddc369ef3a7693a166f8ece425e46e16e7d1bdad2adce51bfa686e2",
-          "shape": [
-            37203,
-            64
-          ]
-        },
-        "Snap_37/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "954fb674f1f360354acc8523a265d19fb4a10052b2f2d74f0bceabbbc5584480",
-          "shape": [
-            37203,
-            64
           ]
         },
         "Snap_37/MassLoading": {
@@ -4941,42 +4305,6 @@
           "sha256": "5e0aa8a2c51bfcbfdbb8fef404d30140f5eb90ef16f3d0a5be70c91c10215e25",
           "shape": [
             37203
-          ]
-        },
-        "Snap_37/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "922601680d967aff7c8f97e314190a2dedc25cb5251b565c6e7dba3ee944c518",
-          "shape": [
-            37203,
-            64
-          ]
-        },
-        "Snap_37/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "0dea2fe4182a571175d29b5d898ebe6156be049ef7ac4ce9aaba5b11505751a8",
-          "shape": [
-            37203,
-            64
-          ]
-        },
-        "Snap_37/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "2073c1719becfade5d68c19bd318020e727dadf6a743628da0f60ea1c14db50c",
-          "shape": [
-            37203,
-            64
-          ]
-        },
-        "Snap_37/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 9523968,
-          "sha256": "3c6f8fc18940555f5e901a6086488850a150dff508e9d5ddd9c17cd9aaa4c4c9",
-          "shape": [
-            37203,
-            64
           ]
         },
         "Snap_37/SfrBulge": {
@@ -5411,30 +4739,6 @@
             36534
           ]
         },
-        "Snap_63/ICS_accrete": {
-          "dtype": "float32",
-          "nbytes": 146136,
-          "sha256": "2cc4a24623b8ffa77c96e94bd850d3dd1bc37fd6e14997fc9367f8b374c5cc8d",
-          "shape": [
-            36534
-          ]
-        },
-        "Snap_63/ICS_disrupt": {
-          "dtype": "float32",
-          "nbytes": 146136,
-          "sha256": "c0bed323def616d2e33e876a0bafdc29632a3bcd1dfa288102923ef17d2a74bb",
-          "shape": [
-            36534
-          ]
-        },
-        "Snap_63/ICS_sum_mt": {
-          "dtype": "float32",
-          "nbytes": 146136,
-          "sha256": "c468eb9abb041663729380a13800882c84ef207485a0c0951a32a59173690fde",
-          "shape": [
-            36534
-          ]
-        },
         "Snap_63/InstabilityBulgeMass": {
           "dtype": "float32",
           "nbytes": 146136,
@@ -5465,42 +4769,6 @@
           "sha256": "2bd0a7389a0f481a872c417f56d435cdc0723245b34776de95c99f81349964cd",
           "shape": [
             36534
-          ]
-        },
-        "Snap_63/MHMetalsBulge": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "024f367aa3715ee5370d558b2fc9388fe49a0e249d4ca4592432e6f4623dd3d4",
-          "shape": [
-            36534,
-            64
-          ]
-        },
-        "Snap_63/MHMetalsDisk": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "18a38608cb7da45d7368e981d98dac9b7497c27b1d9cb47b02a6f1949bf23c79",
-          "shape": [
-            36534,
-            64
-          ]
-        },
-        "Snap_63/MHMetalsICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "52091b2fe2833b8544cc426a3b94fb303ad9fe7ab5874988be346d8bd7de29ec",
-          "shape": [
-            36534,
-            64
-          ]
-        },
-        "Snap_63/MHMetalsICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "149c39cc230abf331bf1169403d9bfa8bf1eb646beef24f0411103d7952370c1",
-          "shape": [
-            36534,
-            64
           ]
         },
         "Snap_63/MassLoading": {
@@ -5685,42 +4953,6 @@
           "sha256": "45bce287ff04214be8eebbef8932cdf3dec882956180fda8051f34b317d10998",
           "shape": [
             36534
-          ]
-        },
-        "Snap_63/SFHMassBulge": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "b2f4ae455e609949490726fe2b67efac23b63bae3ae35c4f973efffd86e8a212",
-          "shape": [
-            36534,
-            64
-          ]
-        },
-        "Snap_63/SFHMassDisk": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "609d331ec719af6670e1e3dd6e02d3396e014a5403c7ccab8fcdf12ca513b494",
-          "shape": [
-            36534,
-            64
-          ]
-        },
-        "Snap_63/SFHMassICSAccrete": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "37f45461a20ffe325a6e95cff56fbff4e98674745c81092aacb80ebd554d03d4",
-          "shape": [
-            36534,
-            64
-          ]
-        },
-        "Snap_63/SFHMassICSDisrupt": {
-          "dtype": "float32",
-          "nbytes": 9352704,
-          "sha256": "734ab94f134416eddabd87a6ba8cf887d72099d219d88d5c557597eb6e2638c8",
-          "shape": [
-            36534,
-            64
           ]
         },
         "Snap_63/SfrBulge": {
@@ -6068,8 +5300,8 @@
           ]
         }
       },
-      "sha256": "0d0d9d1973ef0e592c961fb993725f3f8030240d53a3a0b8a57c7fe65945625b",
-      "size_bytes": 535082869,
+      "sha256": "f5df16ea15126391f6034abefe5c6c0ffa031b973a3fb43407b1f227e460d2be",
+      "size_bytes": 79013970,
       "smoke": {
         "Snap_16": {
           "BlackHoleMass_log10_max": -3.3865725994110107,
@@ -6268,6 +5500,6 @@
   },
   "output_dir": "output/millennium",
   "par_file": "input/millennium.par",
-  "runtime_seconds": 9.33,
+  "runtime_seconds": 9.38,
   "schema_version": 1
 }
