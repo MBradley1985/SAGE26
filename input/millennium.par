@@ -72,7 +72,7 @@ FeedbackEjectionEfficiency  0.3     %mixing efficiency of SN energy with hot gas
 
 ReIncorporationFactor       0.19    %fraction of ejected mass reincorporated per dynamical time to hot
 
-RadioModeEfficiency         0.08    %AGN radio mode efficiency (AGNrecipeOn=2)
+RadioModeEfficiency         0.0584    %AGN radio mode efficiency (AGNrecipeOn=2); = 0.08 * h, the value calibrated before the Bondi rate carried its 1/h
 QuasarModeEfficiency        0.005   %AGN quasar mode wind heating efficiency (AGNrecipeOn>0)
 BlackHoleGrowthRate         0.015   %fraction of cold gas added to the BH during mergers (AGNrecipeOn>0)
 

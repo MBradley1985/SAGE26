@@ -751,8 +751,13 @@ static void agn_accretion_compute(const int centralgal, const double dt, const d
 
     double AGNrate = 0.0;
     if(run_params->AGNrecipeOn == 2) {
-        // Bondi-Hoyle accretion (Bondi 1952)
-        AGNrate = (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x) * BHmass * run_params->RadioModeEfficiency;
+        // Bondi-Hoyle accretion (Bondi 1952; Croton et al. 2006 eq. 10).  x is
+        // m_p k T / Lambda in code units; as for the cooling time, the unit
+        // system carries no h while BHmass is per h, so G * x * BHmass is h times
+        // the rate in code units and needs a factor 1/h.  (SAGE omitted it; the
+        // shipped RadioModeEfficiency was rescaled by h when it was added.)
+        AGNrate = (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x / run_params->Hubble_h) * BHmass
+                * run_params->RadioModeEfficiency;
     } else if(run_params->AGNrecipeOn == 3) {
         // Cold cloud accretion: triggers when M_BH exceeds the sonic-mass threshold
         if(BHmass > AGN_COLD_CLOUD_FRAC * Mvir * CUBE(rcool / Rvir))

@@ -127,7 +127,7 @@ optional parameters take the listed default if omitted.
 
 | Parameter | Units | Default | Description |
 |-----------|-------|---------|-------------|
-| `RadioModeEfficiency` | dimensionless | `0.08` | AGN radio-mode heating efficiency (AGNrecipeOn=2). |
+| `RadioModeEfficiency` | dimensionless | `0.08` | AGN radio-mode efficiency. With `AGNrecipeOn = 2` it scales the Bondi-Hoyle accretion rate, which after v1.0.1 carries the factor `1/h` its units require; the shipped `input/millennium.par` therefore uses `0.0584 = 0.08 * 0.73`, which reproduces the earlier calibration. A Bondi run with another parameter file needs `0.08 * h` for the same behaviour. With `AGNrecipeOn = 1` (no h factor involved) the default `0.08` applies unchanged. |
 | `QuasarModeEfficiency` | dimensionless | `0.005` | AGN quasar-mode wind heating efficiency (AGNrecipeOn > 0). |
 | `BlackHoleGrowthRate` | dimensionless | `0.015` | Fraction of cold gas accreted onto the BH during mergers (AGNrecipeOn > 0). |
 
