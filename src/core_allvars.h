@@ -123,7 +123,7 @@ struct GALAXY
     int32_t   mergeType;  /* 0=none; 1=minor merger; 2=major merger; 3=disk instability; 4=disrupt to ICS */
     int32_t   mergeIntoID;       /* GalaxyIndex of the merger target (output-array index before offset correction) */
     int32_t   mergeIntoSnapNum;  /* snapshot at which the merger is recorded */
-    float dT;                    /* total time interval for this snapshot step [code time units] */
+    double dT;                   /* total time interval for this snapshot step [code time units]; double so the substep arithmetic keeps the precision of Age[] */
 
     /* (sub)halo properties */
     float Pos[3];        /* comoving position, copied from the host halo [Mpc/h] */
@@ -189,6 +189,14 @@ struct GALAXY
     /* full metallicity history - metal mass locked into the stars of SFHMassDisk/SFHMassBulge */
     float MHMetalsDisk[ABSOLUTEMAXSNAPS];  /* metals in stars formed in disk at each snapshot [10^10 Msun/h] */
     float MHMetalsBulge[ABSOLUTEMAXSNAPS]; /* metals in stars formed in bulge (starbursts) at each snapshot [10^10 Msun/h] */
+    /* full ICS history (SaveFullICS) - the intracluster stars by the snapshot bin in which they formed,
+     * split like ICS_disrupt / ICS_accrete (channels of last transfer): Disrupt holds the disk and bulge
+     * histories of satellites disrupted straight into this ICS, Accrete the histories of ICS carried in
+     * by infalling or merging satellites.  Disrupt + Accrete sums to ICS. */
+    float SFHMassICSDisrupt[ABSOLUTEMAXSNAPS];   /* ICS_disrupt by formation bin [10^10 Msun/h] */
+    float SFHMassICSAccrete[ABSOLUTEMAXSNAPS];   /* ICS_accrete by formation bin [10^10 Msun/h] */
+    float MHMetalsICSDisrupt[ABSOLUTEMAXSNAPS];  /* metals in those stars (also needs SaveFullMH) [10^10 Msun/h] */
+    float MHMetalsICSAccrete[ABSOLUTEMAXSNAPS];  /* metals in those stars (also needs SaveFullMH) [10^10 Msun/h] */
     /* ICS assembly tracking.  These are channels of LAST TRANSFER into this
        halo's reservoir, not channels of origin: every gram of ICS is created by
        disrupt_satellite_to_ICS(), but ICS assembled in a progenitor group is
@@ -223,6 +231,8 @@ struct GALAXY
     float infallVmax;        /* Vmax at infall [km/s] */
     float infallStellarMass; /* StellarMass at infall [10^10 Msun/h] */
     float TimeOfInfall;      /* snapshot number at infall (stored as float); -1 = never a satellite */
+    float RamPressureRadius; /* RamPressureStrippingOn: radius, in units of DiskScaleRadius, inside which ram pressure
+                                has truncated the cold-gas disc (a ratchet); -1 = untruncated */
 
     float MassLoading; /* SN mass-loading factor eta = M_ejected / M_* for the current SF episode */
 
@@ -571,6 +581,11 @@ struct params
                                           // correct at any substep count (unlike the Sfr* rate bins).
     int32_t    SaveFullMH;                // 1 = additionally save the per-snapshot MHMetalsDisk/MHMetalsBulge
                                           // histories, the metal mass in the stars of the SFH bins (needs SaveFullSFH = 1)
+    int32_t    RamPressureStrippingOn;    // 1 = satellites also lose cold gas to the ram pressure of their host's hot/CGM
+                                          // gas (default); 0 = off
+    int32_t    SaveFullICS;               // 1 = additionally save SFHMassICSDisrupt/SFHMassICSAccrete, the per-snapshot
+                                          // history of the intracluster stars by channel, and with SaveFullMH also
+                                          // MHMetalsICSDisrupt/MHMetalsICSAccrete (needs SaveFullSFH = 1)
     int32_t    UseM200c;                  // 0: Mvir is the tree's own halo mass (default); 1: the Consistent-Trees readers
                                           // take M200c instead of Rockstar's Bryan & Norman Mvir (other readers already give M200c)
     int32_t    StarburstColdGasOn;        // 0: starbursts use H2 (follows SFprescription); 1: all non-FFB starbursts use cold gas

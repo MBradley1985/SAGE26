@@ -156,6 +156,12 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
             galaxies[p].MHMetalsBulge[snap] = 0.0;
         }
     }
+    if(run_params->SaveFullICS) {
+        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+            galaxies[p].SFHMassICSDisrupt[snap] = galaxies[p].SFHMassICSAccrete[snap] = 0.0;
+            galaxies[p].MHMetalsICSDisrupt[snap] = galaxies[p].MHMetalsICSAccrete[snap] = 0.0;
+        }
+    }
     // Initialize ICS assembly tracking (cumulative mass through each channel)
     galaxies[p].ICS_disrupt = 0.0;
     galaxies[p].ICS_accrete = 0.0;
@@ -193,6 +199,7 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     galaxies[p].infallVmax = -1.0;
     galaxies[p].infallStellarMass = -1.0;
     galaxies[p].TimeOfInfall = -1.0;
+    galaxies[p].RamPressureRadius = -1.0f;
 
     galaxies[p].mdot_cool = 0.0;
     galaxies[p].mdot_stream = 0.0;
@@ -379,10 +386,10 @@ double get_bulge_radius(const int p, struct GALAXY *galaxies, const struct param
         // Zero component radii when the corresponding mass is gone so stale
         // values (e.g. InstabilityBulgeRadius surviving a major-merger reset,
         // or MergerBulgeRadius on a pure-instability bulge) don't persist.
-        if(M_merger == 0.0) {
+        if(M_merger <= 0.0) {
             galaxies[p].MergerBulgeRadius = 0.0;
         }
-        if(M_instability == 0.0) {
+        if(M_instability <= 0.0) {
             galaxies[p].InstabilityBulgeRadius = 0.0;
         }
 

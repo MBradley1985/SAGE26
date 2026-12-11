@@ -34,7 +34,7 @@ struct HDF5_GALAXY_OUTPUT
 
     int64_t *TaskForestNr;   /* cpu-local forest number; internal bookkeeping, never written */
 
-    /* cumulative star formation history - tracks stellar mass formed at each snapshot (controlled by SaveFullSFH) */
+    /* per-snapshot star formation history - stellar mass formed in the interval ending at each snapshot (controlled by SaveFullSFH) */
     float *SFHMassDisk;      /* Shape: [ngalaxies, SimMaxSnaps] - mass formed in disk at each snapshot */
     float *SFHMassBulge;     /* Shape: [ngalaxies, SimMaxSnaps] - mass formed in bulge at each snapshot */
 
@@ -43,11 +43,18 @@ struct HDF5_GALAXY_OUTPUT
     DARKSAGE_OUTPUT_FIELDS(DARKSAGE_FIELD_STRUCT_MEMBER)
     DUSTY_OUTPUT_FIELDS(DARKSAGE_FIELD_STRUCT_MEMBER)   /* DustySAGEMode outputs, NULL when off */
     DARK_DUSTY_OUTPUT_FIELDS(DARKSAGE_FIELD_STRUCT_MEMBER)   /* both modes, NULL unless both are on */
+    ICS_CHANNEL_OUTPUT_FIELDS(DARKSAGE_FIELD_STRUCT_MEMBER)  /* SaveFullICS outputs, NULL when off */
 #undef DARKSAGE_FIELD_STRUCT_MEMBER
 
     /* metallicity history - metal mass in the stars of the SFH bins (controlled by SaveFullMH) */
     float *MHMetalsDisk;     /* Shape: [ngalaxies, SimMaxSnaps] - metals in stars formed in disk at each snapshot */
     float *MHMetalsBulge;    /* Shape: [ngalaxies, SimMaxSnaps] - metals in stars formed in bulge at each snapshot */
+
+    /* ICS history - the intracluster stars by the snapshot bin in which they formed (controlled by SaveFullICS) */
+    float *SFHMassICSDisrupt;   /* Shape: [ngalaxies, SimMaxSnaps] - ICS_disrupt by formation bin */
+    float *SFHMassICSAccrete;   /* Shape: [ngalaxies, SimMaxSnaps] - ICS_accrete by formation bin */
+    float *MHMetalsICSDisrupt;  /* Shape: [ngalaxies, SimMaxSnaps] - metals in those stars (also needs SaveFullMH) */
+    float *MHMetalsICSAccrete;  /* Shape: [ngalaxies, SimMaxSnaps] - metals in those stars (also needs SaveFullMH) */
 };
     
     // Proto-Types //

@@ -9,9 +9,9 @@
  * line in save_hdf5_galaxies() that fills the buffer value.
  *
  * Not listed here (special cases handled explicitly): TaskForestNr (internal
- * per-tree bookkeeping, never written), SFHMassDisk/SFHMassBulge and
- * MHMetalsDisk/MHMetalsBulge (2-D star-formation and metallicity history
- * datasets with their own shape and write path).
+ * per-tree bookkeeping, never written), SFHMassDisk/SFHMassBulge,
+ * MHMetalsDisk/MHMetalsBulge and the SFHMassICS* / MHMetalsICS* pairs (2-D star-formation
+ * and metallicity history datasets with their own shape and write path).
  *
  * SAGE26 -- released under MIT (see LICENSE).
  */
@@ -58,6 +58,14 @@
 /* Outputs of DarkSAGEMode and DustySAGEMode together, written only when both are on (same X() form) */
 #define DARK_DUSTY_OUTPUT_FIELDS(X) \
     X(DiscDust, N_BINS, "Dust in the cold gas of each annulus, summing to ColdDust.", "1.0e10 Msun/h")
+
+/* ICS assembly outputs (channels and deposit-time accumulator), written only when SaveFullICS = 1 (same X() form, written by the same code as
+ * DARKSAGE_OUTPUT_FIELDS), together with the SFHMassICSDisrupt / SFHMassICSAccrete histories that
+ * resolve them by formation time. */
+#define ICS_CHANNEL_OUTPUT_FIELDS(X) \
+    X(ICS_disrupt, 1, "In-situ ICS: cumulative satellite stellar mass stripped directly into THIS halo's ICS reservoir. Channel of last transfer, not of origin -- all ICS originates in disruption, but a packet formed in a progenitor group is booked under ICS_accrete once that group falls in.", "1.0e10 Msun/h") \
+    X(ICS_accrete, 1, "Ex-situ ICS: cumulative already-formed ICS brought into THIS halo by infalling or merging satellites. See ICS_disrupt on why this is a transfer channel, not an origin. ICS_disrupt + ICS_accrete == IntraClusterStars by construction.", "1.0e10 Msun/h") \
+    X(ICS_sum_mt, 1, "Mass-weighted sum m*t (code time) at ICS deposition; divide by (ICS_disrupt+ICS_accrete) for mean assembly lookback.", "1.0e10 Msun/h * code_time")
 
 #define GALAXY_OUTPUT_FIELDS(X) \
     X(SnapNum, SnapNum, int32_t, H5T_NATIVE_INT, \
@@ -113,13 +121,13 @@
       "km/s") \
     X(Spinx, Spinx, float, H5T_NATIVE_FLOAT, \
       "Halo spin in the x direction.", \
-      "Mpc * km/s") \
+      "(Mpc/h)(km/s)") \
     X(Spiny, Spiny, float, H5T_NATIVE_FLOAT, \
       "Halo spin in the y direction.", \
-      "Mpc * km/s") \
+      "(Mpc/h)(km/s)") \
     X(Spinz, Spinz, float, H5T_NATIVE_FLOAT, \
       "Halo spin in the z direction.", \
-      "Mpc * km/s") \
+      "(Mpc/h)(km/s)") \
     X(Len, Len, int32_t, H5T_NATIVE_INT, \
       "Number of particles in this galaxy's halo.", \
       "Unitless") \
@@ -142,7 +150,7 @@
       "Velocity dispersion for this galaxy's halo.", \
       "km/s") \
     X(ColdGas, ColdGas, float, H5T_NATIVE_FLOAT, \
-      "Mass of gas in the cold reseroivr.", \
+      "Mass of gas in the cold reservoir.", \
       "1.0e10 Msun/h") \
     X(StellarMass, StellarMass, float, H5T_NATIVE_FLOAT, \
       "Mass of stars.", \
@@ -154,7 +162,7 @@
       "Mass of gas in the hot reservoir.", \
       "1.0e10 Msun/h") \
     X(EjectedMass, EjectedMass, float, H5T_NATIVE_FLOAT, \
-      "Mass of gass in the ejected reseroivr.", \
+      "Mass of gas in the ejected reservoir.", \
       "1.0e10 Msun/h") \
     X(BlackHoleMass, BlackHoleMass, float, H5T_NATIVE_FLOAT, \
       "Mass of this galaxy's black hole.", \
@@ -163,7 +171,7 @@
       "Mass of intra-cluster stars.", \
       "1.0e10 Msun/h") \
     X(MetalsColdGas, MetalsColdGas, float, H5T_NATIVE_FLOAT, \
-      "Mass of metals in the cold reseroivr.", \
+      "Mass of metals in the cold reservoir.", \
       "1.0e10 Msun/h") \
     X(MetalsStellarMass, MetalsStellarMass, float, H5T_NATIVE_FLOAT, \
       "Mass of metals in stars.", \
@@ -175,7 +183,7 @@
       "Mass of metals in the hot reservoir.", \
       "1.0e10 Msun/h") \
     X(MetalsEjectedMass, MetalsEjectedMass, float, H5T_NATIVE_FLOAT, \
-      "Mass of metals in the ejected reseroivr.", \
+      "Mass of metals in the ejected reservoir.", \
       "1.0e10 Msun/h") \
     X(MetalsIntraClusterStars, MetalsICS, float, H5T_NATIVE_FLOAT, \
       "Mass of metals in intra-cluster stars.", \
@@ -187,10 +195,10 @@
       "Star formation rate within the bulge.", \
       "Msun/yr") \
     X(SfrDiskZ, SfrDiskZ, float, H5T_NATIVE_FLOAT, \
-      "Average metallicity of star-forming disk gas.", \
+      "Metallicity of the star-forming disk gas: gas-weighted within each substep bin, averaged over the bins.", \
       "Unitless") \
     X(SfrBulgeZ, SfrBulgeZ, float, H5T_NATIVE_FLOAT, \
-      "Average metallicity of star-forming bulge gas.", \
+      "Metallicity of the star-forming bulge (burst) gas: gas-weighted within each substep bin, averaged over the bins.", \
       "Unitless") \
     X(DiskRadius, DiskScaleRadius, float, H5T_NATIVE_FLOAT, \
       "Disk scale radius based on Mo, Shude & White (1998)", \
@@ -226,11 +234,11 @@
       "Diagnostic: radio-mode accretion since the previous snapshot before the cap that limits the heating to the cooling (Bondi rate x RadioModeEfficiency, Eddington- and reservoir-limited). Not used by the model.", \
       "1.0e10 Msun/h") \
     X(TimeOfLastMajorMerger, TimeOfLastMajorMerger, float, H5T_NATIVE_FLOAT, \
-      "Time since this galaxy had a major merger.", \
-      "Myr") \
+      "Lookback time to z=0 of this galaxy's last major merger; negative if none.", \
+      "Myr/h") \
     X(TimeOfLastMinorMerger, TimeOfLastMinorMerger, float, H5T_NATIVE_FLOAT, \
-      "Time since this galaxy had a minor merger.", \
-      "Myr") \
+      "Lookback time to z=0 of this galaxy's last minor merger; negative if none.", \
+      "Myr/h") \
     X(TimeOfLastQuasarBurst, TimeOfLastQuasarBurst, float, H5T_NATIVE_FLOAT, \
       "Lookback time to z=0 of this galaxy's last quasar-mode accretion, from a merger or disk instability; negative if none.", \
       "Myr/h") \
@@ -289,26 +297,17 @@
       "NFW halo concentration parameter, set by ConcentrationOn: 1 Ishiyama+21 c-M relation; 2 Vmax/Vvir; 3 Vmax/Vvir, infall values for satellites; 4 Dutton & Maccio 2014 with the Di Cintio et al. 2014 baryonic factor.", \
       "Unitless") \
     X(mdot_cool, mdot_cool, float, H5T_NATIVE_FLOAT, \
-      "Cooling rate of hot halo gas.", \
+      "Quasi-static cooling rate of the hot halo gas in the last substep, after the reservoir cap and AGN suppression (hot regime only).", \
       "Msun/yr") \
     X(mdot_stream, mdot_stream, float, H5T_NATIVE_FLOAT, \
-      "Cooling rate of cold streams.", \
+      "Cold-stream accretion rate from the hot halo gas in the last substep, after the reservoir cap and AGN suppression (hot regime only).", \
       "Msun/yr") \
-    X(ICS_disrupt, ICS_disrupt, float, H5T_NATIVE_FLOAT, \
-      "In-situ ICS: cumulative satellite stellar mass stripped directly into THIS halo's ICS reservoir. Channel of last transfer, not of origin -- all ICS originates in disruption, but a packet formed in a progenitor group is booked under ICS_accrete once that group falls in.", \
-      "1.0e10 Msun/h") \
-    X(ICS_accrete, ICS_accrete, float, H5T_NATIVE_FLOAT, \
-      "Ex-situ ICS: cumulative already-formed ICS brought into THIS halo by infalling or merging satellites. See ICS_disrupt on why this is a transfer channel, not an origin. ICS_disrupt + ICS_accrete == IntraClusterStars by construction.", \
-      "1.0e10 Msun/h") \
-    X(ICS_sum_mt, ICS_sum_mt, float, H5T_NATIVE_FLOAT, \
-      "Mass-weighted sum m*t (code time) at ICS deposition; divide by (ICS_disrupt+ICS_accrete) for mean assembly lookback.", \
-      "1.0e10 Msun/h * code_time") \
     X(g_max, g_max, double, H5T_NATIVE_DOUBLE, \
       "Peak NFW gravitational acceleration of this galaxy's halo at this snapshot (Boylan-Kolchin 2025 FFB test).", \
       "(km/s)^2/(Mpc/h)") \
     X(r_heat, r_heat, float, H5T_NATIVE_FLOAT, \
-      "AGN radio-mode heating radius (ratchet, capped at Rvir in the CGM regime). Cooling is suppressed at r < r_heat.", \
+      "AGN radio-mode heating radius (ratchet; used in the hot regime only). Cooling is suppressed at r < r_heat.", \
       "Mpc/h")\
     X(CoolingRate, CoolingRate, float, H5T_NATIVE_FLOAT, \
-      "Cooling rate of the CGM gas in the halo.", \
+      "Total rate at which gas cooled onto the galaxy (hot halo plus CGM) in the last substep, after suppression.", \
       "Msun/Gyr")

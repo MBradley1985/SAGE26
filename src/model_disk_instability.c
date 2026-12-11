@@ -94,6 +94,11 @@ void check_disk_instability(const int p, const int centralgal, const int halonr,
 
             galaxies[p].BulgeMass += unstable_stars;
             galaxies[p].InstabilityBulgeMass += unstable_stars;  // Track origin of bulge mass
+            // unstable_stars is at most the disk stars, so this only guards
+            // against float rounding: keep BulgeMass <= StellarMass.
+            if(galaxies[p].BulgeMass > galaxies[p].StellarMass) {
+                galaxies[p].BulgeMass = galaxies[p].StellarMass;
+            }
             galaxies[p].MetalsBulgeMass += metallicity * unstable_stars;
             
             // UPDATE: Tonini incremental radius evolution (equation 15)

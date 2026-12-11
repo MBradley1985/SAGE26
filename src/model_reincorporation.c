@@ -3,7 +3,7 @@
  *
  * Implements reincorporate_gas(), which moves gas from the EjectedMass
  * reservoir back into the hot gas reservoir once the halo's circular velocity
- * exceeds the supernova re-entry threshold (Vcrit = 445 km/s scaled by
+ * exceeds the supernova re-entry threshold (Vcrit = 354.53 km/s scaled by
  * ReIncorporationFactor).  With CGMrecipeOn, the destination reservoir is
  * regime-dependent: CGMgas for CGM-regime haloes, HotGas otherwise.
  *
@@ -26,11 +26,12 @@
  * -------------------------------------------------------------------------*/
 
 /* Critical velocity for gas reincorporation.
- * SN ejecta leave the disk at V_SN ~ 501 km/s; a halo can retain the gas when
- * its escape velocity (V_esc = sqrt(2)*V_vir) exceeds V_SN, i.e. when
- * V_vir > V_SN / sqrt(2) ~ 354.53 km/s.  Scaled further by
+ * SN ejecta leave the disk at V_SN = sqrt(eta_SN * E_SN) = 501.38 km/s
+ * (eta_SN = 5e-3 Msun^-1, E_SN = 1e51 erg; quoted as 501 km/s in Paper I
+ * eq. 11).  A halo can retain the gas when its escape velocity
+ * (V_esc = sqrt(2)*V_vir) exceeds V_SN, i.e. when
+ * V_vir > V_SN / sqrt(2) = 354.53 km/s.  Scaled further by
  * ReIncorporationFactor in the parameter file. */
-// static const double REINC_VCRIT_KMS = 445.48;  /* km/s */
 static const double REINC_VCRIT_KMS = 354.53;  /* km/s */
 
 /*

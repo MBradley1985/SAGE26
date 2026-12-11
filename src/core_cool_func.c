@@ -103,16 +103,21 @@ void read_cooling_functions(void)
  * get_rate -- linearly interpolate the cooling rate for metallicity table tab
  * at log-temperature logTemp.
  *
- * Clamps logTemp below at 4.0; above the last table entry (8.5) the rate is
- * extrapolated linearly from the last interval.  Returns log10(cooling rate) in CGS.
+ * Clamps logTemp to the table range [4.0, 8.5] at both ends, so a temperature
+ * above the last entry (Vvir above ~2970 km/s) takes the rate at 10^8.5 K
+ * rather than an extrapolation.  Returns log10(cooling rate) in CGS.
  */
 static double get_rate(int tab, double logTemp)
 {
     const double dlogT = 0.05;
     const double inv_dlogT = 1.0/dlogT;
 
+    const double logT_max = 4.0 + dlogT * LAST_TAB_INDEX;   /* 8.5, the last table entry */
     if(logTemp < 4.0) {
         logTemp = 4.0;
+    }
+    if(logTemp > logT_max) {
+        logTemp = logT_max;
     }
 
     int index = (int) ((logTemp - 4.0) * inv_dlogT);

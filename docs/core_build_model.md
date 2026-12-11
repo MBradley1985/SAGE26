@@ -35,6 +35,14 @@ substeps are mapped back into those bins via
 `step_bin = (step * STEPS) / effective_steps`, so the output schema is
 stable regardless of the integration cadence.
 
+Each galaxy's interval runs from the snapshot it was last evolved to. A
+galaxy created at snapshot `s > 0` starts at snapshot `s - 1`, so its first
+interval is the one ending at `s`. A galaxy created at the first snapshot
+(`s = 0`) has no previous snapshot: its interval is zero (`dT = 0`), so its
+group's infall is added to the central at once but no substeps run (no
+cooling, star formation, feedback, black-hole growth, disk instability or
+mergers) until the next snapshot.
+
 ## Order of operations
 
 `evolve_galaxies()` runs a few setup steps once per snapshot, then enters

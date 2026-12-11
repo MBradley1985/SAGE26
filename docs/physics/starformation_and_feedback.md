@@ -155,8 +155,12 @@ in microUchuu, and by under 3 per cent above ~25 km/s. The peak-retained value
 is no longer written to the output catalogue, so feedback quantities cannot be
 paired against it directly.
 
-**Neither `eta_reheat` nor `reheated_mass` is capped directly.** What limits
-the reheating is the cold gas balance: if `stars + reheated_mass > ColdGas`
+**With `FIREmodeOn = 1`, `eta_reheat` is capped by `capped_eta_reheat()`**
+(`src/model_misc.h`), so that the reheating cost `0.5 * eta_reheat * Vvir^2`
+cannot exceed `MAX_SN_ENERGY_COUPLING` times the SN energy per unit stellar
+mass; the same cap is applied on the merger-burst path. With
+`FIREmodeOn = 0`, `eta_reheat = FeedbackReheatingEpsilon` is not capped.
+Beyond that, the reheating is limited by the cold gas balance: if `stars + reheated_mass > ColdGas`
 both are rescaled by `ColdGas / (stars + reheated_mass)`, so the stars formed
 in a substep cannot exceed `ColdGas / (1 + eta_reheat)`.  In practice this
 rescale fires in a few tenths of a per cent of star formation events and
@@ -211,15 +215,26 @@ gas reservoirs the SN energy escapes the cloud before it can disrupt the
 burst, so the *star formation efficiency* reaches
 `epsilon_FFB ~ 0.2-1.0` instead of the usual few percent. The code still
 bookkeeps the resulting SN feedback; it just does not let feedback
-throttle the SFR.
+throttle the SFR. Unlike the main path, the stars and the reheated mass
+are not rescaled together against `ColdGas`: the stars are capped at
+`ColdGas`, the reheated mass is `eta_reheat` times the capped stars,
+limited to the cold gas the burst leaves behind, and the ejection is
+computed from that reheated mass.
 
-Specifically, the only differences between `starformation_ffb()` and the
+Specifically, the differences between `starformation_ffb()` and the
 standard `starformation_and_feedback()` path are:
 
 1. **SFR formula:** `epsilon_FFB * gas_for_sf / t_dyn` -- no cold-gas
    threshold, no mediation by molecular fraction in `ColdGas` modes.
 2. **No disk-instability check** after SF -- rapid burst SF is assumed
    to stabilise the disk.
+3. **No stars + reheated balance** -- the stars are capped at `ColdGas`
+   alone (see above), so the feedback does not reduce the stars formed.
+
+These differences apply to the FFB star-formation path only. A merger
+burst on an FFB galaxy goes through `collisional_starburst_recipe()` with
+the standard merger-burst feedback, and after a minor merger it runs
+`check_disk_instability()` as for any other galaxy. This is intended.
 
 Everything else still runs:
 
@@ -252,10 +267,13 @@ FFB-eligible:
 Both apply to centrals regardless of the halo's CGM/hot regime, and both read
 the galaxy's own draw (`FFBDraw`), set once when it forms
 (`set_fixed_regime_draws()`). Each halo therefore has its own Li+24 threshold
-mass and its own BK25 concentration quantile, and is re-tested every snapshot,
+mass and its own BK25 concentration quantile, and a central is re-tested every snapshot,
 entering or leaving FFB as its mass and redshift move it across that threshold.
 (Up to v0.98 the draw was fresh every snapshot, so a halo near the threshold
 moved in and out of FFB at constant mass.)
+Only centrals are classified: a satellite's subhalo mass shrinks as it is
+stripped, so satellites keep the `FFBRegime` they had at infall, as they keep
+their CGM regime.
 Dekel+23 sec. 8.2 is explicit that a *disc* density cannot substitute -- it
 "translates to a threshold in redshift with no explicit mass dependence", their
 eq. 63 giving `n_d ~ Mvir^0.05` -- which is why mode 8 is no longer a disc

@@ -155,6 +155,27 @@ static double ionized_gas_fraction(const double coldgas_code, const double rs_co
 }
 
 /*
+ * neutral_atomic_hydrogen -- the HI mass of galaxy g's cold gas.
+ *
+ * The atomic remainder of the cold hydrogen, ColdGas * HYDROGEN_MASS_FRAC -
+ * H2gas (floored at 0), less the ionised fraction of the outer disk
+ * (ionized_gas_fraction, the Shark cut at SIGMA_HI_CRIT).  The cut applies to
+ * the atomic remainder only: H2 is central and shielded.  Used by the star
+ * formation step and by the hydrogen refresh after a merger burst, so both
+ * report the same HI.
+ */
+double neutral_atomic_hydrogen(const struct GALAXY *g, const struct params *run_params)
+{
+    double atomicH = g->ColdGas * HYDROGEN_MASS_FRAC - g->H2gas;
+    if(atomicH < 0.0) {
+        atomicH = 0.0;  // H2 is capped at the budget; this guards float rounding only
+    }
+    const double f_ion = ionized_gas_fraction(g->ColdGas, atomic_disk_radius(g->DiskScaleRadius),
+                                              run_params->Hubble_h, SIGMA_HI_CRIT);
+    return atomicH * (1.0 - f_ion);
+}
+
+/*
  * SFprescription == 0 -- Croton et al. (2006): stars form from cold gas
  * above the Kauffmann (1996) eq. 7 critical mass.  Does not touch H2gas.
  *
@@ -996,6 +1017,8 @@ if(run_params->SupernovaRecipeOn == 1) {
                 run_params->FeedbackReheatingEpsilon * fire_scaling, galaxies[p].Vvir, run_params);
             galaxies[p].MassLoading  = (float)eta_reheat;
             reheated_mass            = eta_reheat * stars;
+        } else {
+            galaxies[p].MassLoading  = 0.0f;  // no valid FIRE scaling: no reheating this burst
         }
     } else {
         reheated_mass = run_params->FeedbackReheatingEpsilon * stars;
@@ -1006,9 +1029,19 @@ XASSERT(reheated_mass >= 0.0, -1,
         "Error: Expected reheated gas-mass = %g to be >=0.0\n", reheated_mass);
 
 // No stars + reheated balance here: the burst is feedback-free, so the stars
-// are not limited by the reheated mass.  The caller clamps reheated_mass to
-// the cold gas left after the burst.
-if(stars > galaxies[p].ColdGas) stars = galaxies[p].ColdGas;
+// are capped at the cold gas but not rescaled against the reheated mass.
+// The reheated mass is formed from the capped stars and limited to the cold
+// gas the burst leaves behind, so the ejection below is computed from the
+// reheated mass that is actually removed (the caller's clamp then does
+// nothing).
+if(stars > galaxies[p].ColdGas) {
+    reheated_mass *= galaxies[p].ColdGas / stars;
+    stars = galaxies[p].ColdGas;
+}
+{
+    const double cold_left = galaxies[p].ColdGas - (1.0 - run_params->RecycleFraction) * stars;
+    if(reheated_mass > cold_left) reheated_mass = (cold_left > 0.0) ? cold_left : 0.0;
+}
 
 if(run_params->SupernovaRecipeOn == 1) {
     if(galaxies[p].Vvir > 0.0) {
@@ -1216,8 +1249,10 @@ static void darksage_form_stars(const int p, const int centralgal, const double 
     }
     const double FracZleaveDiskVal = run_params->FracZleaveDisk * exp(-1.0 * galaxies[centralgal].Mvir / KD11_METAL_HALO_MASS);
 
-    galaxies[p].SfrDiskColdGas[step] = galaxies[p].ColdGas;
-    galaxies[p].SfrDiskColdGasMetals[step] = galaxies[p].MetalsColdGas;
+    // Accumulate (+=) per substep bin, as the merger burst does for the bulge,
+    // so SfrDiskZ is the gas-weighted metallicity of all samples in the bin.
+    galaxies[p].SfrDiskColdGas[step] += galaxies[p].ColdGas;
+    galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
 
     /* Step 1: star formation, reheating and yields in each annulus */
     double new_stars[N_BINS], new_stars_metals[N_BINS];
@@ -1545,18 +1580,7 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
     // central and shielded -- so the molecular and ionised claims can no longer
     // overdraw the hydrogen budget and HI is non-negative by construction. Only
     // HI is debited; SF/ColdGas are untouched.
-    {
-        double atomicH = galaxies[p].ColdGas * HYDROGEN_MASS_FRAC - galaxies[p].H2gas;
-        if(atomicH < 0.0) {
-            atomicH = 0.0;  // H2 is capped at the budget; this guards float rounding only
-            // clamp_count_h1_negative++;
-        }
-        const double f_ion = ionized_gas_fraction(galaxies[p].ColdGas,
-                                                  atomic_disk_radius(galaxies[p].DiskScaleRadius),
-                                                  run_params->Hubble_h, SIGMA_HI_CRIT);
-        atomicH *= (1.0 - f_ion);
-        galaxies[p].H1gas = atomicH;
-    }
+    galaxies[p].H1gas = neutral_atomic_hydrogen(&galaxies[p], run_params);
 
     stars = strdot * dt;
     if(stars < 0.0) {
@@ -1569,8 +1593,10 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
 
     // update the star formation rate
     galaxies[p].SfrDisk[step] += stars / dt;
-    galaxies[p].SfrDiskColdGas[step] = galaxies[p].ColdGas;
-    galaxies[p].SfrDiskColdGasMetals[step] = galaxies[p].MetalsColdGas;
+    // Accumulate (+=) per substep bin, as the merger burst does for the bulge,
+    // so SfrDiskZ is the gas-weighted metallicity of all samples in the bin.
+    galaxies[p].SfrDiskColdGas[step] += galaxies[p].ColdGas;
+    galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
 
     // update for star formation
     metallicity = get_metallicity(galaxies[p].ColdGas, galaxies[p].MetalsColdGas);
@@ -1608,7 +1634,9 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
                                        sfr_shape, dt, galaxies, run_params);
     }
 
-    // check for disk instability
+    // Check for disk instability.  This runs before this substep's metal
+    // yield is added to the cold gas below, so an instability burst sees the
+    // pre-yield gas metallicity.  The order is deliberate.
     if(run_params->DiskInstabilityOn) {
         check_disk_instability(p, centralgal, halonr, time, dt, step, galaxies, run_params);
     }
@@ -1666,11 +1694,10 @@ double update_from_star_formation(const int p, const double stars, const double 
     galaxies[p].MetalsStellarMass += metallicity * (1 - RecycleFraction) * stars;
 
     // H2gas and H1gas were computed before SF depleted ColdGas; clamp so they
-    // remain consistent with the remaining cold gas. Only applies to H2-tracking
-    // prescriptions (0=Croton and 2=Somerville-noH2 never set H2gas/H1gas).
-    if(sf_prescription_tracks_h2(run_params->SFprescription)) {
-        clamp_phases_to_hydrogen(&galaxies[p]);
-    }
+    // remain consistent with the remaining cold gas.  This runs for every
+    // prescription: 0 (Croton) and 2 (Somerville, no H2) leave H2gas at 0 but
+    // still set H1gas from the pre-SF cold gas, so H1gas needs the clamp too.
+    clamp_phases_to_hydrogen(&galaxies[p]);
 
     return locked_dust;
 }
@@ -1802,15 +1829,24 @@ void update_from_feedback(const int p, const int centralgal, double reheated_mas
             reheated_mass, galaxies[p].ColdGas);
 
     if(run_params->SupernovaRecipeOn == 1) {
-        // Remove reheated mass from cold gas (same for all regimes)
+        // Remove reheated mass from cold gas (same for all regimes).  When the
+        // reheating takes all the remaining cold gas, all of its metals go with
+        // it: metallicity * reheated_mass would leave a round-off residue of
+        // either sign in an empty reservoir, so the metals moved are set to
+        // MetalsColdGas and the reheated gas carries their metallicity.
         const double reheated_dust = dust_move(&galaxies[p].ColdDust, galaxies[p].ColdGas, reheated_mass, NULL);
-        galaxies[p].ColdGas -= reheated_mass;
-        galaxies[p].MetalsColdGas -= metallicity * reheated_mass;
-        if(sf_prescription_tracks_h2(run_params->SFprescription)) {
-            clamp_phases_to_hydrogen(&galaxies[p]);
+        double reheated_metallicity = metallicity;
+        if(reheated_mass > 0.0 && reheated_mass >= galaxies[p].ColdGas) {
+            reheated_metallicity = galaxies[p].MetalsColdGas / reheated_mass;
+            galaxies[p].ColdGas = 0.0;
+            galaxies[p].MetalsColdGas = 0.0;
+        } else {
+            galaxies[p].ColdGas -= reheated_mass;
+            galaxies[p].MetalsColdGas -= metallicity * reheated_mass;
         }
+        clamp_phases_to_hydrogen(&galaxies[p]);  /* all prescriptions; see update_from_star_formation */
 
-        route_feedback_to_reservoirs(p, centralgal, reheated_mass, ejected_mass, metallicity, reheated_dust, galaxies, run_params);
+        route_feedback_to_reservoirs(p, centralgal, reheated_mass, ejected_mass, reheated_metallicity, reheated_dust, galaxies, run_params);
     }
 }
 
@@ -1897,8 +1933,8 @@ void starformation_ffb(const int p, const int centralgal, const double dt, const
     // SFR TRACKING AND STAR FORMATION UPDATE
     // ========================================================================
     galaxies[p].SfrDisk[step] += stars / dt;
-    galaxies[p].SfrDiskColdGas[step]       = galaxies[p].ColdGas;
-    galaxies[p].SfrDiskColdGasMetals[step] = galaxies[p].MetalsColdGas;
+    galaxies[p].SfrDiskColdGas[step]       += galaxies[p].ColdGas;        /* accumulate, as the main path */
+    galaxies[p].SfrDiskColdGasMetals[step] += galaxies[p].MetalsColdGas;
 
     metallicity = get_metallicity(galaxies[p].ColdGas, galaxies[p].MetalsColdGas);
     const double locked_dust = update_from_star_formation(p, stars, metallicity, galaxies, run_params);

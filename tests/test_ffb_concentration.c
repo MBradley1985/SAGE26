@@ -245,6 +245,32 @@ void test_concentration_vmax_vvir_edge_cases()
     ASSERT_EQUAL_DOUBLE(0.0, c_sub, "c = 0 when Vmax/Vvir < 1 (unresolved)");
 }
 
+/* Bisection to 60 halvings of [2.16, 200]; the residual is round-off. */
+static const double NFW_ROOT_TOL = 1e-6;
+
+void test_concentration_vmax_vvir_near_unity()
+{
+    /*
+     * Asserts: for Vmax/Vvir just above 1 the inversion returns the root on
+     *          the rising branch of A c / mu(c), not the bracket end c = 1.
+     *
+     * Setup: Vmax/Vvir = 1.001, inside the range the old [1, 200] bracket
+     *        locked to c = 1.
+     *
+     * Why: A c / mu(c) has a minimum of 0.99997 at c = 2.1626, so every ratio
+     *        >= 1 has one root with c > 2.1626; the returned c must satisfy
+     *        A c / mu(c) = (Vmax/Vvir)^2.
+     */
+    BEGIN_TEST("Vmax/Vvir concentration: ratio just above 1");
+
+    const double ratio = 1.001;
+    const double c = concentration_from_vmax_vvir(ratio * 100.0, 100.0);
+    const double mu = log(1.0 + c) - c / (1.0 + c);
+
+    ASSERT_GREATER_THAN(c, 2.16, "Root lies on the rising branch");
+    ASSERT_CLOSE(ratio * ratio, 0.21621 * c / mu, NFW_ROOT_TOL, "Returned c solves the NFW relation");
+}
+
 /* ═══════════════════════════════════════════════════════════════════
  *  5.  Concentration selection (get_halo_concentration)
  * ═══════════════════════════════════════════════════════════════════ */
@@ -419,6 +445,43 @@ void test_ffb_mode0_all_normal()
     ASSERT_EQUAL_INT(0, gals[0].FFBRegime, "Galaxy 0: FFBRegime=0 when mode off");
     ASSERT_EQUAL_INT(0, gals[1].FFBRegime, "Galaxy 1: FFBRegime=0 when mode off");
     ASSERT_EQUAL_INT(0, gals[2].FFBRegime, "Galaxy 2: FFBRegime=0 when mode off");
+}
+
+void test_ffb_satellites_keep_infall_regime()
+{
+    /*
+     * Asserts: determine_and_store_ffb_regime() classifies centrals only; a
+     *          satellite keeps the FFBRegime it already has.
+     *
+     * Setup: Li+24 mode at z = 10; a central and a satellite both 100x above
+     *        the FFB threshold mass, with FFBRegime preset to 0, and a
+     *        satellite far below the threshold with FFBRegime preset to 1.
+     *
+     * Physical reason: f_ffb -> 1 far above the threshold, so the central
+     *        becomes FFB.  A satellite's subhalo mass does not measure the
+     *        halo the criterion refers to, so its flag must not change in
+     *        either direction.
+     */
+    BEGIN_TEST("FFB classification: centrals only, satellites keep their flag");
+
+    struct params rp;
+    init_millennium_params(&rp);
+    rp.EnhancedStarFormationOn = 1;
+
+    const double z = 10.0;
+    const double M_big = 100.0 * calculate_ffb_threshold_mass(z, &rp);
+
+    struct GALAXY gals[3];
+    memset(gals, 0, sizeof(gals));
+    gals[0].Type = 0; gals[0].Mvir = M_big; gals[0].Rvir = 0.05; gals[0].FFBRegime = 0;
+    gals[1].Type = 1; gals[1].Mvir = M_big; gals[1].Rvir = 0.05; gals[1].FFBRegime = 0;
+    gals[2].Type = 1; gals[2].Mvir = 1e-6 * M_big; gals[2].Rvir = 0.01; gals[2].FFBRegime = 1;
+
+    determine_and_store_ffb_regime(3, z, gals, &rp);
+
+    ASSERT_EQUAL_INT(1, gals[0].FFBRegime, "Massive central becomes FFB");
+    ASSERT_EQUAL_INT(0, gals[1].FFBRegime, "Massive satellite keeps FFBRegime = 0");
+    ASSERT_EQUAL_INT(1, gals[2].FFBRegime, "Low-mass satellite keeps FFBRegime = 1");
 }
 
 void test_ffb_mode1_sigmoid_limits()
@@ -903,6 +966,7 @@ int main()
     test_concentration_vmax_vvir_known_values();
     test_concentration_vmax_vvir_monotonic();
     test_concentration_vmax_vvir_edge_cases();
+    test_concentration_vmax_vvir_near_unity();
 
     /* Concentration mode selection */
     test_concentration_off();
@@ -916,6 +980,7 @@ int main()
 
     /* FFB regime determination */
     test_ffb_mode0_all_normal();
+    test_ffb_satellites_keep_infall_regime();
     test_ffb_mode1_sigmoid_limits();
     test_ffb_same_seed_reproduces();
     test_ffb_regime_does_not_gate();

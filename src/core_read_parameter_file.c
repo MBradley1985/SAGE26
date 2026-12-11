@@ -108,6 +108,8 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->BulgeSizeOn                = 3;
     run_params->SaveFullSFH                = 0;
     run_params->SaveFullMH                 = 0;
+    run_params->SaveFullICS                = 0;
+    run_params->RamPressureStrippingOn     = 1;
     run_params->UseM200c                   = 0;   /* tree's own halo mass */
     run_params->StarburstColdGasOn         = 1;
     run_params->H2DepletionMode            = 0;   /* as input/millennium.par */
@@ -194,6 +196,8 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("BulgeSizeOn",           &(run_params->BulgeSizeOn),          INT, 0);
     REG("SaveFullSFH",           &(run_params->SaveFullSFH),          INT, 0);
     REG("SaveFullMH",            &(run_params->SaveFullMH),           INT, 0);
+    REG("SaveFullICS",           &(run_params->SaveFullICS),          INT, 0);
+    REG("RamPressureStrippingOn", &(run_params->RamPressureStrippingOn), INT, 0);
     REG("UseM200c",              &(run_params->UseM200c),             INT, 0);
     REG("StarburstColdGasOn",    &(run_params->StarburstColdGasOn),   INT, 0);
     REG("H2DepletionMode",       &(run_params->H2DepletionMode),      INT, 0);
@@ -557,6 +561,8 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"H2RadialIntegrationOn",  run_params->H2RadialIntegrationOn,  0, 1},
             {"SaveFullSFH",            run_params->SaveFullSFH,            0, 1},
             {"SaveFullMH",             run_params->SaveFullMH,             0, 1},
+            {"SaveFullICS",            run_params->SaveFullICS,            0, 1},
+            {"RamPressureStrippingOn", run_params->RamPressureStrippingOn, 0, 1},
             {"UseM200c",               run_params->UseM200c,               0, 1},
             {"StarburstColdGasOn",     run_params->StarburstColdGasOn,     0, 1},
             {"H2DepletionMode",        run_params->H2DepletionMode,        0, H2DEPLETIONMODE_MAX},
@@ -586,6 +592,12 @@ int read_parameter_file(const char *fname, struct params *run_params)
     /* The metal histories only give a metallicity when divided by the SFH mass bins. */
     if(run_params->SaveFullMH && !run_params->SaveFullSFH) {
         fprintf(stderr, "Error: SaveFullMH = 1 needs SaveFullSFH = 1.\n");
+        ABORT(EXIT_FAILURE);
+    }
+
+    /* The ICS history is built from the disk and bulge histories of the disrupted satellites. */
+    if(run_params->SaveFullICS && !run_params->SaveFullSFH) {
+        fprintf(stderr, "Error: SaveFullICS = 1 needs SaveFullSFH = 1.\n");
         ABORT(EXIT_FAILURE);
     }
 

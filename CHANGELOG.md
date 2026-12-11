@@ -8,6 +8,62 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## v1.1.0 -- unreleased
+
+Bug fixes from the second Mimic review of v1.0.1, two new options and a new
+default for satellite stripping. **The model and its output change**; Paper I
+and Paper II were run with v1.0.x. Effects quoted are for mini-Millennium.
+
+### Model changes (default output)
+
+- Satellite stripping is time-based: each substep removes
+  1 - exp(-dt / t_dyn) of a satellite's baryon excess, with its own
+  Rvir/Vvir, so stripping no longer depends on the substep count or the
+  snapshot cadence (it was excess/N per substep, ~64% per snapshot).
+- New `RamPressureStrippingOn` (default 1): Gunn & Gott (1972) stripping of
+  satellites' cold gas by the host's HotGas (isothermal) and CGMgas
+  (Carr et al. 2023 profile); bulk exponential disc in DarkSAGEMode 0-1
+  (mode 1 stays identical to mode 0), per annulus as in DarkSage in modes 2-3.
+- FFB bursts compute the SN ejection from the reheated mass actually removed
+  (z = 7.3: M* -19%, SFRD -12%; < 0.4% below z = 3).
+- The CGM cooling time and the hot-halo cooling density carry their factor
+  1/h (CGM t_cool +0.13 dex, r_cool -0.07 dex; z = 0 M* -1.4%).
+- The Bondi-Hoyle radio-mode rate carries its factor 1/h;
+  `RadioModeEfficiency` in the shipped par files is 0.0584 (= 0.08 h), which
+  reproduces the previous calibration exactly.
+- Orphans of a merged Type 1 go to the FoF central (3 events); one
+  morphology test per merger for the satellite's disk stars; FFB
+  classification for centrals only; the ionisation cut applies to H1 after
+  merger bursts; instability bursts split their yield independently of
+  ThreshMajorMerger; galaxies born at the first snapshot get a zero interval.
+- Round-off conservation: emptied reservoirs hand over all their metals (no
+  negative MetalsColdGas), stripping credits the metals debited, quasar winds
+  clear H2/HI, `dT` is a double.
+
+### Diagnostics and metadata
+
+- `CoolingRate` is true Msun/Gyr (values fall by h); `mdot_cool`/`mdot_stream`
+  are the applied rates; `RcoolToRvir` is -1 outside the hot path; `SfrDiskZ`
+  is gas-weighted per bin; the NFW concentration inversion no longer locks to
+  c = 1; merger times, Spin, r_heat, SFH and tcool descriptions corrected;
+  binary `TimeOfInfall` is a snapshot number.
+
+### New options and output
+
+- `SaveFullICS` (needs `SaveFullSFH`): per-snapshot ICS histories by channel,
+  `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and their metals with
+  `SaveFullMH`). `ICS_disrupt`, `ICS_accrete` and `ICS_sum_mt` are now written
+  to HDF5 only with `SaveFullICS` (the binary layout is unchanged).
+- `input/millennium.par` writes the SAGE16 snapshot list
+  (63 37 32 27 23 20 18 16) and no per-snapshot histories.
+
+### Plotting and documentation
+
+- Plotting defects fixed in `allresults-local/-history/-compare.py`; the
+  history scripts handle runs that write only some snapshots.
+- Physics and output documentation corrected (reincorporation constant
+  354.53 km/s, stripping, SFH bins, FFB differences, regime behaviour).
+
 ## v1.0.1 -- 2026-12-08
 
 Documentation and metadata only; the model and its output are unchanged from

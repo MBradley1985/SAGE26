@@ -324,23 +324,33 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
 
         }
         
-        // Conditionally create 2D datasets for cumulative SFH if SaveFullSFH is enabled
+        // Conditionally create 2D datasets for per-snapshot SFH if SaveFullSFH is enabled
         if(run_params->SaveFullSFH) {
             herr_t sfh_status;  // Use different name to avoid shadowing macro's 'status'
             
-            // Create 2D datasets for cumulative SFH (stellar mass formed at each snapshot)
-            // and, with SaveFullMH, the metal mass in those stars
-            const char *cum_sfh_names[4] = {"SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge"};
-            const char *cum_sfh_descriptions[4] = {
-                "Cumulative star formation history - stellar mass formed in disk at each snapshot (10^10 Msun/h)",
-                "Cumulative star formation history - stellar mass formed in bulge (starbursts) at each snapshot (10^10 Msun/h)",
-                "Metallicity history - metal mass in stars formed in disk at each snapshot (10^10 Msun/h)",
-                "Metallicity history - metal mass in stars formed in bulge (starbursts) at each snapshot (10^10 Msun/h)"
+            // Create 2D datasets for per-snapshot SFH (stellar mass formed at each snapshot),
+            // with SaveFullMH the metal mass in those stars, and with SaveFullICS the same
+            // histories for the intracluster stars
+            const char *cum_sfh_names[8] = {"SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge",
+                                            "SFHMassICSDisrupt", "SFHMassICSAccrete", "MHMetalsICSDisrupt", "MHMetalsICSAccrete"};
+            const char *cum_sfh_descriptions[8] = {
+                "Star formation history - stellar mass formed in the disk during the interval ending at each snapshot (one bin per snapshot, not cumulative) (10^10 Msun/h)",
+                "Star formation history - stellar mass formed in the bulge (starbursts) during the interval ending at each snapshot (one bin per snapshot, not cumulative) (10^10 Msun/h)",
+                "Metallicity history - metal mass in the disk stars formed during the interval ending at each snapshot (10^10 Msun/h)",
+                "Metallicity history - metal mass in the bulge stars formed during the interval ending at each snapshot (10^10 Msun/h)",
+                "ICS history, disrupt channel - stars disrupted straight into this ICS, by the interval (ending at each snapshot) in which they formed; sums to ICS_disrupt (10^10 Msun/h)",
+                "ICS history, accrete channel - ICS carried in by infalling or merging satellites, by the interval (ending at each snapshot) in which it formed; sums to ICS_accrete (10^10 Msun/h)",
+                "ICS metallicity history, disrupt channel - metal mass in the SFHMassICSDisrupt stars (10^10 Msun/h)",
+                "ICS metallicity history, accrete channel - metal mass in the SFHMassICSAccrete stars (10^10 Msun/h)"
             };
-            const char *cum_sfh_units[4] = {"10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h"};
-            const int num_cum_datasets = run_params->SaveFullMH ? 4 : 2;
+            const char *cum_sfh_units[8] = {"10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h",
+                                            "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h"};
+            const int ics_mh = run_params->SaveFullICS && run_params->SaveFullMH;
+            const int cum_enabled[8] = {1, 1, run_params->SaveFullMH, run_params->SaveFullMH,
+                                        run_params->SaveFullICS, run_params->SaveFullICS, ics_mh, ics_mh};
 
-            for(int cum_idx = 0; cum_idx < num_cum_datasets; cum_idx++) {
+            for(int cum_idx = 0; cum_idx < 8; cum_idx++) {
+                if(!cum_enabled[cum_idx]) continue;
                 snprintf(full_field_name, 2*MAX_STRING_LEN - 1, "Snap_%d/%s", run_params->ListOutputSnaps[snap_idx], cum_sfh_names[cum_idx]);
                 
                 // Create 2D dataset with shape [0, SimMaxSnaps] initially, extensible in first dimension
@@ -350,20 +360,20 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                 
                 hid_t prop_cum = H5Pcreate(H5P_DATASET_CREATE);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(prop_cum, (int32_t) prop_cum,
-                                                "Could not create property list for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not create property list for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 sfh_status = H5Pset_chunk(prop_cum, 2, chunk_dims_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Could not set chunking for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not set chunking for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 hid_t dataspace_cum = H5Screate_simple(2, dims_cum, maxdims_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(dataspace_cum, (int32_t) dataspace_cum,
-                                                "Could not create dataspace for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not create dataspace for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 hid_t dataset_cum = H5Dcreate2(file_id, full_field_name, H5T_NATIVE_FLOAT, dataspace_cum,
                                                H5P_DEFAULT, prop_cum, H5P_DEFAULT);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(dataset_cum, (int32_t) dataset_cum,
-                                                "Could not create cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Could not create per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 // Set metadata attributes. The attribute datatype is MAX_STRING_LEN
                 // wide and H5Awrite reads that many bytes from the source, so the
@@ -380,20 +390,20 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                 
                 sfh_status = H5Dclose(dataset_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Failed to close cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Failed to close per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 sfh_status = H5Pclose(prop_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Failed to close property list for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Failed to close property list for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 sfh_status = H5Sclose(dataspace_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
-                                                "Failed to close dataspace for cumulative SFH dataset %s", cum_sfh_names[cum_idx]);
+                                                "Failed to close dataspace for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
             }
         }
     }
 
-    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1) {
+    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->SaveFullICS) {
         for(int32_t snap_idx = 0; snap_idx < run_params->NumSnapOutputs; snap_idx++) {
             const int32_t ds_status = create_darksage_datasets(file_id, snap_idx, run_params);
             if(ds_status != EXIT_SUCCESS) return ds_status;
@@ -424,9 +434,9 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
 #undef SAGE_FIELD_MALLOC
         MALLOC_GALAXY_OUTPUT_INNER_ARRAY(snap_idx, TaskForestNr);
         
-        /* Conditionally allocate cumulative SFH arrays if SaveFullSFH is enabled */
+        /* Conditionally allocate per-snapshot SFH arrays if SaveFullSFH is enabled */
         if(run_params->SaveFullSFH) {
-            /* Allocate memory for cumulative SFH - SimMaxSnaps elements per galaxy */
+            /* Allocate memory for per-snapshot SFH - SimMaxSnaps elements per galaxy */
             save_info->buffer_output_gals[snap_idx].SFHMassDisk = malloc(save_info->buffer_size * run_params->SimMaxSnaps * sizeof(float));
             save_info->buffer_output_gals[snap_idx].SFHMassBulge = malloc(save_info->buffer_size * run_params->SimMaxSnaps * sizeof(float));
             
@@ -469,7 +479,31 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
             const int mode_on = (run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode >= 1);
             DARK_DUSTY_OUTPUT_FIELDS(DARKSAGE_FIELD_MALLOC)
         }
+        {
+            const int mode_on = (run_params->SaveFullICS == 1);
+            ICS_CHANNEL_OUTPUT_FIELDS(DARKSAGE_FIELD_MALLOC)
+        }
 #undef DARKSAGE_FIELD_MALLOC
+
+        /* Conditionally allocate the ICS history arrays if SaveFullICS is enabled
+         * (the MHMetalsICS* pair also needs SaveFullMH) */
+        {
+            float **ics_bufs[4] = {&save_info->buffer_output_gals[snap_idx].SFHMassICSDisrupt,
+                                   &save_info->buffer_output_gals[snap_idx].SFHMassICSAccrete,
+                                   &save_info->buffer_output_gals[snap_idx].MHMetalsICSDisrupt,
+                                   &save_info->buffer_output_gals[snap_idx].MHMetalsICSAccrete};
+            const int ics_on[4] = {run_params->SaveFullICS, run_params->SaveFullICS,
+                                   run_params->SaveFullICS && run_params->SaveFullMH,
+                                   run_params->SaveFullICS && run_params->SaveFullMH};
+            for(int k = 0; k < 4; k++) {
+                *ics_bufs[k] = NULL;
+                if(ics_on[k]) {
+                    *ics_bufs[k] = malloc(save_info->buffer_size * run_params->SimMaxSnaps * sizeof(float));
+                    CHECK_POINTER_AND_RETURN_ON_NULL(*ics_bufs[k], "Could not allocate an ICS history buffer (SimMaxSnaps=%d)",
+                                                     run_params->SimMaxSnaps);
+                }
+            }
+        }
 
         /* Conditionally allocate metallicity history arrays if SaveFullMH is enabled */
         save_info->buffer_output_gals[snap_idx].MHMetalsDisk = NULL;
@@ -725,12 +759,18 @@ int32_t finalize_hdf5_galaxy_files(const struct forest_info *forest_info, struct
         DARKSAGE_OUTPUT_FIELDS(DARKSAGE_FIELD_FREE)
         DUSTY_OUTPUT_FIELDS(DARKSAGE_FIELD_FREE)
         DARK_DUSTY_OUTPUT_FIELDS(DARKSAGE_FIELD_FREE)
+        ICS_CHANNEL_OUTPUT_FIELDS(DARKSAGE_FIELD_FREE)
 #undef DARKSAGE_FIELD_FREE
 
         if(run_params->SaveFullMH) {
             free(save_info->buffer_output_gals[snap_idx].MHMetalsDisk);
             free(save_info->buffer_output_gals[snap_idx].MHMetalsBulge);
         }
+        /* NULL unless SaveFullICS (and, for the metals, SaveFullMH) */
+        free(save_info->buffer_output_gals[snap_idx].SFHMassICSDisrupt);
+        free(save_info->buffer_output_gals[snap_idx].SFHMassICSAccrete);
+        free(save_info->buffer_output_gals[snap_idx].MHMetalsICSDisrupt);
+        free(save_info->buffer_output_gals[snap_idx].MHMetalsICSAccrete);
     }
 
     myfree(save_info->buffer_output_gals);
@@ -1011,9 +1051,9 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
     save_info->buffer_output_gals[output_snap_idx].SfrDiskZ[gals_in_buffer] = tmp_SfrDiskZ;
     save_info->buffer_output_gals[output_snap_idx].SfrBulgeZ[gals_in_buffer] = tmp_SfrBulgeZ;
     
-    // Conditionally save cumulative SFH arrays if SaveFullSFH is enabled
+    // Conditionally save per-snapshot SFH arrays if SaveFullSFH is enabled
     if(run_params->SaveFullSFH) {
-        // Save cumulative star formation history (stellar mass formed at each snapshot)
+        // Copy the per-snapshot SFH bins (stellar mass formed in the interval ending at each snapshot)
         for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             const int idx = gals_in_buffer * run_params->SimMaxSnaps + snap;  // Index into flattened 2D array
             save_info->buffer_output_gals[output_snap_idx].SFHMassDisk[idx] = g->SFHMassDisk[snap];
@@ -1044,6 +1084,14 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         }
 #undef DUSTY_FIELD_PACK
     }
+    if(run_params->SaveFullICS) {
+        // ICS assembly fields (same packing as the DarkSAGE/Dusty fields)
+#define ICS_FIELD_PACK(name, width, desc, unit) \
+        memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
+               (const float *) &g->name, (width) * sizeof(float));
+        ICS_CHANNEL_OUTPUT_FIELDS(ICS_FIELD_PACK)
+#undef ICS_FIELD_PACK
+    }
 
     // Conditionally save metallicity history arrays if SaveFullMH is enabled
     if(run_params->SaveFullMH) {
@@ -1051,6 +1099,19 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
             const int idx = gals_in_buffer * run_params->SimMaxSnaps + snap;  // Index into flattened 2D array
             save_info->buffer_output_gals[output_snap_idx].MHMetalsDisk[idx] = g->MHMetalsDisk[snap];
             save_info->buffer_output_gals[output_snap_idx].MHMetalsBulge[idx] = g->MHMetalsBulge[snap];
+        }
+    }
+
+    // Conditionally save the ICS history arrays if SaveFullICS is enabled
+    if(run_params->SaveFullICS) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
+            const int idx = gals_in_buffer * run_params->SimMaxSnaps + snap;  // Index into flattened 2D array
+            save_info->buffer_output_gals[output_snap_idx].SFHMassICSDisrupt[idx] = g->SFHMassICSDisrupt[snap];
+            save_info->buffer_output_gals[output_snap_idx].SFHMassICSAccrete[idx] = g->SFHMassICSAccrete[snap];
+            if(run_params->SaveFullMH) {
+                save_info->buffer_output_gals[output_snap_idx].MHMetalsICSDisrupt[idx] = g->MHMetalsICSDisrupt[snap];
+                save_info->buffer_output_gals[output_snap_idx].MHMetalsICSAccrete[idx] = g->MHMetalsICSAccrete[snap];
+            }
         }
     }
 
@@ -1086,9 +1147,6 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
     save_info->buffer_output_gals[output_snap_idx].mdot_stream[gals_in_buffer] = g->mdot_stream * run_params->UnitMass_in_g / run_params->UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS;
 
     // ICS assembly tracking
-    save_info->buffer_output_gals[output_snap_idx].ICS_disrupt[gals_in_buffer] = g->ICS_disrupt;
-    save_info->buffer_output_gals[output_snap_idx].ICS_accrete[gals_in_buffer] = g->ICS_accrete;
-    save_info->buffer_output_gals[output_snap_idx].ICS_sum_mt[gals_in_buffer] = g->ICS_sum_mt;
 
     //infall properties
     if(g->Type != 0) {
@@ -1246,20 +1304,28 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
 #undef SAGE_FIELD_WRITE
 
 
-    // Conditionally write cumulative SFH datasets if SaveFullSFH is enabled
+    // Conditionally write per-snapshot SFH datasets if SaveFullSFH is enabled
     if(run_params->SaveFullSFH) {
-        // Write cumulative SFH datasets (SFHMassDisk, SFHMassBulge) and, with
+        // Write per-snapshot SFH datasets (SFHMassDisk, SFHMassBulge) and, with
         // SaveFullMH, the metallicity histories (MHMetalsDisk, MHMetalsBulge)
-        const char *cum_sfh_field_names[4] = {"SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge"};
-        float *cum_sfh_data_ptrs[4] = {
+        const char *cum_sfh_field_names[8] = {"SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge",
+                                              "SFHMassICSDisrupt", "SFHMassICSAccrete", "MHMetalsICSDisrupt", "MHMetalsICSAccrete"};
+        float *cum_sfh_data_ptrs[8] = {
             save_info->buffer_output_gals[snap_idx].SFHMassDisk,
             save_info->buffer_output_gals[snap_idx].SFHMassBulge,
             save_info->buffer_output_gals[snap_idx].MHMetalsDisk,
-            save_info->buffer_output_gals[snap_idx].MHMetalsBulge
+            save_info->buffer_output_gals[snap_idx].MHMetalsBulge,
+            save_info->buffer_output_gals[snap_idx].SFHMassICSDisrupt,
+            save_info->buffer_output_gals[snap_idx].SFHMassICSAccrete,
+            save_info->buffer_output_gals[snap_idx].MHMetalsICSDisrupt,
+            save_info->buffer_output_gals[snap_idx].MHMetalsICSAccrete
         };
-        const int num_cum_datasets = run_params->SaveFullMH ? 4 : 2;
+        const int ics_mh = run_params->SaveFullICS && run_params->SaveFullMH;
+        const int cum_enabled[8] = {1, 1, run_params->SaveFullMH, run_params->SaveFullMH,
+                                    run_params->SaveFullICS, run_params->SaveFullICS, ics_mh, ics_mh};
 
-        for(int cum_idx = 0; cum_idx < num_cum_datasets; cum_idx++) {
+        for(int cum_idx = 0; cum_idx < 8; cum_idx++) {
+            if(!cum_enabled[cum_idx]) continue;
             char full_field_name[2*MAX_STRING_LEN];
             snprintf(full_field_name, 2*MAX_STRING_LEN - 1, "Snap_%d/%s",
                      run_params->ListOutputSnaps[snap_idx], cum_sfh_field_names[cum_idx]);
@@ -1267,7 +1333,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
             // Open dataset
             hid_t dataset_cum = H5Dopen2(save_info->file_id, full_field_name, H5P_DEFAULT);
             CHECK_STATUS_AND_RETURN_ON_FAIL(dataset_cum, (int32_t) dataset_cum,
-                                            "Could not open cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not open per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Get current dimensions
             hid_t space_cum = H5Dget_space(dataset_cum);
@@ -1279,7 +1345,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
             hsize_t new_dims_cum[2] = {current_dims_cum[0] + num_to_write, (hsize_t)run_params->SimMaxSnaps};
             status = H5Dset_extent(dataset_cum, new_dims_cum);
             CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
-                                            "Could not extend cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not extend per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Select hyperslab in file space
             hid_t filespace_cum = H5Dget_space(dataset_cum);
@@ -1287,17 +1353,17 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
             hsize_t count_cum[2] = {(hsize_t)num_to_write, (hsize_t)run_params->SimMaxSnaps};
             status = H5Sselect_hyperslab(filespace_cum, H5S_SELECT_SET, offset_cum, NULL, count_cum, NULL);
             CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
-                                            "Could not select hyperslab for cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not select hyperslab for per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Create memory space
             hid_t memspace_cum = H5Screate_simple(2, count_cum, NULL);
             CHECK_STATUS_AND_RETURN_ON_FAIL(memspace_cum, (int32_t) memspace_cum,
-                                            "Could not create memspace for cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not create memspace for per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Write data
             status = H5Dwrite(dataset_cum, H5T_NATIVE_FLOAT, memspace_cum, filespace_cum, H5P_DEFAULT, cum_sfh_data_ptrs[cum_idx]);
             CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
-                                            "Could not write cumulative SFH dataset %s", cum_sfh_field_names[cum_idx]);
+                                            "Could not write per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
             // Cleanup
             H5Sclose(memspace_cum);
@@ -1306,7 +1372,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
         }
     }
 
-    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1) {
+    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->SaveFullICS) {
         const int32_t ds_status = write_darksage_datasets(snap_idx, num_to_write, save_info, run_params);
         if(ds_status != EXIT_SUCCESS) return ds_status;
     }
@@ -1322,9 +1388,10 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
 #undef EXTEND_AND_WRITE_GALAXY_DATASET
 
 /*
- * create_darksage_datasets -- create the empty, extensible DarkSAGEMode and DustySAGEMode
- * datasets (DARKSAGE_OUTPUT_FIELDS, DUSTY_OUTPUT_FIELDS, DARK_DUSTY_OUTPUT_FIELDS) of the modes that are on, in one
- * snapshot group: 1-D for width 1, else [0, width].
+ * create_darksage_datasets -- create the empty, extensible DarkSAGEMode, DustySAGEMode and
+ * SaveFullICS datasets (DARKSAGE_OUTPUT_FIELDS, DUSTY_OUTPUT_FIELDS, DARK_DUSTY_OUTPUT_FIELDS,
+ * ICS_CHANNEL_OUTPUT_FIELDS) of the options that are on, in one snapshot group: 1-D for width 1,
+ * else [0, width].
  */
 static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, const struct params *run_params)
 {
@@ -1333,6 +1400,7 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
         DARKSAGE_OUTPUT_FIELDS(DS_NAME)
         DUSTY_OUTPUT_FIELDS(DS_NAME)
         DARK_DUSTY_OUTPUT_FIELDS(DS_NAME)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_NAME)
 #undef DS_NAME
     };
     const char *descs[] = {
@@ -1340,6 +1408,7 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
         DARKSAGE_OUTPUT_FIELDS(DS_DESC)
         DUSTY_OUTPUT_FIELDS(DS_DESC)
         DARK_DUSTY_OUTPUT_FIELDS(DS_DESC)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_DESC)
 #undef DS_DESC
     };
     const char *units[] = {
@@ -1347,6 +1416,7 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
         DARKSAGE_OUTPUT_FIELDS(DS_UNIT)
         DUSTY_OUTPUT_FIELDS(DS_UNIT)
         DARK_DUSTY_OUTPUT_FIELDS(DS_UNIT)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_UNIT)
 #undef DS_UNIT
     };
     const int widths[] = {
@@ -1354,6 +1424,7 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
         DARKSAGE_OUTPUT_FIELDS(DS_WIDTH)
         DUSTY_OUTPUT_FIELDS(DS_WIDTH)
         DARK_DUSTY_OUTPUT_FIELDS(DS_WIDTH)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_WIDTH)
 #undef DS_WIDTH
     };
     /* which mode each field belongs to: written only if that mode is on */
@@ -1361,12 +1432,15 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
 #define DS_ON_DARK(name, width, desc, unit) (run_params->DarkSAGEMode >= 1),
 #define DS_ON_DUSTY(name, width, desc, unit) (run_params->DustySAGEMode >= 1),
 #define DS_ON_BOTH(name, width, desc, unit) (run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode >= 1),
+#define DS_ON_ICS(name, width, desc, unit) (run_params->SaveFullICS == 1),
         DARKSAGE_OUTPUT_FIELDS(DS_ON_DARK)
         DUSTY_OUTPUT_FIELDS(DS_ON_DUSTY)
         DARK_DUSTY_OUTPUT_FIELDS(DS_ON_BOTH)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_ON_ICS)
 #undef DS_ON_DARK
 #undef DS_ON_DUSTY
 #undef DS_ON_BOTH
+#undef DS_ON_ICS
     };
 
     for(size_t k = 0; k < sizeof(widths) / sizeof(widths[0]); k++) {
@@ -1406,8 +1480,8 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
 }
 
 /*
- * write_darksage_datasets -- extend each DarkSAGEMode dataset by num_to_write rows
- * and write the buffered galaxies for one snapshot.
+ * write_darksage_datasets -- extend each optional dataset (DarkSAGEMode, DustySAGEMode,
+ * SaveFullICS) by num_to_write rows and write the buffered galaxies for one snapshot.
  */
 static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num_to_write,
                                        struct save_info *save_info, const struct params *run_params)
@@ -1417,6 +1491,7 @@ static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num
         DARKSAGE_OUTPUT_FIELDS(DS_NAME)
         DUSTY_OUTPUT_FIELDS(DS_NAME)
         DARK_DUSTY_OUTPUT_FIELDS(DS_NAME)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_NAME)
 #undef DS_NAME
     };
     const int widths[] = {
@@ -1424,6 +1499,7 @@ static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num
         DARKSAGE_OUTPUT_FIELDS(DS_WIDTH)
         DUSTY_OUTPUT_FIELDS(DS_WIDTH)
         DARK_DUSTY_OUTPUT_FIELDS(DS_WIDTH)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_WIDTH)
 #undef DS_WIDTH
     };
     /* which mode each field belongs to: written only if that mode is on */
@@ -1431,18 +1507,22 @@ static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num
 #define DS_ON_DARK(name, width, desc, unit) (run_params->DarkSAGEMode >= 1),
 #define DS_ON_DUSTY(name, width, desc, unit) (run_params->DustySAGEMode >= 1),
 #define DS_ON_BOTH(name, width, desc, unit) (run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode >= 1),
+#define DS_ON_ICS(name, width, desc, unit) (run_params->SaveFullICS == 1),
         DARKSAGE_OUTPUT_FIELDS(DS_ON_DARK)
         DUSTY_OUTPUT_FIELDS(DS_ON_DUSTY)
         DARK_DUSTY_OUTPUT_FIELDS(DS_ON_BOTH)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_ON_ICS)
 #undef DS_ON_DARK
 #undef DS_ON_DUSTY
 #undef DS_ON_BOTH
+#undef DS_ON_ICS
     };
     float *buffers[] = {
 #define DS_BUF(name, width, desc, unit) save_info->buffer_output_gals[snap_idx].ds_##name,
         DARKSAGE_OUTPUT_FIELDS(DS_BUF)
         DUSTY_OUTPUT_FIELDS(DS_BUF)
         DARK_DUSTY_OUTPUT_FIELDS(DS_BUF)
+        ICS_CHANNEL_OUTPUT_FIELDS(DS_BUF)
 #undef DS_BUF
     };
 
@@ -1565,6 +1645,8 @@ static int32_t write_header(hid_t file_id, const struct forest_info *forest_info
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "ConcentrationOn", run_params->ConcentrationOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullSFH", run_params->SaveFullSFH, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullMH", run_params->SaveFullMH, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullICS", run_params->SaveFullICS, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "RamPressureStrippingOn", run_params->RamPressureStrippingOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "StarburstColdGasOn", run_params->StarburstColdGasOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "H2DepletionMode", run_params->H2DepletionMode, H5T_NATIVE_INT);
 

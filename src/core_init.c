@@ -59,8 +59,9 @@ void init(struct params *run_params)
 
     read_snap_list(run_params);
 
-    //Hack to fix deltaT for snapshot 0
-    //This way, galsnapnum = -1 will not segfault.
+    // Age is shifted by one so that Age[-1] is valid memory (the lookback time
+    // to z = 1000).  It is no longer read for an interval: a galaxy created at
+    // snapshot 0 has SnapNum = -1 and is given dT = 0 in evolve_galaxies().
     run_params->Age[0] = time_to_present(1000.0, run_params);//lookback time from z=1000
     run_params->Age++;
 

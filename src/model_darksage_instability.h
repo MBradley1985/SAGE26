@@ -14,6 +14,8 @@ extern "C" {
 
     /* functions in model_darksage_instability.c */
     /* DarkSage cold-gas velocity dispersion 11 + 11.3 z km/s, in code velocity units */
+    /* Whether the gas and stellar discs are within DS_THETA_THRESH_DEG of each other (one two-fluid disc) */
+    extern int darksage_discs_coplanar(const struct GALAXY *g);
     extern double darksage_cold_gas_dispersion(const double z, const struct params *run_params);
     /* Mass each annulus would have to lose to be stable (DarkSage Toomre Q), gas and stars */
     extern void darksage_unstable_profile(const int p, double gas_w[N_BINS], double star_w[N_BINS],

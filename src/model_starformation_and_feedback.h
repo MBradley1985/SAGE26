@@ -38,6 +38,9 @@ extern "C" {
     extern void update_from_feedback(const int p, const int centralgal, const double reheated_mass, double ejected_mass, const double metallicity,
                                      struct GALAXY *galaxies, const struct params *run_params);
 
+    /* HI of the cold gas: the atomic remainder after H2, less the ionised outer disk */
+    extern double neutral_atomic_hydrogen(const struct GALAXY *g, const struct params *run_params);
+
     extern void starformation_ffb(const int p, const int centralgal, const double dt, const int step,
                                   struct GALAXY *galaxies, const struct params *run_params);
 

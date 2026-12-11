@@ -255,4 +255,4 @@ file; confirm on the full volume before quoting.
   properly means falling back to `Len * PartMass` in `get_virial_mass()` for FOF
   centrals, which is a separate change with a much wider blast radius.
 - **The literal `1.414`.** Both occurrences together give `1/1.414^2` instead of
-  `1/2`, a 0.06% shift. Frozen for reproducibility, not because it matters.
+  `1/2`, so spin-derived radii are 0.03% larger (`2/1.414^2 = 1.0003`). Frozen for reproducibility, not because it matters.

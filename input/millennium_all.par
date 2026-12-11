@@ -60,6 +60,8 @@ EnhancedStarFormationOn     1   %0: off; 1: Li+24 mass threshold w. sigmoid; 2: 
 BulgeSizeOn                 3   %0: switch off; 1: Shen eq. 33; 2: Shen eq. 32; 3: Tonini
 SaveFullSFH                 0   %0: switch off
 SaveFullMH                  0   %0: switch off; 1: also save stellar metal mass per SFH bin (needs SaveFullSFH = 1)
+SaveFullICS                 0   %0: switch off; 1: also save ICS_disrupt/ICS_accrete and their histories per SFH bin, and metals with SaveFullMH (needs SaveFullSFH = 1)
+RamPressureStrippingOn      1   %0: switch off; 1: satellites also lose cold gas to the ram pressure of the host's hot/CGM gas (Gunn & Gott 1972)
 UseM200c                    0   %halo mass for Consistent-Trees input: 0: trees' own mvir; 1: M200c, matching SAGE's 200 rho_crit Rvir (no effect on L-Halo trees)
 StarburstColdGasOn          1   %0: starbursts use H2 (follows SFprescription); 1: all non-FFB starbursts use cold gas
 
@@ -91,7 +93,7 @@ FeedbackEjectionEfficiency  0.3     %mixing efficiency of SN energy with hot gas
 
 ReIncorporationFactor       0.19    %fraction of ejected mass reincorporated per dynamical time to hot
 
-RadioModeEfficiency         0.08    %AGN radio mode efficiency (AGNrecipeOn=2)
+RadioModeEfficiency         0.0584    %AGN radio mode efficiency (AGNrecipeOn=2); = 0.08 * h, the value calibrated before the Bondi rate carried its 1/h
 QuasarModeEfficiency        0.005   %AGN quasar mode wind heating efficiency (AGNrecipeOn>0)
 BlackHoleGrowthRate         0.015   %fraction of cold gas added to the BH during mergers (AGNrecipeOn>0)
 

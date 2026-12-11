@@ -30,6 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import LogNorm
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from mpl_toolkits.mplot3d import Axes3D
 from mpl_toolkits.mplot3d.art3d import Line3DCollection
 from scipy import interpolate
@@ -44,7 +45,7 @@ warnings.filterwarnings("ignore")
 # the automatic choice below for that model only.
 MODELS = [
     {'dir': 'output/millennium/',          'label': 'SAGE26 Millennium'},
-    {'dir': 'output/millennium_vanilla/',  'label': 'SAGE26 vanilla'},]
+    {'dir': 'output/microuchuu',  'label': 'SAGE26 microUchuu'},]
 
 OUTPUT_DIR = 'output/compare_plots/'    # relative to the SAGE26 top directory
 DATA_DIR = None                         # None -> <script_dir>/../data
@@ -590,7 +591,7 @@ def local_baryonic_mass_function(models):
         xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
 
         centrals_mass = mass[Type[w] == 0]
-        satellites_mass = mass[Type[w] == 1]
+        satellites_mass = mass[Type[w] >= 1]
 
         mi = np.floor(min(centrals_mass)) - 2
         ma = np.floor(max(centrals_mass)) + 2
@@ -1662,7 +1663,7 @@ def local_plot_density_contours(ax, x, y, x_bins, y_bins, color, label, clip_abo
         if i == len(levels) - 1:
             ax.contourf(x_centers, y_centers, H_smooth,
                         levels=[level, H_smooth.max()],
-                        colors=[color], alpha=alpha, label=label)
+                        colors=[color], alpha=alpha)
         else:
             ax.contourf(x_centers, y_centers, H_smooth,
                         levels=[level, levels[i+1] if i+1 < len(levels) else H_smooth.max()],
@@ -1670,6 +1671,9 @@ def local_plot_density_contours(ax, x, y, x_bins, y_bins, color, label, clip_abo
 
     ax.contour(x_centers, y_centers, H_smooth,
                levels=levels, colors=color, linewidths=1.0, alpha=0.8)
+
+    # contourf takes no legend label, so add an empty proxy patch for the legend
+    ax.fill_between([], [], color=color, alpha=0.6, label=label)
 
 
 def local_ssfr_vs_stellar_mass(models):
@@ -1769,8 +1773,9 @@ def local_sfr_vs_halo_accretion_rate(models):
         snap = m.local_snap
         SFR = m.get(snap, 'SfrDisk') + m.get(snap, 'SfrBulge')
         HaloAccretionRate = m.get(snap, 'mdot_cool') + m.get(snap, 'mdot_stream')
+        GalType = m.get(snap, 'Type')
 
-        w = np.where((SFR > 0.0) & (HaloAccretionRate > 0.0))[0]
+        w = np.where((GalType == 0) & (SFR > 0.0) & (HaloAccretionRate > 0.0))[0]
         if len(w) > dilute:
             w = m.thin(snap, w, dilute)
 
@@ -1804,20 +1809,21 @@ def local_sfr_vs_halo_accretion_rate(models):
     save_figure('sfr_vs_halo_accretion_rate', fig, dpi=150)
 
 
-def local_tcool_vs_mvir(models):
-    print('Plotting cooling rate vs Mvir')
+def local_cooling_rate_vs_mvir(models):
+    print('Plotting cooling rate vs Mvir (centrals)')
 
     fig, axes = model_panels(models, sharex=True, sharey=True)
 
     for ax, m in zip(axes, models):
         snap = m.local_snap
-        tcool = m.get(snap, 'CoolingRate')
+        tcool = m.get(snap, 'CoolingRate')  # cooling rate (Msun/Gyr), not a time
+        GalType = m.get(snap, 'Type')
         Mvir = m.get(snap, 'Mvir')
         Rvir = m.get(snap, 'Rvir')
         Regime = m.get(snap, 'Regime')
         Tvir = 35.9 * m.get(snap, 'Vvir')**2  # in Kelvin
 
-        w = np.where((Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
+        w = np.where((GalType == 0) & (Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
         log_Mvir = np.log10(Mvir[w])
         tcool = tcool[w]
         Regime = Regime[w]
@@ -1850,7 +1856,7 @@ def local_tcool_vs_mvir(models):
         ax.legend(frameon=False, markerscale=5)
 
     axes[0].set_ylabel(r'$\mathrm{Cooling\ rate}\ (M_{\odot}\ \mathrm{Gyr}^{-1})$')
-    save_figure('tcool_vs_mvir', fig, dpi=150)
+    save_figure('cooling_rate_vs_mvir', fig, dpi=150)
 
 
 def local_cgm_fraction_vs_mvir(models):
@@ -1865,7 +1871,7 @@ def local_cgm_fraction_vs_mvir(models):
         CGMgas = m.get(snap, 'CGMgas')
 
         with np.errstate(divide='ignore', invalid='ignore'):
-            CGM_fraction = np.log10(CGMgas / Mvir) * m.BaryonFrac  # Normalize by cosmic baryon fraction
+            CGM_fraction = np.log10(CGMgas / (m.BaryonFrac * Mvir))  # CGM mass in units of the cosmic baryon share of Mvir
             finite = np.isfinite(CGM_fraction)
 
             print(f'  {m.label}: CGM fraction vs Mvir sample stats:')
@@ -1876,7 +1882,7 @@ def local_cgm_fraction_vs_mvir(models):
                        rasterized=True)
 
     ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ (M_{\odot})$')
-    ax.set_ylabel(r'$\mathrm{CGM\ Fraction}$')
+    ax.set_ylabel(r'$\log_{10}\ M_{\rm CGM} / (f_{\rm b} M_{\rm vir})$')
     ax.set_xlim(10.0, 12.0)
     ax.set_ylim(-2.5, 0.0)
     if len(models) > 1:
@@ -2080,7 +2086,7 @@ LOCAL_PLOTS_B = [
     local_ssfr_vs_stellar_mass,
     local_concentration_vs_mvir,
     local_sfr_vs_halo_accretion_rate,
-    local_tcool_vs_mvir,
+    local_cooling_rate_vs_mvir,
     local_cgm_fraction_vs_mvir,
     local_ejection_efficiency_vs_vvir,
     local_disk_radius_vs_stellar_mass,
@@ -2667,7 +2673,7 @@ def history_stellar_mass_function_evolution(models):
             phi_err = np.std(phi_snapshots, axis=0) / np.sqrt(len(phi_snapshots))
 
             # Only plot where we have data
-            valid = (phi > 0) & (phi_err > 0)
+            valid = phi > 0  # a single snapshot per bin has phi_err = 0 and still gets a curve
             if not np.any(valid):
                 continue
 
@@ -2734,7 +2740,7 @@ def history_sfr_function_evolution(models):
             phi = np.mean(phi_snapshots, axis=0)
             phi_err = np.std(phi_snapshots, axis=0) / np.sqrt(len(phi_snapshots))
 
-            valid = (phi > 0) & (phi_err > 0)
+            valid = phi > 0  # a single snapshot per bin has phi_err = 0 and still gets a curve
             if not np.any(valid):
                 continue
 
@@ -2936,7 +2942,7 @@ def history_quenched_fraction_evolution(models):
                         mask = in_bin & (gtype == 0)
                         if np.sum(mask) > 0:
                             cen_frac[j] = np.sum(quenched[mask]) / np.sum(mask)
-                        mask = in_bin & (gtype == 1)
+                        mask = in_bin & (gtype >= 1)  # orphans (Type 2) are satellites too
                         if np.sum(mask) > 0:
                             sat_frac[j] = np.sum(quenched[mask]) / np.sum(mask)
                     all_snapshots.append(all_frac)
@@ -2969,7 +2975,7 @@ def history_quenched_fraction_evolution(models):
             ax.plot(mass_centers[valid_sat], sat_frac_mean[valid_sat], color=colors[i], linestyle=':', linewidth=2, alpha=0.25)
 
         ax.set_xlim(8.0, 12.5)
-        ax.set_ylim(0, 0.8)
+        ax.set_ylim(0, 1.0)
         ax.set_xlabel(r'$\log_{10} M_* [M_\odot]$', fontsize=14)
         ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
         leg = ax.legend(loc='upper left', fontsize=8, frameon=False, ncol=3)
@@ -3027,7 +3033,7 @@ def history_halo_mass_function_evolution(models):
             phi_err = np.std(phi_snapshots, axis=0) / np.sqrt(len(phi_snapshots))
 
             # Only plot where we have data
-            valid = (phi > 0) & (phi_err > 0)
+            valid = phi > 0  # a single snapshot per bin has phi_err = 0 and still gets a curve
             if not np.any(valid):
                 continue
 
@@ -3138,13 +3144,12 @@ def history_metallicity_evolution(models):
             metallicity_snapshots = []
             for snap_idx in snap_indices:
                 stellar_mass = m.get(snap_idx, 'StellarMass')
-                # The original plots log10 of MetalsStellarMass as stored (1e10 Msun/h), so
-                # undo the Msun conversion that Model.get applies to it
-                metals = m.get(snap_idx, 'MetalsStellarMass') * m.Hubble_h / m.UnitMass_Msun
+                # Stellar metallicity Z = M_Z,* / M_*: both come back from Model.get in Msun
+                metals = m.get(snap_idx, 'MetalsStellarMass')
                 w = np.where((stellar_mass > 0.0) & (metals > 0.0))[0]
                 if len(w) > 0:
                     masses = np.log10(stellar_mass[w])
-                    metallicities = np.log10(metals[w])
+                    metallicities = np.log10(metals[w] / stellar_mass[w])
                     metallicity_bin_means = np.full(len(mass_centers), np.nan)
                     for j in range(len(mass_centers)):
                         mask = (masses >= mass_bins[j]) & (masses < mass_bins[j+1])
@@ -3344,15 +3349,21 @@ def history_central_satellite_counts(models):
             central_mean = np.mean(central_counts)
             satellite_mean = np.mean(satellite_counts)
             label = f'{z_min:.1f} < z < {z_max:.1f}'
-            ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i], label=label + ' (Centrals)')
-            ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5, label=label + ' (Satellites)')
+            ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i])
+            ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5)
 
         ax.set_xlim(-0.5, len(z_bins) - 0.5)
         ax.set_xticks(range(len(z_bins)))
         ax.set_xticklabels([f'{z_min:.1f}-{z_max:.1f}' for z_min, z_max in z_bins], rotation=45, ha='right')
+        ax.set_xlabel('Redshift range', fontsize=14)
 
     axes[0].set_ylim(0, 1.1 * max(axes[0].get_ylim()))
     axes[0].set_ylabel('Average Count', fontsize=14)
+    # Bar colour follows the redshift bin (labelled on the x axis); the key only
+    # distinguishes the solid central bars from the lighter satellite bars.
+    key = [Patch(facecolor='grey', label='Centrals (left bar)'),
+           Patch(facecolor='grey', alpha=0.5, label='Satellites (right bar)')]
+    axes[0].legend(handles=key, loc='upper right', fontsize=10, frameon=False)
 
     plt.tight_layout()
     save_figure('CentralSatelliteCounts', fig, dpi=300, bbox_inches='tight')
@@ -3507,15 +3518,21 @@ def history_quenched_central_satellite_counts(models):
             central_mean = np.mean(quenched_central_counts)
             satellite_mean = np.mean(quenched_satellite_counts)
             label = f'{z_min:.1f} < z < {z_max:.1f}'
-            ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i], label=label + ' (Quenched Centrals)')
-            ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5, label=label + ' (Quenched Satellites)')
+            ax.bar(i - 0.15, central_mean, width=0.3, color=colors[i])
+            ax.bar(i + 0.15, satellite_mean, width=0.3, color=colors[i], alpha=0.5)
 
         ax.set_xlim(-0.5, len(z_bins) - 0.5)
         ax.set_xticks(range(len(z_bins)))
         ax.set_xticklabels([f'{z_min:.1f}-{z_max:.1f}' for z_min, z_max in z_bins], rotation=45, ha='right')
+        ax.set_xlabel('Redshift range', fontsize=14)
 
     axes[0].set_ylim(0, 1.1 * max(axes[0].get_ylim()))
     axes[0].set_ylabel('Average Count', fontsize=14)
+    # Bar colour follows the redshift bin (labelled on the x axis); the key only
+    # distinguishes the solid central bars from the lighter satellite bars.
+    key = [Patch(facecolor='grey', label='Quenched Centrals (left bar)'),
+           Patch(facecolor='grey', alpha=0.5, label='Quenched Satellites (right bar)')]
+    axes[0].legend(handles=key, loc='upper right', fontsize=10, frameon=False)
 
     plt.tight_layout()
     save_figure('QuenchedCentralSatelliteCounts', fig, dpi=300, bbox_inches='tight')

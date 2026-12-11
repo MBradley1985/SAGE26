@@ -420,11 +420,14 @@ void quasar_mode_wind(const int gal, const double BHaccrete, struct GALAXY *gala
                 galaxies[gal].DiscGasMetals[i] = galaxies[gal].DiscDust[i] = 0.0f;
                 galaxies[gal].DiscH2[i] = galaxies[gal].DiscHI[i] = 0.0f;
             }
-            galaxies[gal].H2gas = galaxies[gal].H1gas = 0.0f;
         }
 
+        // The wind removes all the cold gas, so its hydrogen phases go too
+        // (in every mode; otherwise they survive to output if this is the
+        // last substep).
         galaxies[gal].ColdGas = 0.0;
         galaxies[gal].MetalsColdGas = 0.0;
+        galaxies[gal].H2gas = galaxies[gal].H1gas = 0.0f;
     }
 
     // compare quasar wind and cold+hot/CGM gas energies and eject from appropriate reservoir
@@ -487,6 +490,13 @@ void quasar_mode_wind(const int gal, const double BHaccrete, struct GALAXY *gala
  */
 void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, const struct params *run_params)
 {
+    // The central's morphology before the satellite is added.  It decides
+    // which bulge the satellite's disk stars join below, and is the same test
+    // deal_with_galaxy_merger uses to place the burst, so one merger uses one
+    // morphology for both.
+    const int central_disk_dominated =
+        (galaxies[t].StellarMass - galaxies[t].BulgeMass > 0.5 * galaxies[t].StellarMass);
+
     if(run_params->DarkSAGEMode >= 1) {
         // Satellite gas joins the central's annuli by its orbital angular momentum (DarkSage
         // add_galaxies_together()); its stars all join a bulge below, so DiscStars are not added
@@ -560,6 +570,7 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
 
     galaxies[t].ICS += galaxies[p].ICS;
     galaxies[t].MetalsICS += galaxies[p].MetalsICS;
+    move_ics_history(&galaxies[t], &galaxies[p], run_params);
 
     // The assembly history now belongs to the central; clear it on the satellite
     // so no later pass can count it twice.
@@ -575,15 +586,12 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
     galaxies[t].InstabilityBulgeMass += galaxies[p].InstabilityBulgeMass;
     galaxies[t].MergerBulgeMass += galaxies[p].MergerBulgeMass;
 
-    // The satellite's DISK mass (StellarMass - BulgeMass) becomes new bulge mass
-    // Track this based on the central's current morphology (Tonini+2016 logic)
+    // The satellite's DISK mass (StellarMass - BulgeMass) becomes new bulge mass,
+    // placed by the central's morphology before the merger (Tonini+2016 logic)
     const double satellite_disk_mass = galaxies[p].StellarMass - galaxies[p].BulgeMass;
 
     if(satellite_disk_mass > 0.0) {
-        const double disk_mass = galaxies[t].StellarMass - galaxies[t].BulgeMass;
-        const double disk_fraction = (galaxies[t].StellarMass > 0.0) ?
-                                     disk_mass / galaxies[t].StellarMass : 0.0;
-        if(disk_fraction > 0.5) {
+        if(central_disk_dominated) {
             // Disc-dominated: minor merger triggers instability
             galaxies[t].InstabilityBulgeMass += satellite_disk_mass;
             const double old_disk_radius = galaxies[t].DiskScaleRadius;
@@ -610,7 +618,7 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
             galaxies[t].SFHMassBulge[snap] += galaxies[p].SFHMassDisk[snap] + galaxies[p].SFHMassBulge[snap];
         }
     }
-    if(run_params->SaveFullMH) {
+    if(run_params->SaveFullSFH && run_params->SaveFullMH) {
         for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
             galaxies[t].MHMetalsBulge[snap] += galaxies[p].MHMetalsDisk[snap] + galaxies[p].MHMetalsBulge[snap];
         }
@@ -696,10 +704,15 @@ void make_bulge_from_burst(const int p, struct GALAXY *galaxies)
 /*
  * collisional_starburst_recipe -- trigger an interaction-driven starburst.
  *
- * Called both during mergers (mode=1) and disk instabilities (mode=0).
- * Computes the burst SFR from the Somerville (2001) mass_ratio scaling, forms
- * stars into BulgeMass/MergerBulgeMass (mergers) or disk stars (instabilities),
+ * Called during mergers (mode = 0), where mass_ratio is the merger mass ratio
+ * and the burst fraction follows the Somerville et al. (2001) mass-ratio
+ * scaling, and during disk instabilities (mode = 1), where mass_ratio is the
+ * unstable gas fraction and is used as the burst fraction directly.  Forms
+ * stars into the merger or instability bulge (burst_to_merger_bulge),
  * applies SN feedback routing (FIRE or standard), and updates SFH arrays.
+ * The metal yield is split between the cold gas and the hot/CGM gas by
+ * (1 - FracZleaveDisk) for minor mergers and instability bursts; after a
+ * major merger (or with no cold gas left) it all leaves the disk.
  */
 void collisional_starburst_recipe(const double mass_ratio, const int merger_centralgal, const int centralgal,
                                   const double time, const double dt, const int halonr, const int mode, const int step,
@@ -897,6 +910,15 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
     const double recycled_stars = (1 - run_params->RecycleFraction) * stars;
     
     galaxies[merger_centralgal].BulgeMass += recycled_stars;
+    // The same increment went into StellarMass in update_from_star_formation(),
+    // so the bulge cannot exceed the stellar mass except by float rounding;
+    // clamp so that BulgeMass <= StellarMass always holds.
+    if(galaxies[merger_centralgal].BulgeMass > galaxies[merger_centralgal].StellarMass) {
+        galaxies[merger_centralgal].BulgeMass = galaxies[merger_centralgal].StellarMass;
+    }
+    // Written as reservoir += (increment); locked_dust is 0 unless
+    // DustySAGEMode = 2, so this matches the disk path's single update of
+    // MetalsStellarMass in every default-configuration run.
     galaxies[merger_centralgal].MetalsBulgeMass += metallicity * recycled_stars + locked_dust;
 
     // DarkSAGEMode: the burst's stars take the dispersion of the bulge they join; an empty bulge
@@ -950,27 +972,32 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
 
     // Clamp H2/H1 after gas has been consumed and ejected, so any chained merger
     // or disk-instability check that reads H2gas gets a physically consistent value.
-    // Note: this quick refresh skips the HIIonizationOn cut (H1 here is the full
-    // atomic remainder); the next SF substep recomputes H1 with the ionisation
-    // correction applied.
+    // H1 is recomputed exactly as in the star formation step, including the
+    // ionisation cut on the outer disk, so a galaxy whose last substep ends
+    // in a burst reports the same kind of HI as one that does not.
     if (sf_prescription_tracks_h2(run_params->SFprescription)) {
         if(galaxies[merger_centralgal].H2gas > galaxies[merger_centralgal].ColdGas * HYDROGEN_MASS_FRAC)
             galaxies[merger_centralgal].H2gas = galaxies[merger_centralgal].ColdGas * HYDROGEN_MASS_FRAC;
-        galaxies[merger_centralgal].H1gas = (galaxies[merger_centralgal].ColdGas * HYDROGEN_MASS_FRAC)
-                                            - galaxies[merger_centralgal].H2gas;
-        if(galaxies[merger_centralgal].H1gas < 0.0) galaxies[merger_centralgal].H1gas = 0.0;
+        galaxies[merger_centralgal].H1gas = neutral_atomic_hydrogen(&galaxies[merger_centralgal], run_params);
     }
 
-    // check for disk instability
+    // Check for disk instability after a minor merger.  This also runs for
+    // FFB galaxies: only the FFB star-formation path skips the instability
+    // check, and mergers are meant to be able to trigger one.
     if(run_params->DiskInstabilityOn && mode == 0) {
-        if(mass_ratio < run_params->ThreshMajorMerger) {
+        if(mass_ratio <= run_params->ThreshMajorMerger) {
             check_disk_instability(merger_centralgal, centralgal, halonr, time, dt, step, galaxies, run_params);
         }
     }
 
     // formation of new metals - instantaneous recycling approximation - only SNII
-    if(galaxies[merger_centralgal].ColdGas > 1e-8 && mass_ratio < run_params->ThreshMajorMerger) {
-        // MINOR MERGER with sufficient cold gas: some metals stay in disk
+    // A merger is major when mass_ratio > ThreshMajorMerger (as in deal_with_galaxy_merger),
+    // so its complement, <=, marks a minor merger here.  For a disk instability
+    // (mode 1) mass_ratio is the unstable gas fraction, not a merger ratio, so the
+    // merger threshold does not apply: the disk survives and keeps its share.
+    const int disk_survives = (mode == 1 || mass_ratio <= run_params->ThreshMajorMerger);
+    if(galaxies[merger_centralgal].ColdGas > 1e-8 && disk_survives) {
+        // MINOR MERGER or DISK INSTABILITY with sufficient cold gas: some metals stay in disk
         const double FracZleaveDiskVal = run_params->FracZleaveDisk * exp(-1.0 * galaxies[centralgal].Mvir / KD11_METAL_HALO_MASS);
         
         // Metals that stay in disk
@@ -1039,10 +1066,13 @@ void disrupt_satellite_to_ICS(const int centralgal, const int gal, const double 
     // Transfer ICS (same for all regimes)
     galaxies[centralgal].ICS += galaxies[gal].ICS;
     galaxies[centralgal].MetalsICS += galaxies[gal].MetalsICS;
+    move_ics_history(&galaxies[centralgal], &galaxies[gal], run_params);
 
-    // Transfer satellite's stellar mass to central's ICS (intra-cluster stars)
+    // Transfer satellite's stellar mass to central's ICS (intra-cluster stars);
+    // with SaveFullICS its disk and bulge histories become ICS history
     galaxies[centralgal].ICS += galaxies[gal].StellarMass;
     galaxies[centralgal].MetalsICS += galaxies[gal].MetalsStellarMass;
+    add_stars_to_ics_history(&galaxies[centralgal], &galaxies[gal], run_params);
 
     // Track ICS assembly: newly disrupted stellar mass goes to ICS_disrupt.
     // These stars become unbound here and now, so `time` (the lookback time of

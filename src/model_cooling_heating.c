@@ -52,6 +52,13 @@
  * X_H = 0.76, Y_He = 0.24 => mu = 1/(2*X + 3*Y/4) ~ 0.59. */
 static const double MU_IONISED = 0.59;
 
+/* Carr et al. (2023) CGM density profile, rho = rho0 (r / r0)^-alpha between
+ * r0 = 0.1 Rvir and Rvir (so Rvir / r0 = 10 by construction).  Shared by the
+ * CGM cooling recipe and by cgm_gas_density() (used for ram pressure). */
+static const double CGM_PROFILE_ALPHA        = 1.4;
+static const double CGM_PROFILE_R0_FRAC      = 0.1;
+static const double CGM_PROFILE_RVIR_OVER_R0 = 10.0;
+
 /* Croton et al. (2006) AGN empirical radio-mode accretion pivots
  * (their eq. 10 / Sec. 4.2).  Normalisation values chosen to reproduce
  * observed BH-bulge mass relation at z=0. */
@@ -143,11 +150,24 @@ double cooling_recipe(const int gal, const double dt, struct GALAXY *galaxies, c
     }
 }
 
+/*
+ * cooling_rate_msun_per_gyr -- convert a mass cooled over dt (code units) to the
+ * CoolingRate diagnostic in Msun/Gyr.  The code mass unit is 1e10 Msun/h and
+ * the code time unit is UnitTime_in_s / h, so the factors of h cancel in the
+ * rate, as in the mdot_cool / mdot_stream conversion in the output writer.
+ */
+static float cooling_rate_msun_per_gyr(const double cooled, const double dt, const struct params *run_params)
+{
+    return (dt > 0.0) ? (float)((cooled / dt) * 1.0e10 * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s) : 0.0f;
+}
+
 double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params)
 {
     double coolingGas;
+    double uncapped_cooling = 0.0;   /* stream + quasi-static rate before the reservoir cap and AGN */
 
     galaxies[gal].tcool = 0.0f;
+    galaxies[gal].RcoolToRvir = -1.0f;   /* set below whenever the cooling radius is evaluated */
 
     if(galaxies[gal].HotGas > 0.0 && galaxies[gal].Vvir > 0.0) {
         const double tcool = galaxies[gal].Rvir / galaxies[gal].Vvir;
@@ -174,7 +194,12 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
 
         double x = PROTONMASS * BOLTZMANN * temp / lambda;        // now this has units sec g/cm^3
         x /= (run_params->UnitDensity_in_cgs * run_params->UnitTime_in_s);         // now in internal units
-        const double rho_rcool = x / tcool * (1.5 * MU_IONISED);  // 3/2 * mu for a fully ionized gas
+        // Density at which the cooling time equals tcool (3/2 * mu for a fully
+        // ionized gas).  The unit system carries no h, while stored masses are
+        // 1e10 Msun/h and lengths Mpc/h, so a code density is rho / h^2 (in
+        // UnitDensity) and a code time is t * h (in UnitTime); a cooling time
+        // 1.5 mu x / rho in code units therefore carries a factor 1/h.
+        const double rho_rcool = x / tcool * (1.5 * MU_IONISED) / run_params->Hubble_h;
 
         if(rho_rcool <= 0.0) {
             return 0.0;
@@ -300,6 +325,7 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
             galaxies[gal].mdot_stream = cold_stream_cooling / dt;
             
             coolingGas = cold_stream_cooling + hot_halo_cooling;
+            uncapped_cooling = coolingGas;
         }
 
         if(coolingGas > galaxies[gal].HotGas) {
@@ -318,24 +344,50 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
         if (coolingGas > 0.0) {
             galaxies[gal].Cooling += 0.5 * coolingGas * galaxies[gal].Vvir * galaxies[gal].Vvir;
         }
+
+        // Store the stream and quasi-static rates as applied: scale both by the
+        // factor the reservoir cap and the AGN suppression applied to their sum.
+        if(uncapped_cooling > 0.0) {
+            const double applied = coolingGas / uncapped_cooling;
+            galaxies[gal].mdot_cool *= applied;
+            galaxies[gal].mdot_stream *= applied;
+        }
     } else {
         coolingGas = 0.0;
     }
 
     XASSERT(coolingGas >= 0.0, -1,
             "Error: Cooling gas mass = %g should be >= 0.0", coolingGas);
-        galaxies[gal].CoolingRate = (dt > 0.0)
-            ? (float)((coolingGas / dt) * 1.0e10 / run_params->Hubble_h
-                      * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s)
-            : 0.0f;
+    galaxies[gal].CoolingRate = cooling_rate_msun_per_gyr(coolingGas, dt, run_params);
     return coolingGas;
+}
+
+/*
+ * cgm_gas_density -- density of galaxy g's CGMgas at radius r [code units].
+ *
+ * The Carr et al. (2023) power law the CGM cooling recipe assumes,
+ * rho(r) = rho0 (r / r0)^-alpha with alpha = 1.4 and r0 = 0.1 Rvir, normalised
+ * so the reservoir fills r0 < r < Rvir: rho0 = CGMgas / (4 pi r0^3 I_M).  The
+ * profile is held at rho0 inside r0 and is zero beyond Rvir.
+ */
+double cgm_gas_density(const struct GALAXY *g, const double r)
+{
+    if(g->CGMgas <= 0.0 || g->Rvir <= 0.0 || r > g->Rvir) return 0.0;
+    const double alpha = CGM_PROFILE_ALPHA;
+    const double r0 = CGM_PROFILE_R0_FRAC * g->Rvir;
+    const double I_M = (pow(CGM_PROFILE_RVIR_OVER_R0, 3.0 - alpha) - 1.0) / (3.0 - alpha);
+    const double rho0 = g->CGMgas / (4.0 * M_PI * r0 * r0 * r0 * I_M);
+    return (r <= r0) ? rho0 : rho0 * pow(r / r0, -alpha);
 }
 
 double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params)
 {
     double coolingGas = 0.0;
 
-    if(galaxies[gal].CGMgas > 0.0 && galaxies[gal].Vvir > 0.0) {
+    // An orphan has Mvir = 0 (and so no free-fall time); guard it explicitly,
+    // as the hot recipe does, rather than letting tff become infinite.
+    if(galaxies[gal].CGMgas > 0.0 && galaxies[gal].Vvir > 0.0
+       && galaxies[gal].Mvir > 0.0 && galaxies[gal].Rvir > 0.0) {
         const double temp = VIRIAL_TEMP_COEFF * galaxies[gal].Vvir * galaxies[gal].Vvir;  // in Kelvin
 
         double logZ = -10.0;
@@ -351,9 +403,9 @@ double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxie
             x /= (run_params->UnitDensity_in_cgs * run_params->UnitTime_in_s); 
 
             // 1. Carr et al. 2023 Density Profile Constants (alpha = 1.4, r0 = 0.1 * Rvir)
-            const double alpha = 1.4;
-            const double r0 = 0.1 * galaxies[gal].Rvir;
-            const double ratio = 10.0; // Rvir / r0 is always 10 based on the paper's definition
+            const double alpha = CGM_PROFILE_ALPHA;
+            const double r0 = CGM_PROFILE_R0_FRAC * galaxies[gal].Rvir;
+            const double ratio = CGM_PROFILE_RVIR_OVER_R0; // Rvir / r0 is always 10 based on the paper's definition
             
             // Volumetric integral factors for mass (I_M) and cooling (I_cool)
             const double I_M = (pow(ratio, 3.0 - alpha) - 1.0) / (3.0 - alpha);
@@ -363,8 +415,12 @@ double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxie
             const double rho0 = galaxies[gal].CGMgas / (4.0 * M_PI * r0 * r0 * r0 * I_M);
             const double rho_eff = rho0 * (I_cool / I_M);
 
-            // 3. True thermal cooling time of the alpha=1.4 profile
-            const double tcool = (x / rho_eff) * (1.5 * MU_IONISED);
+            // 3. True thermal cooling time of the alpha=1.4 profile, in code
+            // time units.  The unit system carries no h while CGMgas and Rvir are
+            // per h, so the code density is rho / h^2 and a code time is t * h:
+            // the cooling time 1.5 mu x / rho needs a factor 1/h to be in the
+            // same units as tff below.
+            const double tcool = (x / rho_eff) * (1.5 * MU_IONISED) / run_params->Hubble_h;
 
             // 4. Free-fall time at Rvir (as defined in the paper)
             const double g_accel = run_params->G * galaxies[gal].Mvir / (galaxies[gal].Rvir * galaxies[gal].Rvir);
@@ -394,10 +450,7 @@ double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxie
         }
     }
 
-    galaxies[gal].CoolingRate = (dt > 0.0)
-        ? (float)((coolingGas / dt) * 1.0e10 / run_params->Hubble_h
-                  * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s)
-        : 0.0f;
+    galaxies[gal].CoolingRate = cooling_rate_msun_per_gyr(coolingGas, dt, run_params);
 
     XASSERT(coolingGas >= 0.0, -1,
             "Error: Cooling gas mass = %g should be >= 0.0", coolingGas);
@@ -604,6 +657,10 @@ double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY
      * streams in haloes with HotGas == 0 at z < 1.1, where no gas was moving. */
     galaxies[gal].mdot_cool = 0.0;
     galaxies[gal].mdot_stream = 0.0;
+    /* RcoolToRvir comes from the hot-halo path only (cooling_recipe_hot sets
+     * it); the CGM recipe has no cooling radius, so reset it here and it stays
+     * -1 for Regime 0 galaxies and for hot-regime galaxies without hot gas. */
+    galaxies[gal].RcoolToRvir = -1.0f;
 
     if(galaxies[gal].Regime == 0) {
         // CGM REGIME: CGM physics dominates
@@ -646,16 +703,19 @@ double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY
         if(cgm_cooling > galaxies[gal].CGMgas) {
             cgm_cooling = galaxies[gal].CGMgas;
         }
+        // Cooling that empties the reservoir moves all of its metals (as in
+        // cool_gas_onto_galaxy), leaving no round-off residue behind.
         const double metallicity = get_metallicity(galaxies[gal].CGMgas, galaxies[gal].MetalsCGMgas);
+        const double cgm_metals = (cgm_cooling >= galaxies[gal].CGMgas) ? galaxies[gal].MetalsCGMgas : metallicity * cgm_cooling;
         if(run_params->DarkSAGEMode >= 1) {
-            darksage_deposit_cooling(gal, cgm_cooling, metallicity * cgm_cooling,
+            darksage_deposit_cooling(gal, cgm_cooling, cgm_metals,
                                      dust_to_gas(galaxies[gal].CGMgas, galaxies[gal].CGMDust) * cgm_cooling, 0, galaxies, run_params);
         }
         dust_move(&galaxies[gal].CGMDust, galaxies[gal].CGMgas, cgm_cooling, &galaxies[gal].ColdDust);
         galaxies[gal].ColdGas += cgm_cooling;
-        galaxies[gal].MetalsColdGas += metallicity * cgm_cooling;
+        galaxies[gal].MetalsColdGas += cgm_metals;
         galaxies[gal].CGMgas -= cgm_cooling;
-        galaxies[gal].MetalsCGMgas -= metallicity * cgm_cooling;
+        galaxies[gal].MetalsCGMgas -= cgm_metals;
     }
 
     // Apply HotGas cooling (clamp to available HotGas after AGN heating)
@@ -664,24 +724,22 @@ double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY
             hot_cooling = galaxies[gal].HotGas;
         }
         const double metallicity = get_metallicity(galaxies[gal].HotGas, galaxies[gal].MetalsHotGas);
+        const double hot_metals = (hot_cooling >= galaxies[gal].HotGas) ? galaxies[gal].MetalsHotGas : metallicity * hot_cooling;
         if(run_params->DarkSAGEMode >= 1) {
-            darksage_deposit_cooling(gal, hot_cooling, metallicity * hot_cooling,
+            darksage_deposit_cooling(gal, hot_cooling, hot_metals,
                                      dust_to_gas(galaxies[gal].HotGas, galaxies[gal].HotDust) * hot_cooling,
                                      galaxies[gal].RcoolToRvir > 0.0f && galaxies[gal].RcoolToRvir < 1.0f,
                                      galaxies, run_params);
         }
         dust_move(&galaxies[gal].HotDust, galaxies[gal].HotGas, hot_cooling, &galaxies[gal].ColdDust);
         galaxies[gal].ColdGas += hot_cooling;
-        galaxies[gal].MetalsColdGas += metallicity * hot_cooling;
+        galaxies[gal].MetalsColdGas += hot_metals;
         galaxies[gal].HotGas -= hot_cooling;
-        galaxies[gal].MetalsHotGas -= metallicity * hot_cooling;
+        galaxies[gal].MetalsHotGas -= hot_metals;
     }
 
     double total_cooling = cgm_cooling + hot_cooling;
-    galaxies[gal].CoolingRate = (dt > 0.0)
-        ? (float)((total_cooling / dt) * 1.0e10 / run_params->Hubble_h
-                  * SEC_PER_GIGAYEAR / run_params->UnitTime_in_s)
-        : 0.0f;
+    galaxies[gal].CoolingRate = cooling_rate_msun_per_gyr(total_cooling, dt, run_params);
     XASSERT(total_cooling >= 0.0, -1,
             "Error: Cooling gas mass = %g should be >= 0.0", total_cooling);
     return total_cooling;
@@ -718,8 +776,13 @@ static void agn_accretion_compute(const int centralgal, const double dt, const d
 
     double AGNrate = 0.0;
     if(run_params->AGNrecipeOn == 2) {
-        // Bondi-Hoyle accretion (Bondi 1952)
-        AGNrate = (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x) * BHmass * run_params->RadioModeEfficiency;
+        // Bondi-Hoyle accretion (Bondi 1952; Croton et al. 2006 eq. 10).  x is
+        // m_p k T / Lambda in code units; as for the cooling time, the unit
+        // system carries no h while BHmass is per h, so G * x * BHmass is h times
+        // the rate in code units and needs a factor 1/h.  (SAGE omitted it; the
+        // shipped RadioModeEfficiency was rescaled by h when it was added.)
+        AGNrate = (2.5 * M_PI * run_params->G) * (0.375 * 0.6 * x / run_params->Hubble_h) * BHmass
+                * run_params->RadioModeEfficiency;
     } else if(run_params->AGNrecipeOn == 3) {
         // Cold cloud accretion: triggers when M_BH exceeds the sonic-mass threshold
         if(BHmass > AGN_COLD_CLOUD_FRAC * Mvir * CUBE(rcool / Rvir))

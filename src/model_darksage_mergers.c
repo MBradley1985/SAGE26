@@ -257,10 +257,9 @@ static void merge_bulge_kinematics(const int t, const int p, const int major, co
         J_disc += gp->DiscStars[i] * 0.5 * (run_params->DiscBinEdge[i] + run_params->DiscBinEdge[i+1]);
     }
 
-    /* Same test as add_galaxies_together(): the central's disc fraction once the satellite's
-     * stars are in its bulge */
+    /* Same test as add_galaxies_together(): the central's disc fraction before the merger */
     const double sat_disc = ms_p - gp->BulgeMass;
-    const int disc_to_ib = (sat_disc > 0.0 && ms_t + ms_p > 0.0 && (ms_t - gt->BulgeMass) / (ms_t + ms_p) > 0.5);
+    const int disc_to_ib = (sat_disc > 0.0 && ms_t - gt->BulgeMass > 0.5 * ms_t);
 
     double m_cb = gp->MergerBulgeMass;
     double msig2_cb = gp->MergerBulgeMass * (gp->VelDispMergerBulge * gp->VelDispMergerBulge + vr2);

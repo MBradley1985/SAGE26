@@ -58,6 +58,8 @@ field reference. Everything else is in code units.
    +- SnapNum, Type, GalaxyIndex, ...   (one dataset per field)
    +- SFHMassDisk, SFHMassBulge          (only if SaveFullSFH = 1)
    +- MHMetalsDisk, MHMetalsBulge        (only if SaveFullMH = 1)
+   +- SFHMassICSDisrupt, SFHMassICSAccrete, ICS_disrupt, ICS_accrete, ICS_sum_mt  (only if SaveFullICS = 1)
+   +- MHMetalsICSDisrupt, MHMetalsICSAccrete  (only if SaveFullICS = 1 and SaveFullMH = 1)
 ```
 
 Each galaxy-property dataset has two HDF5 attributes:
@@ -65,7 +67,7 @@ Each galaxy-property dataset has two HDF5 attributes:
 - `Description` -- one-line text description.
 - `Units` -- unit string.
 
-The cumulative SFH datasets additionally carry a `NumSnapshots`
+The SFH datasets additionally carry a `NumSnapshots`
 attribute equal to `SimMaxSnaps`.
 
 A separate master file (`<FileNameGalaxies>.hdf5`) is written at the
@@ -89,7 +91,7 @@ struct layout is fixed at compile time -- see
 metadata, descriptions, or units are written; downstream tools must
 know the struct layout in advance.
 
-The binary writer does **not** emit the cumulative SFH arrays; use HDF5
+The binary writer does **not** emit the SFH arrays; use HDF5
 output if you need `SFHMassDisk` / `SFHMassBulge`.
 
 ## Flag conventions
@@ -140,7 +142,8 @@ a population on `Regime` -- it is a probabilistic label, not a mass cut.
 | 0 | Normal halo (standard star formation + SN feedback). |
 | 1 | FFB halo (Li+2024 / Boylan-Kolchin+2025 starburst path; disk-instability check skipped, SN feedback still applied). |
 
-Only set when `EnhancedStarFormationOn > 0`.
+Only set when `EnhancedStarFormationOn > 0`. Only centrals are classified; a
+satellite keeps the value it had as a central at infall.
 
 ## Galaxy property reference
 
@@ -172,7 +175,7 @@ section below) and the unit actually written.
 |-------|-------|-------------|
 | `Posx`, `Posy`, `Posz` | Mpc / h | Galaxy spatial position. HDF5 splits into three 1-D datasets; binary stores as `Pos[3]`. |
 | `Velx`, `Vely`, `Velz` | km / s | Galaxy peculiar velocity. HDF5 splits; binary stores as `Vel[3]`. |
-| `Spinx`, `Spiny`, `Spinz` | Mpc * km / s | Halo specific angular momentum vector. HDF5 splits; binary stores as `Spin[3]`. |
+| `Spinx`, `Spiny`, `Spinz` | (Mpc / h)(km / s) | Halo specific angular momentum vector. HDF5 splits; binary stores as `Spin[3]`. |
 | `Len` | -- | Number of particles in the galaxy's halo. |
 | `Mvir` | 1.0e10 Msun / h | Virial mass of this galaxy's halo. |
 | `CentralMvir` | 1.0e10 Msun / h | Virial mass of the main FoF halo (central). |
@@ -218,8 +221,8 @@ section below) and the unit actually written.
 |-------|-------|-------------|
 | `SfrDisk` | Msun / yr | Disk SFR averaged over the snapshot interval (mean over the STEPS sub-steps). |
 | `SfrBulge` | Msun / yr | Bulge SFR averaged over the snapshot interval (starburst component). |
-| `SfrDiskZ` | dimensionless | Mass-weighted metallicity of the star-forming disk gas (`MetalsColdGas / ColdGas` averaged over sub-steps). |
-| `SfrBulgeZ` | dimensionless | Mass-weighted metallicity of the star-forming bulge gas. Same caveat as `SfrDiskZ`. |
+| `SfrDiskZ` | dimensionless | Metallicity of the star-forming disk gas: within each substep bin the cold gas and its metals are summed over the samples in the bin (gas-weighted), and the bin metallicities are averaged. |
+| `SfrBulgeZ` | dimensionless | Metallicity of the star-forming bulge (burst) gas, formed the same way as `SfrDiskZ`. |
 | `OutflowRate` | Msun / yr | Cold-gas reheating rate (cold -> hot) integrated over the substep. |
 | `MassLoading` | dimensionless | SN mass-loading factor (outflow rate / SFR). |
 | `Cooling` | log10(erg / s) | log10 of cooling energy rate. Stored as 0.0 when no cooling occurred (i.e. zero, not "1 erg/s"). |
@@ -241,8 +244,8 @@ section below) and the unit actually written.
 
 | Field | Units | Description |
 |-------|-------|-------------|
-| `TimeOfLastMajorMerger` | Myr | Code-time of the last major merger, converted to Myr. |
-| `TimeOfLastMinorMerger` | Myr | Code-time of the last minor merger, converted to Myr. |
+| `TimeOfLastMajorMerger` | Myr / h | Lookback time to z=0 of the last major merger, at the midpoint of its substep. Negative if the galaxy has had none. |
+| `TimeOfLastMinorMerger` | Myr / h | Lookback time to z=0 of the last minor merger, at the midpoint of its substep. Negative if the galaxy has had none. |
 | `TimeOfLastQuasarBurst` | Myr / h | Lookback time to z=0 of the last quasar-mode accretion (`grow_black_hole`, from a merger or disk instability), at the midpoint of its substep. Negative if the galaxy has had none. Only the snapshot interval is physical: orphan mergers fire late in the interval because of the linear `Mvir` ramp, and instabilities fire at its start when `Vmax` or the disk radius changes, so the position within the interval is not a real burst time. |
 | `TimeOfInfall` | -- | Snapshot number at which this galaxy last became a satellite (zero for Type 0). |
 
@@ -251,13 +254,13 @@ section below) and the unit actually written.
 | Field | Units | Description |
 |-------|-------|-------------|
 | `Regime` | -- | CGM regime flag (see flag table above). |
-| `tcool` | Gyr/h | Meaning depends on regime. Regime 0: bulk cooling time of the Carr et al. (2023) `alpha = 1.4` CGM profile. Regime 1: the halo dynamical time `R_vir / V_vir`. |
+| `tcool` | Gyr/h | Meaning depends on regime. Regime 0: bulk cooling time of the Carr et al. (2023) `alpha = 1.4` CGM profile. Regime 1: the halo dynamical time `R_vir / V_vir`. Both are code times converted with `UnitTime_in_s`, so both carry the same factor of h (divide by h for Gyr). |
 | `tff` | Gyr/h | Regime 0: halo free-fall time at the virial radius. Regime 1: set to **-1** as a sentinel -- the hot path has no CGM free-fall time. |
-| `CoolingRate` | Msun / Gyr | Cooled gas rate, `coolingGas / dt`, including the active regime's final suppression. On the regime-aware path this is the sum of both reservoirs' contributions. |
+| `CoolingRate` | Msun / Gyr | Rate at which gas cooled onto the galaxy in the last substep, `coolingGas / dt`, including the active regime's final suppression. On the regime-aware path this is the sum of both reservoirs' contributions. A last-substep value, not a snapshot average. |
 | `H2DepletionTime_Gyr` | Gyr | H2 depletion time from the K13 prescription. Set to -1 when not applicable. |
 | `RcoolToRvir` | dimensionless | Ratio of the cooling radius to the virial radius, from the hot-halo path only. **Uncapped**, so values > 1 occur and are physical (a corona cooling faster than it can be shock-heated). Set to **-1** when the cooling radius was never evaluated for this halo. |
-| `mdot_cool` | Msun / yr | Quasi-static hot-halo cooling rate, `(1 - f_stream)` share of the flow out of `HotGas`. Hot-regime path only. |
-| `mdot_stream` | Msun / yr | Dekel & Birnboim cold-stream accretion rate, `f_stream` share of the flow out of **`HotGas`** -- a hot-regime quantity, not a CGM one. Zero for Regime 0 galaxies. |
+| `mdot_cool` | Msun / yr | Quasi-static hot-halo cooling rate, the `(1 - f_stream)` share of the flow out of `HotGas`, in the last substep and after the reservoir cap and AGN suppression. Hot-regime path only. |
+| `mdot_stream` | Msun / yr | Dekel & Birnboim cold-stream accretion rate, the `f_stream` share of the flow out of **`HotGas`** -- a hot-regime quantity, not a CGM one -- in the last substep and after the reservoir cap and AGN suppression. Zero for Regime 0 galaxies. |
 | `r_heat` | Mpc / h | AGN heating radius; the monotonic ratchet that suppresses cooling by `(1 - r_heat / r_cool)`. Set by the hot-halo (Regime 1) radio mode only; it keeps its last value while a halo is in Regime 0. |
 
 A halo that has drained its `CGMgas` has `tcool`, `tff` and `RcoolToRvir`
@@ -297,13 +300,16 @@ that the mean assembly time can be reconstructed downstream:
 Mean ICS assembly lookback for a given galaxy:
 
 ```
-<t_assembly> = ICS_sum_mt / (ICS_disrupt + ICS_accrete)
+<t_assembly> = ICS_sum_mt / (ICS_disrupt + ICS_accrete) = ICS_sum_mt / IntraClusterStars
 ```
 
 The result is in code-time units; multiply by
 `UnitTime_in_Megayears` (read from the HDF5 header) to convert to Myr.
 
-These fields are always present in both writers and always accumulate.
+The fields always accumulate. In the HDF5 output all three are written only
+with `SaveFullICS = 1`, together with `SFHMassICSDisrupt` / `SFHMassICSAccrete`, which resolve each
+channel by formation time (see the star formation history section); the
+binary writer has a fixed record layout and always includes them.
 
 ## DarkSAGEMode annuli (`DarkSAGEMode >= 1`)
 
@@ -352,7 +358,7 @@ ColdDust`.
 | `DustDestructionRate` | Msun / yr | Dust destroyed by supernova shocks, averaged over the snapshot. |
 | `DiscDust` | 1.0e10 Msun / h | `[ngal, 30]`, written only when `DarkSAGEMode` is also on: dust in the cold gas of each annulus, summing to `ColdDust`. |
 
-## Cumulative star formation history (`SaveFullSFH = 1`)
+## Star formation history (`SaveFullSFH = 1`)
 
 HDF5 output only. When `SaveFullSFH = 1`, two extra 2-D datasets are
 written per output snapshot:
@@ -363,13 +369,27 @@ written per output snapshot:
 | `SFHMassBulge` | (ngalaxies, SimMaxSnaps) | 1.0e10 Msun / h | Stellar mass now in the bulge, by the snapshot bin in which it formed: bulge starbursts, merged satellites (all their stars), and disk stars moved by disk instabilities and major mergers (which take the disk's age mix with them). Sums to `BulgeMass`. |
 
 Each dataset carries `Description`, `Units`, and `NumSnapshots`
-attributes. Entries for snapshots beyond the galaxy's current
-`SnapNum` are zero. Stars formed between snapshots k and k+1 are filed
-in bin k (so the galaxy's own snapshot bin is always empty), and each
-bin holds the mass that survives recycling, (1 - R) x formed, so the
-bins sum to `StellarMass`. Reconstructing the SFR(z) curve for a galaxy
-amounts to differencing consecutive snapshot bins and dividing by
-the snapshot interval.
+attributes. The bins are not cumulative: bin k holds the stars formed
+during the galaxy's interval ending at snapshot k, that is, between its
+previous snapshot and snapshot k. The galaxy's own snapshot bin is
+therefore usually non-zero, and entries for snapshots beyond the galaxy's
+current `SnapNum` are zero. Each bin holds the mass that survives
+recycling, (1 - R) x formed, so the bins sum to `StellarMass`. The mean
+SFR over an interval is bin k divided by the interval length (the time
+from the previous snapshot to snapshot k); do not difference consecutive
+bins. When a progenitor skipped snapshots, the interval spans all of them
+and the mass is filed in the bin of the snapshot that ends it.
+
+With `SaveFullICS = 1` (which needs `SaveFullSFH = 1`) a third history is
+written in the same bins:
+
+| Dataset | Shape | Units | Description |
+|---------|-------|-------|-------------|
+| `SFHMassICSDisrupt` | (ngalaxies, SimMaxSnaps) | 1.0e10 Msun / h | Intracluster stars disrupted straight into this galaxy's ICS, by the snapshot bin in which they formed: the disk and bulge histories of the disrupted satellites. Sums to `ICS_disrupt`. |
+| `SFHMassICSAccrete` | (ngalaxies, SimMaxSnaps) | 1.0e10 Msun / h | ICS carried in already formed by infalling or merging satellites (both of their channels), by formation bin. Sums to `ICS_accrete`. |
+| `MHMetalsICSDisrupt`, `MHMetalsICSAccrete` | (ngalaxies, SimMaxSnaps) | 1.0e10 Msun / h | Metal mass in those stars, by formation bin (also needs `SaveFullMH = 1`). Together they sum to `MetalsIntraClusterStars`. |
+
+`SFHMassICSDisrupt + SFHMassICSAccrete` sums to `IntraClusterStars`.
 
 This option roughly doubles the per-galaxy footprint of the output
 file, so leave it off unless you need the full SFH.
@@ -401,7 +421,8 @@ array-of-structs.
 | `OutputDir` | Directory for the output files. |
 | `FileNameGalaxies` | Filename stem; final names are `<stem>_<filenr>` (binary) or `<stem>_<filenr>.hdf5` (HDF5), plus `<stem>.hdf5` master. |
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
-| `SaveFullSFH` | Enables the cumulative `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
+| `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
+| `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |
 | `CGMrecipeOn` | Populates `CGMgas`, `MetalsCGMgas`, `tcool`, `tff`, `RcoolToRvir`, `mdot_cool`, `mdot_stream`. With it off, these stay at their initialised values. `Regime` is written either way (the classifier always runs) but is only acted on when this is 1; `CoolingRate` is populated on both paths. |
 | `EnhancedStarFormationOn` | Populates `FFBRegime`, and `g_max` in mode 2. |

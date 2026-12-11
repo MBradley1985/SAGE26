@@ -21,6 +21,8 @@ optional parameters take the listed default if omitted.
 | `NumOutputs` | int | no | `-1` | Number of snapshot outputs; `-1` = all snapshots. |
 | `SaveFullSFH` | 0/1 | no | `0` | Store per-snapshot SFR history arrays (`SFHMassDisk`, `SFHMassBulge`). |
 | `SaveFullMH` | 0/1 | no | `0` | Store the metal mass in the stars of each SFH bin (`MHMetalsDisk`, `MHMetalsBulge`). Needs `SaveFullSFH = 1`. |
+| `RamPressureStrippingOn` | 0/1 | no | `1` | Gunn & Gott (1972) ram-pressure stripping of satellites' cold gas by the host's hot-phase gas (`HotGas` in its isothermal profile, `CGMgas` in the Carr et al. 2023 profile). With `DarkSAGEMode` 0-1 the satellite's disc is the bulk exponential disc (mode 1 takes the gas from the outermost annuli and stays identical to mode 0); with `DarkSAGEMode` 2-3 the criterion is applied per annulus, as in DarkSage. See `docs/physics/infall.md`. The excess-baryon stripping of satellites is always the time-based `1 - exp(-dt / t_dyn,sat)` scheme. |
+| `SaveFullICS` | 0/1 | no | `0` | Store the ICS assembly outputs `ICS_disrupt`, `ICS_accrete` and `ICS_sum_mt`, and the channel histories per SFH bin (`SFHMassICSDisrupt`, `SFHMassICSAccrete`), and with `SaveFullMH = 1` their metals (`MHMetalsICSDisrupt`, `MHMetalsICSAccrete`). Built from the disk and bulge histories of disrupted satellites. Needs `SaveFullSFH = 1`. |
 | `UseM200c` | 0/1 | no | `0` | Halo mass definition for Consistent-Trees input. 0: `Mvir` is the trees' own `mvir` (Rockstar's Bryan & Norman 1998 virial mass). 1: `Mvir` is the trees' `M200c`, matching the 200 rho_crit virial radius SAGE computes (a halo with no positive `M200c` keeps `mvir`; without an `M200c` column a warning is printed and `mvir` is used). The other readers already give M200c, so it changes nothing there. On microUchuu, 1 lowers halo masses by 0.06 dex at z = 0 and 0.02-0.03 dex at z >= 1, and the cosmic SFR density by 0.02-0.05 dex. |
 
 ---
@@ -127,7 +129,7 @@ optional parameters take the listed default if omitted.
 
 | Parameter | Units | Default | Description |
 |-----------|-------|---------|-------------|
-| `RadioModeEfficiency` | dimensionless | `0.08` | AGN radio-mode heating efficiency (AGNrecipeOn=2). |
+| `RadioModeEfficiency` | dimensionless | `0.08` | AGN radio-mode efficiency. With `AGNrecipeOn = 2` it scales the Bondi-Hoyle accretion rate, which after v1.0.1 carries the factor `1/h` its units require; the shipped `input/millennium.par` therefore uses `0.0584 = 0.08 * 0.73`, which reproduces the earlier calibration. A Bondi run with another parameter file needs `0.08 * h` for the same behaviour. With `AGNrecipeOn = 1` (no h factor involved) the default `0.08` applies unchanged. |
 | `QuasarModeEfficiency` | dimensionless | `0.005` | AGN quasar-mode wind heating efficiency (AGNrecipeOn > 0). |
 | `BlackHoleGrowthRate` | dimensionless | `0.015` | Fraction of cold gas accreted onto the BH during mergers (AGNrecipeOn > 0). |
 
@@ -143,7 +145,7 @@ optional parameters take the listed default if omitted.
 
 | Parameter | Units | Default | Description |
 |-----------|-------|---------|-------------|
-| `ReIncorporationFactor` | dimensionless | `0.19` | Scales the reincorporation velocity threshold: `Vcrit = 354.26 km/s * ReIncorporationFactor`, so it is not a mass fraction despite the name. Reincorporation runs only where `Vvir > Vcrit`, at a rate `(Vvir/Vcrit - 1) * EjectedMass / t_dyn`. The `354.26 = V_SN/sqrt(2)` follows from `V_SN = 501 km/s` (Paper I eq. 11, from `eta_SN = 5e-3 Msun^-1` and `E_SN = 1e51 erg`). An earlier version used `V_SN = 630 km/s`, giving `445.48`, and `0.15` was fitted against that; `0.19` restores the same effective threshold (`445.48*0.15 = 66.8` vs `354.26*0.19 = 67.3 km/s`) with the correct `V_SN`. |
+| `ReIncorporationFactor` | dimensionless | `0.19` | Scales the reincorporation velocity threshold: `Vcrit = 354.53 km/s * ReIncorporationFactor`, so it is not a mass fraction despite the name. Reincorporation runs only where `Vvir > Vcrit`, at a rate `(Vvir/Vcrit - 1) * EjectedMass / t_dyn`. The `354.53 = V_SN/sqrt(2)` follows from `V_SN = sqrt(eta_SN * E_SN) = 501.38 km/s` with `eta_SN = 5e-3 Msun^-1` and `E_SN = 1e51 erg` (Paper I eq. 11, which quotes it as 501 km/s). An earlier version used `V_SN = 630 km/s`, giving `445.48`, and `0.15` was fitted against that; `0.19` restores the same effective threshold (`445.48*0.15 = 66.8` vs `354.53*0.19 = 67.4 km/s`) with the correct `V_SN`. |
 
 ### Cooling and cold streams
 
