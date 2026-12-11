@@ -1,14 +1,14 @@
 {
   "build_env": {
     "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
-    "git_commit": "89f0b76fd0bedb55ad57f86266a020f88b250a66",
+    "git_commit": "227ff33d684a9a55d2855976c0a7337fc5376b8d",
     "git_tag": "",
     "gsl": "2.9",
     "hdf5_runtime": "2.0.0 (h5py 3.16.0)",
     "platform": "Darwin 27.2.0 arm64",
     "python": "3.12.7"
   },
-  "captured_at": "2026-12-11T00:10:01Z",
+  "captured_at": "2026-12-11T00:26:30Z",
   "files": {
     "model.hdf5": {
       "datasets": {
@@ -29,7 +29,7 @@
           ]
         }
       },
-      "sha256": "7230e04ac9bcbfbd2954d06e7752eb4748fde668e8000b944ea3fe9b2b007167",
+      "sha256": "c96906300184b498f59c60c1b560468c1af9d38d96751c3a4a411de5306a7b7d",
       "size_bytes": 10453,
       "smoke": {}
     },
@@ -277,6 +277,24 @@
             64
           ]
         },
+        "Snap_16/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 1000448,
+          "sha256": "8163551d7a05eda9dd9f2bcfd533e283d019a5d3246dcf7278dd9bb54eccb5a5",
+          "shape": [
+            3908,
+            64
+          ]
+        },
+        "Snap_16/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 1000448,
+          "sha256": "ac0cb8073b251382ef0aa16adcc817f5a2910e7759abaa135b8371f64d5bfaac",
+          "shape": [
+            3908,
+            64
+          ]
+        },
         "Snap_16/MassLoading": {
           "dtype": "float32",
           "nbytes": 15632,
@@ -474,6 +492,24 @@
           "dtype": "float32",
           "nbytes": 1000448,
           "sha256": "25c15d037f271b924bdb3f497620f89c881ba7ee0dd3edea385099d34dd51a13",
+          "shape": [
+            3908,
+            64
+          ]
+        },
+        "Snap_16/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 1000448,
+          "sha256": "bb7f5f775cc417971d968a16f973ad15763e4498b9ed4f323d16aed968aebbda",
+          "shape": [
+            3908,
+            64
+          ]
+        },
+        "Snap_16/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 1000448,
+          "sha256": "051836cefabcc2ea67ed8e907b07171c03807bb5f5d079cc33c50ce4118ea52c",
           "shape": [
             3908,
             64
@@ -985,6 +1021,24 @@
             64
           ]
         },
+        "Snap_18/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 2097920,
+          "sha256": "7b1a109ae64c951b1a63d97e13bdbcecd639636f13d118271f06d5456ea6d5e3",
+          "shape": [
+            8195,
+            64
+          ]
+        },
+        "Snap_18/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 2097920,
+          "sha256": "3cc7ba198efb760914a62a6f37c0a11628eaee3806a2ca88c6a493ba26ff35bf",
+          "shape": [
+            8195,
+            64
+          ]
+        },
         "Snap_18/MassLoading": {
           "dtype": "float32",
           "nbytes": 32780,
@@ -1182,6 +1236,24 @@
           "dtype": "float32",
           "nbytes": 2097920,
           "sha256": "f593e89e399b1eee967ba10e3a1e731eccbc86740cb2f4b15256ccbc57992376",
+          "shape": [
+            8195,
+            64
+          ]
+        },
+        "Snap_18/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 2097920,
+          "sha256": "8ffaf0050c978c2e2ca0b526ed50320eb545e1d44e53bdd59b7cde00fb932eea",
+          "shape": [
+            8195,
+            64
+          ]
+        },
+        "Snap_18/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 2097920,
+          "sha256": "2767af378c3e1f5d9ecee02ab9840937b406f721e73fd138c1c223462287f32c",
           "shape": [
             8195,
             64
@@ -1693,6 +1765,24 @@
             64
           ]
         },
+        "Snap_20/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 3467008,
+          "sha256": "3aa2f53d4698b2e04a92dcd36abc52a5f75bb06a06725755d2f133bbe3294143",
+          "shape": [
+            13543,
+            64
+          ]
+        },
+        "Snap_20/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 3467008,
+          "sha256": "fe80b653f8cfdaa2fc1a26a060e258187d528bc5044df3011ecbb8fef294737c",
+          "shape": [
+            13543,
+            64
+          ]
+        },
         "Snap_20/MassLoading": {
           "dtype": "float32",
           "nbytes": 54172,
@@ -1890,6 +1980,24 @@
           "dtype": "float32",
           "nbytes": 3467008,
           "sha256": "4705d6fe8faf439bf917b44d02a7d6f30afc2cad88d49df2f5bf7c517e383c5c",
+          "shape": [
+            13543,
+            64
+          ]
+        },
+        "Snap_20/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 3467008,
+          "sha256": "2a91886861c33ec223c1027d455f8f4879e51f4d9020d06dfe2b0ab1114c87a9",
+          "shape": [
+            13543,
+            64
+          ]
+        },
+        "Snap_20/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 3467008,
+          "sha256": "64ca69e5c8ffde1c0ccc948905f5b898b2f54a483e381199231a23cd5f9d5e1c",
           "shape": [
             13543,
             64
@@ -2401,6 +2509,24 @@
             64
           ]
         },
+        "Snap_23/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 5637632,
+          "sha256": "d2b12e9582b9bc4b188cf13ff314911938c5920e830b6308500c12eefda1d381",
+          "shape": [
+            22022,
+            64
+          ]
+        },
+        "Snap_23/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 5637632,
+          "sha256": "95db4783a5f518e704f4bbdc017c643a76bfa6c302a2457f3905a9e6e68f3b84",
+          "shape": [
+            22022,
+            64
+          ]
+        },
         "Snap_23/MassLoading": {
           "dtype": "float32",
           "nbytes": 88088,
@@ -2598,6 +2724,24 @@
           "dtype": "float32",
           "nbytes": 5637632,
           "sha256": "71972555a492c2d63b37f1773881449a6ffbe7774d39a41ea3b3f5ff1867b5ba",
+          "shape": [
+            22022,
+            64
+          ]
+        },
+        "Snap_23/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 5637632,
+          "sha256": "ca2162ece9c413c69b8f2876118d6be9ebc6078f245b5bc016db02a353a97436",
+          "shape": [
+            22022,
+            64
+          ]
+        },
+        "Snap_23/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 5637632,
+          "sha256": "4a64485d19d5089301974e5d654df09e03de69ff9ade229d4f5f649bbc8b64f7",
           "shape": [
             22022,
             64
@@ -3109,6 +3253,24 @@
             64
           ]
         },
+        "Snap_27/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 7821056,
+          "sha256": "f2a980d0ce2c504316d7f4f8e069f686ad811660ae669b03e48fd4d16bd04f0f",
+          "shape": [
+            30551,
+            64
+          ]
+        },
+        "Snap_27/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 7821056,
+          "sha256": "8fc510654ed85ac4e4ee7ebdaaf8182ca38774f6b19c1960738bac1590c7383f",
+          "shape": [
+            30551,
+            64
+          ]
+        },
         "Snap_27/MassLoading": {
           "dtype": "float32",
           "nbytes": 122204,
@@ -3306,6 +3468,24 @@
           "dtype": "float32",
           "nbytes": 7821056,
           "sha256": "0ae3f47fcb92d3525fc4a57d6115ffc7be1cac4b195e9c0acf789cd0faa304cd",
+          "shape": [
+            30551,
+            64
+          ]
+        },
+        "Snap_27/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 7821056,
+          "sha256": "d0335b61f12f77213ce0d50f4f278f80dad7f9a714109c84d5f2d5e3876f40e6",
+          "shape": [
+            30551,
+            64
+          ]
+        },
+        "Snap_27/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 7821056,
+          "sha256": "6f5db599229d357952bddecd027238c32c46ed69477ee9a5269afea76c51eed1",
           "shape": [
             30551,
             64
@@ -3817,6 +3997,24 @@
             64
           ]
         },
+        "Snap_32/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 9185792,
+          "sha256": "e3aabc6562fb2da8e8da1bb332b83d1aa99d76c0d18f889a3b7e54b9ce26d6b1",
+          "shape": [
+            35882,
+            64
+          ]
+        },
+        "Snap_32/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 9185792,
+          "sha256": "9f02a846f1dd61f2cd7195c13399e97ec0135453eea5940c591f1cd0048ad910",
+          "shape": [
+            35882,
+            64
+          ]
+        },
         "Snap_32/MassLoading": {
           "dtype": "float32",
           "nbytes": 143528,
@@ -4014,6 +4212,24 @@
           "dtype": "float32",
           "nbytes": 9185792,
           "sha256": "41e9f0f7e535b4d6676f2402fb37e395b145ebd3f03574f9aabbd88a0d1d688a",
+          "shape": [
+            35882,
+            64
+          ]
+        },
+        "Snap_32/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 9185792,
+          "sha256": "0faa96cfb5d3631d305fa9fe3d439680674a719477e9f1aee4f5952130931f35",
+          "shape": [
+            35882,
+            64
+          ]
+        },
+        "Snap_32/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 9185792,
+          "sha256": "1a2aa8eddd0b8bcb50727630ba07474c59f1ef1085042cefa1b4e9efddef1415",
           "shape": [
             35882,
             64
@@ -4525,6 +4741,24 @@
             64
           ]
         },
+        "Snap_37/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 9523968,
+          "sha256": "de6e2ed87ef93b772a85e1c9f99bfc8afd19ef549744f5e0427d81059e410f19",
+          "shape": [
+            37203,
+            64
+          ]
+        },
+        "Snap_37/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 9523968,
+          "sha256": "64ce818ac33a660a87eea2bf77a47d8d37976e09a5c8f79c9870be01c57a98a3",
+          "shape": [
+            37203,
+            64
+          ]
+        },
         "Snap_37/MassLoading": {
           "dtype": "float32",
           "nbytes": 148812,
@@ -4722,6 +4956,24 @@
           "dtype": "float32",
           "nbytes": 9523968,
           "sha256": "108451edadc1a18bcbefc9cb98e652d3df76056cc5da4daa53bb66f34afded2f",
+          "shape": [
+            37203,
+            64
+          ]
+        },
+        "Snap_37/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 9523968,
+          "sha256": "509baf4dac00d8a8077aff4529041545ddca9ab1b77ff6fe1d5bfc3f64d0beca",
+          "shape": [
+            37203,
+            64
+          ]
+        },
+        "Snap_37/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 9523968,
+          "sha256": "18f3c82cbc0717b3638f8600451c15471fd32b16ec0e98ac7bd4a621a6a543c1",
           "shape": [
             37203,
             64
@@ -5233,6 +5485,24 @@
             64
           ]
         },
+        "Snap_63/MHMetalsICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 9351424,
+          "sha256": "b20910ef9a5e8bef9dec3ae30225bd0be6da918b5fbd0edb31e3a6b60196e5da",
+          "shape": [
+            36529,
+            64
+          ]
+        },
+        "Snap_63/MHMetalsICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 9351424,
+          "sha256": "4e4dbfbcb030239b88e2b20085c2cbf29f36d54dc62f3f3fa8e7832001170627",
+          "shape": [
+            36529,
+            64
+          ]
+        },
         "Snap_63/MassLoading": {
           "dtype": "float32",
           "nbytes": 146116,
@@ -5430,6 +5700,24 @@
           "dtype": "float32",
           "nbytes": 9351424,
           "sha256": "c19f7ae5f5695ee26a514cbc43fd1cf729fbe25ea1537404bd47597246ed7a04",
+          "shape": [
+            36529,
+            64
+          ]
+        },
+        "Snap_63/SFHMassICSAccrete": {
+          "dtype": "float32",
+          "nbytes": 9351424,
+          "sha256": "e426557144846378b1024ee1662d0d6b65d2465cbef1f796b69b23cca84f2281",
+          "shape": [
+            36529,
+            64
+          ]
+        },
+        "Snap_63/SFHMassICSDisrupt": {
+          "dtype": "float32",
+          "nbytes": 9351424,
+          "sha256": "4b131d803672c8ac6402df85d5a41dcff206ac4a9254d7dfe10a61db7a609c21",
           "shape": [
             36529,
             64
@@ -5780,8 +6068,8 @@
           ]
         }
       },
-      "sha256": "23ec84c0101a475bfd62a687fe4805bf415545dc677f22efbba5be0b2ad81d6e",
-      "size_bytes": 308422767,
+      "sha256": "f9751fd6d61f408239e80306861ee534832d07a259a7193a8256554cd927a10b",
+      "size_bytes": 535082906,
       "smoke": {
         "Snap_16": {
           "BlackHoleMass_log10_max": -3.3865725994110107,
@@ -5980,6 +6268,6 @@
   },
   "output_dir": "output/millennium",
   "par_file": "input/millennium.par",
-  "runtime_seconds": 8.69,
+  "runtime_seconds": 8.84,
   "schema_version": 1
 }
