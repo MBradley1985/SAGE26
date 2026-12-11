@@ -971,15 +971,13 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
 
     // Clamp H2/H1 after gas has been consumed and ejected, so any chained merger
     // or disk-instability check that reads H2gas gets a physically consistent value.
-    // Note: this quick refresh skips the HIIonizationOn cut (H1 here is the full
-    // atomic remainder); the next SF substep recomputes H1 with the ionisation
-    // correction applied.
+    // H1 is recomputed exactly as in the star formation step, including the
+    // ionisation cut on the outer disk, so a galaxy whose last substep ends
+    // in a burst reports the same kind of HI as one that does not.
     if (sf_prescription_tracks_h2(run_params->SFprescription)) {
         if(galaxies[merger_centralgal].H2gas > galaxies[merger_centralgal].ColdGas * HYDROGEN_MASS_FRAC)
             galaxies[merger_centralgal].H2gas = galaxies[merger_centralgal].ColdGas * HYDROGEN_MASS_FRAC;
-        galaxies[merger_centralgal].H1gas = (galaxies[merger_centralgal].ColdGas * HYDROGEN_MASS_FRAC)
-                                            - galaxies[merger_centralgal].H2gas;
-        if(galaxies[merger_centralgal].H1gas < 0.0) galaxies[merger_centralgal].H1gas = 0.0;
+        galaxies[merger_centralgal].H1gas = neutral_atomic_hydrogen(&galaxies[merger_centralgal], run_params);
     }
 
     // Check for disk instability after a minor merger.  This also runs for

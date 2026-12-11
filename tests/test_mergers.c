@@ -555,6 +555,39 @@ void test_instability_burst_keeps_yield_in_disk() {
     ASSERT_CLOSE(0.0, gals[0].MetalsHotGas, BURST_METAL_TOL, "No yield leaves the disk in an instability burst");
 }
 
+void test_post_burst_h1_has_ionisation_cut() {
+    /*
+     * Asserts: the hydrogen refresh after a merger burst applies the same
+     *          ionisation cut to H1gas as the star formation step.
+     *
+     * Setup: an H2-tracking prescription (BR06) with a burst from all the
+     *        cold gas (StarburstColdGasOn = 1, so H2gas stays 0), on a very
+     *        extended, low-mass gas disk: ColdGas = 0.01 (1e8 Msun/h) with a
+     *        10 kpc/h scale radius, a central column well below the 0.5
+     *        Msun/pc^2 threshold.
+     *
+     * Physical reason: the whole disk lies below the neutral column, so it is
+     *        fully ionised and HI = 0, as starformation_and_feedback() would
+     *        report.  Without the cut the refresh reported all the atomic
+     *        hydrogen as HI.
+     */
+    BEGIN_TEST("Merger burst: H1 refresh applies the ionisation cut");
+
+    static struct GALAXY gals[1];
+    struct params run_params;
+    setup_burst_galaxy(&gals[0], &run_params);
+    run_params.SFprescription = 1;
+    run_params.Hubble_h = 0.73;
+    gals[0].ColdGas = 0.01f;
+    gals[0].MetalsColdGas = 0.0001f;
+    gals[0].DiskScaleRadius = 0.01f;
+
+    collisional_starburst_recipe(0.1, 0, 0, 0.0, 0.01, 0, 0, 0, 1, 0.0, gals, &run_params);
+
+    ASSERT_TRUE(gals[0].ColdGas > 0.0f, "Setup: cold gas remains after the burst");
+    ASSERT_TRUE(gals[0].H1gas == 0.0f, "Fully ionised disk reports no HI");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Galaxy Merger Physics");
 
@@ -571,6 +604,7 @@ int main() {
     test_quasar_wind_clears_hydrogen_phases();
     test_satellite_disk_follows_premerger_morphology();
     test_instability_burst_keeps_yield_in_disk();
+    test_post_burst_h1_has_ionisation_cut();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

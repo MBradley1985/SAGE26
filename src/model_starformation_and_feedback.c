@@ -155,6 +155,27 @@ static double ionized_gas_fraction(const double coldgas_code, const double rs_co
 }
 
 /*
+ * neutral_atomic_hydrogen -- the HI mass of galaxy g's cold gas.
+ *
+ * The atomic remainder of the cold hydrogen, ColdGas * HYDROGEN_MASS_FRAC -
+ * H2gas (floored at 0), less the ionised fraction of the outer disk
+ * (ionized_gas_fraction, the Shark cut at SIGMA_HI_CRIT).  The cut applies to
+ * the atomic remainder only: H2 is central and shielded.  Used by the star
+ * formation step and by the hydrogen refresh after a merger burst, so both
+ * report the same HI.
+ */
+double neutral_atomic_hydrogen(const struct GALAXY *g, const struct params *run_params)
+{
+    double atomicH = g->ColdGas * HYDROGEN_MASS_FRAC - g->H2gas;
+    if(atomicH < 0.0) {
+        atomicH = 0.0;  // H2 is capped at the budget; this guards float rounding only
+    }
+    const double f_ion = ionized_gas_fraction(g->ColdGas, atomic_disk_radius(g->DiskScaleRadius),
+                                              run_params->Hubble_h, SIGMA_HI_CRIT);
+    return atomicH * (1.0 - f_ion);
+}
+
+/*
  * SFprescription == 0 -- Croton et al. (2006): stars form from cold gas
  * above the Kauffmann (1996) eq. 7 critical mass.  Does not touch H2gas.
  *
@@ -1559,18 +1580,7 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
     // central and shielded -- so the molecular and ionised claims can no longer
     // overdraw the hydrogen budget and HI is non-negative by construction. Only
     // HI is debited; SF/ColdGas are untouched.
-    {
-        double atomicH = galaxies[p].ColdGas * HYDROGEN_MASS_FRAC - galaxies[p].H2gas;
-        if(atomicH < 0.0) {
-            atomicH = 0.0;  // H2 is capped at the budget; this guards float rounding only
-            // clamp_count_h1_negative++;
-        }
-        const double f_ion = ionized_gas_fraction(galaxies[p].ColdGas,
-                                                  atomic_disk_radius(galaxies[p].DiskScaleRadius),
-                                                  run_params->Hubble_h, SIGMA_HI_CRIT);
-        atomicH *= (1.0 - f_ion);
-        galaxies[p].H1gas = atomicH;
-    }
+    galaxies[p].H1gas = neutral_atomic_hydrogen(&galaxies[p], run_params);
 
     stars = strdot * dt;
     if(stars < 0.0) {
