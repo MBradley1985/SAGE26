@@ -592,6 +592,35 @@ void test_ram_pressure_ratchet() {
     ASSERT_TRUE(g[1].ColdGas == 0.0f, "Overwhelming pressure strips all the cold gas");
 }
 
+void test_ram_pressure_in_cgm_host() {
+    /*
+     * Asserts: a satellite of a CGM-regime host (CGMgas, no HotGas) is ram-
+     *          pressure stripped through the host's CGM, and the stripped gas
+     *          goes to the satellite's CGMgas when the satellite is Regime 0.
+     *
+     * Setup: as test_ram_pressure_ratchet, but the host holds 1000 of CGMgas
+     *        and no HotGas, and both galaxies are Regime 0.
+     *
+     * Physical reason: the medium is all of the host's hot-phase gas, the CGM
+     *        in its Carr et al. (2023) profile; the satellite's stripped gas
+     *        joins the reservoir its own regime uses.
+     */
+    BEGIN_TEST("StrippingMode 2: ram pressure through a CGM-regime host");
+
+    struct GALAXY g[2];
+    struct params rp;
+    setup_rps_satellite(g, &rp, 1000.0);
+    g[0].HotGas = 0.0f;
+    g[0].CGMgas = 1000.0f;
+    g[0].Regime = 0;
+    g[1].Regime = 0;
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+
+    ASSERT_TRUE(g[1].ColdGas < 1.0f, "Cold gas stripped by the host's CGM");
+    ASSERT_CLOSE(1.0, g[1].ColdGas + g[1].CGMgas, STRIP_MODE_TOL, "Stripped gas joins the satellite's CGMgas");
+    ASSERT_EQUAL_FLOAT(0.0, g[1].HotGas, "Nothing goes to the satellite's HotGas");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Satellite Gas Stripping");
 
@@ -608,6 +637,7 @@ int main() {
     test_stripping_conserves_metals_at_metallicity_cap();
     test_stripping_mode1_independent_of_substeps();
     test_ram_pressure_ratchet();
+    test_ram_pressure_in_cgm_host();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

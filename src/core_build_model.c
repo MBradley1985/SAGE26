@@ -551,9 +551,10 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
                 // is 1 - (1 - 1/N)^N and depends on the substep count N; modes
                 // 1 and 2 remove 1 - exp(-dt / t_dyn,sat), which does not (see
                 // docs/physics/infall.md).
-                // StrippingMode 2: satellites of hot-regime hosts first lose cold gas to
-                // ram pressure, into their own hot-phase reservoir
-                if(run_params->StrippingMode == 2 && galaxies[centralgal].Regime == 1) {
+                // StrippingMode 2: satellites first lose cold gas to the ram pressure of
+                // the host's hot-phase gas (HotGas and/or CGMgas), into their own
+                // hot-phase reservoir
+                if(run_params->StrippingMode == 2) {
                     ram_pressure_strip_cold_gas(centralgal, p, galaxies, run_params);
                 }
                 strip_from_satellite(centralgal, p, Zcurr, effective_steps, galaxies, run_params);

@@ -151,12 +151,16 @@ The scheme above is `StrippingMode = 0`, the default. Two alternatives:
   stripping depends only on elapsed time, not on the substep count or the
   snapshot spacing of the simulation.
 - **`StrippingMode = 2`** -- as 1, plus ram-pressure stripping of cold gas
-  (`ram_pressure_strip_cold_gas()`) for Type 1 satellites whose central is
-  in the hot regime (Regime 1). Following Gunn & Gott (1972), and DarkSage's
-  `ram_pressure_stripping()`, the host's hot gas is the isothermal profile
-  `rho(r) = HotGas / (4 pi R_vir r^2)` at the satellite's physical distance
-  `r` (no stripping beyond `R_vir`), and `P_ram = rho v^2` with `v` the
-  satellite's velocity relative to the central. The satellite's gas and
+  (`ram_pressure_strip_cold_gas()`) for Type 1 satellites. Following Gunn &
+  Gott (1972), and DarkSage's `ram_pressure_stripping()`, the medium is the
+  host central's hot-phase gas at the satellite's physical distance `r` (no
+  stripping beyond `R_vir`), each reservoir in the profile its cooling
+  recipe assumes: `HotGas` as the isothermal `rho(r) = HotGas / (4 pi R_vir
+  r^2)`, and `CGMgas` as the Carr et al. (2023) `alpha = 1.4` power law
+  (`cgm_gas_density()`), not an isothermal sphere. A CGM-regime host thus
+  strips through its CGM, a hot-regime host through its `HotGas` plus any
+  residual CGM. `P_ram = rho v^2` with `v` the satellite's velocity
+  relative to the central. The satellite's gas and
   disc stars are exponential discs with scale `r_d = DiskScaleRadius`, so
   the restoring pressure is `P0 exp(-2 r / r_d)` with
   `P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0)`, and gas beyond

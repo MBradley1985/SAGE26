@@ -58,7 +58,7 @@ EnhancedStarFormationOn     1   %0: off; 1: Li+24 mass threshold w. sigmoid; 2: 
 SaveFullSFH                 1   %0: switch off
 SaveFullMH                  1   %0: switch off; 1: also save stellar metal mass per SFH bin (needs SaveFullSFH = 1)
 SaveFullICS                 1   %0: switch off; 1: also save ICS_disrupt/ICS_accrete and their histories per SFH bin, and metals with SaveFullMH (needs SaveFullSFH = 1)
-StrippingMode               0   %0: SAGE stripping (excess/N per substep); 1: 1-exp(-dt/t_dyn,sat) of the excess per substep (step/cadence independent); 2: 1 + cold-gas ram pressure in hot hosts
+StrippingMode               0   %0: SAGE stripping (excess/N per substep); 1: 1-exp(-dt/t_dyn,sat) of the excess per substep (step/cadence independent); 2: 1 + cold-gas ram pressure of the host's hot/CGM gas
 DarkSAGEMode                0   %0: switch off; 1: SAGE26 bulk recipes shared over 30 radial annuli, SAGE26's DiskScaleRadius (output identical to SAGE26); 2: as 1, DiskScaleRadius from the annuli; 3: as 2, SF law evaluated per annulus
 DustySAGEMode               0   %0: switch off; 1: passive dust within SAGE26's metals; 2: Dusty-SAGE delayed yields and dust
 

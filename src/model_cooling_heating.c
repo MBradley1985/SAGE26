@@ -52,6 +52,13 @@
  * X_H = 0.76, Y_He = 0.24 => mu = 1/(2*X + 3*Y/4) ~ 0.59. */
 static const double MU_IONISED = 0.59;
 
+/* Carr et al. (2023) CGM density profile, rho = rho0 (r / r0)^-alpha between
+ * r0 = 0.1 Rvir and Rvir (so Rvir / r0 = 10 by construction).  Shared by the
+ * CGM cooling recipe and by cgm_gas_density() (used for ram pressure). */
+static const double CGM_PROFILE_ALPHA        = 1.4;
+static const double CGM_PROFILE_R0_FRAC      = 0.1;
+static const double CGM_PROFILE_RVIR_OVER_R0 = 10.0;
+
 /* Croton et al. (2006) AGN empirical radio-mode accretion pivots
  * (their eq. 10 / Sec. 4.2).  Normalisation values chosen to reproduce
  * observed BH-bulge mass relation at z=0. */
@@ -355,6 +362,24 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
     return coolingGas;
 }
 
+/*
+ * cgm_gas_density -- density of galaxy g's CGMgas at radius r [code units].
+ *
+ * The Carr et al. (2023) power law the CGM cooling recipe assumes,
+ * rho(r) = rho0 (r / r0)^-alpha with alpha = 1.4 and r0 = 0.1 Rvir, normalised
+ * so the reservoir fills r0 < r < Rvir: rho0 = CGMgas / (4 pi r0^3 I_M).  The
+ * profile is held at rho0 inside r0 and is zero beyond Rvir.
+ */
+double cgm_gas_density(const struct GALAXY *g, const double r)
+{
+    if(g->CGMgas <= 0.0 || g->Rvir <= 0.0 || r > g->Rvir) return 0.0;
+    const double alpha = CGM_PROFILE_ALPHA;
+    const double r0 = CGM_PROFILE_R0_FRAC * g->Rvir;
+    const double I_M = (pow(CGM_PROFILE_RVIR_OVER_R0, 3.0 - alpha) - 1.0) / (3.0 - alpha);
+    const double rho0 = g->CGMgas / (4.0 * M_PI * r0 * r0 * r0 * I_M);
+    return (r <= r0) ? rho0 : rho0 * pow(r / r0, -alpha);
+}
+
 double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params)
 {
     double coolingGas = 0.0;
@@ -378,9 +403,9 @@ double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxie
             x /= (run_params->UnitDensity_in_cgs * run_params->UnitTime_in_s); 
 
             // 1. Carr et al. 2023 Density Profile Constants (alpha = 1.4, r0 = 0.1 * Rvir)
-            const double alpha = 1.4;
-            const double r0 = 0.1 * galaxies[gal].Rvir;
-            const double ratio = 10.0; // Rvir / r0 is always 10 based on the paper's definition
+            const double alpha = CGM_PROFILE_ALPHA;
+            const double r0 = CGM_PROFILE_R0_FRAC * galaxies[gal].Rvir;
+            const double ratio = CGM_PROFILE_RVIR_OVER_R0; // Rvir / r0 is always 10 based on the paper's definition
             
             // Volumetric integral factors for mass (I_M) and cooling (I_cool)
             const double I_M = (pow(ratio, 3.0 - alpha) - 1.0) / (3.0 - alpha);

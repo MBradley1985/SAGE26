@@ -767,6 +767,40 @@ void test_hot_rcool_independent_of_h() {
     ASSERT_CLOSE(1.0, ratio[1] / ratio[0], H_INVARIANCE_TOL, "rcool / Rvir independent of h");
 }
 
+void test_cgm_density_profile() {
+    /*
+     * Asserts: cgm_gas_density() follows the Carr et al. (2023) power law,
+     *          rho ~ r^-1.4 between 0.1 Rvir and Rvir (not the isothermal
+     *          r^-2), and its mass integral over that range is CGMgas.
+     *
+     * Setup: CGMgas = 1 in a halo with Rvir = 0.2; densities at 0.2 and 0.8
+     *        Rvir, and a midpoint-rule integral of 4 pi r^2 rho over
+     *        0.1-1 Rvir with 20000 shells.
+     *
+     * Physical reason: the ram pressure must see the same CGM profile the
+     *        CGM cooling uses.  Tolerance: the midpoint rule on 20000 shells.
+     */
+    BEGIN_TEST("CGM density: Carr et al. (2023) alpha = 1.4 profile");
+
+    struct GALAXY g;
+    memset(&g, 0, sizeof(g));
+    g.CGMgas = 1.0f;
+    g.Rvir = 0.2f;
+
+    const double ratio = cgm_gas_density(&g, 0.8 * g.Rvir) / cgm_gas_density(&g, 0.2 * g.Rvir);
+    ASSERT_CLOSE(pow(4.0, -1.4), ratio, COOLING_DIAG_TOL, "rho(0.8 Rvir) / rho(0.2 Rvir) = 4^-1.4");
+
+    const int nshell = 20000;
+    const double r_in = 0.1 * g.Rvir, dr = (g.Rvir - r_in) / nshell;
+    double mass = 0.0;
+    for(int k = 0; k < nshell; k++) {
+        const double r = r_in + (k + 0.5) * dr;
+        mass += 4.0 * M_PI * r * r * cgm_gas_density(&g, r) * dr;
+    }
+    ASSERT_CLOSE(1.0, mass, 1e-4, "Profile integrates to CGMgas");
+    ASSERT_EQUAL_FLOAT(0.0, cgm_gas_density(&g, 1.5 * g.Rvir), "No CGM beyond Rvir");
+}
+
 // ============================================================================
 // MAIN TEST RUNNER
 // ============================================================================
@@ -796,6 +830,7 @@ int main(void) {
     test_cooling_table_clamped_above();
     test_cgm_cooling_independent_of_h();
     test_hot_rcool_independent_of_h();
+    test_cgm_density_profile();
 
     PRINT_TEST_SUMMARY();
     

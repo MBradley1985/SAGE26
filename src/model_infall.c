@@ -30,6 +30,7 @@
 #include "model_misc.h"
 #include "model_darksage_disc.h"
 #include "model_starformation_and_feedback.h"
+#include "model_cooling_heating.h"
 
 /* -------------------------------------------------------------------------
  * File-scope empirical constants (lifted per STYLE_C.md SS8).
@@ -370,13 +371,17 @@ static void remove_outer_annulus_gas(struct GALAXY *g, double mass)
 
 /*
  * ram_pressure_strip_cold_gas -- StrippingMode 2: strip cold gas from a
- * satellite of a hot-regime host by ram pressure (Gunn & Gott 1972).
+ * satellite by the ram pressure of its host's hot-phase gas (Gunn & Gott 1972).
  *
  * Physical setup:
- *   The host's hot gas follows the singular isothermal profile the hot-halo
- *   cooling assumes, rho(r) = HotGas / (4 pi Rvir r^2), evaluated at the
- *   satellite's physical distance r from the central (no hot gas, and no
- *   stripping, beyond Rvir).  The ram pressure is P_ram = rho v^2, with v the
+ *   The medium is all of the host central's hot-phase gas, each reservoir in
+ *   the profile its cooling recipe assumes: HotGas as the singular isothermal
+ *   sphere rho = HotGas / (4 pi Rvir r^2) of the hot-halo recipe, and CGMgas
+ *   as the Carr et al. (2023) alpha = 1.4 power law of the CGM recipe
+ *   (cgm_gas_density()).  A CGM-regime host therefore strips through its CGM,
+ *   and a hot-regime host through its HotGas plus any residual CGM.  Both are
+ *   evaluated at the satellite's physical distance r from the central (no
+ *   stripping beyond Rvir).  The ram pressure is P_ram = rho v^2, with v the
  *   satellite's velocity relative to the central.  The satellite's cold gas
  *   and disc stars are exponential discs with the common scale radius
  *   r_d = DiskScaleRadius, so the restoring pressure
@@ -415,9 +420,10 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
     const struct GALAXY *c = &galaxies[centralgal];
     const double r_d = s->DiskScaleRadius;
 
-    if(s->ColdGas <= 0.0 || r_d <= 0.0 || c->HotGas <= 0.0 || c->Rvir <= 0.0) return;
+    if(s->ColdGas <= 0.0 || r_d <= 0.0 || c->HotGas + c->CGMgas <= 0.0 || c->Rvir <= 0.0) return;
 
-    /* Step 1: ram pressure of the host's hot gas at the satellite's position */
+    /* Step 1: ram pressure of the host's hot-phase gas at the satellite's position:
+     * HotGas in the isothermal profile, CGMgas in the Carr et al. (2023) profile */
     const double r = darksage_satellite_radius(c, s, run_params);
     if(r <= 0.0 || r > c->Rvir) return;
     double v2 = 0.0;
@@ -425,7 +431,9 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
         const double dv = s->Vel[k] - c->Vel[k];
         v2 += dv * dv;
     }
-    const double P_ram = c->HotGas / (4.0 * M_PI * c->Rvir * r * r) * v2;
+    const double rho_hot = (c->HotGas > 0.0) ? c->HotGas / (4.0 * M_PI * c->Rvir * r * r) : 0.0;
+    const double rho_cgm = cgm_gas_density(c, r);
+    const double P_ram = (rho_hot + rho_cgm) * v2;
     if(P_ram <= 0.0) return;
 
     /* Step 2: central restoring pressure of the (possibly already truncated) disc */

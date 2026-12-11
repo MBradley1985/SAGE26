@@ -583,7 +583,7 @@ struct params
                                           // histories, the metal mass in the stars of the SFH bins (needs SaveFullSFH = 1)
     int32_t    StrippingMode;             // satellite stripping: 0 = SAGE excess / N per substep (default);
                                           // 1 = 1 - exp(-dt / t_dyn,sat) of the excess per substep (step- and
-                                          // cadence-independent); 2 = 1 plus cold-gas ram pressure in hot hosts
+                                          // cadence-independent); 2 = 1 plus cold-gas ram pressure of the host's hot/CGM gas
     int32_t    SaveFullICS;               // 1 = additionally save SFHMassICSDisrupt/SFHMassICSAccrete, the per-snapshot
                                           // history of the intracluster stars by channel, and with SaveFullMH also
                                           // MHMetalsICSDisrupt/MHMetalsICSAccrete (needs SaveFullSFH = 1)

@@ -19,6 +19,8 @@ extern "C" {
     /* functions in model_cooling_heating.c */
     extern double cooling_recipe(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params);
     extern double cooling_recipe_regime_aware(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params);
+    /* density of g's CGMgas at radius r in the Carr et al. (2023) profile of the CGM recipe */
+    extern double cgm_gas_density(const struct GALAXY *g, const double r);
     extern double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params);
     extern double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params);
     extern void cool_gas_onto_galaxy(const int centralgal, const double coolingGas, struct GALAXY *galaxies);
