@@ -588,6 +588,57 @@ void test_post_burst_h1_has_ionisation_cut() {
     ASSERT_TRUE(gals[0].H1gas == 0.0f, "Fully ionised disk reports no HI");
 }
 
+void test_ics_history_follows_disrupted_stars() {
+    /*
+     * Asserts: with SaveFullICS, disrupting a satellite adds its disk and
+     *          bulge histories to the central's Disrupt history and carries
+     *          its own ICS history (both channels) into the central's Accrete
+     *          history, so the two histories sum to ICS_disrupt and
+     *          ICS_accrete.
+     *
+     * Setup: a satellite whose stars formed in bins 10 (disk, 0.3) and 20
+     *        (bulge, 0.2) and which carries 0.1 of ICS (its own disrupt
+     *        channel) formed in bin 5; the central already has 0.4 of
+     *        disrupt-channel ICS formed in bin 5.
+     *
+     * Physical reason: the intracluster stars keep the formation times they
+     *        had in their galaxy; the channels follow ICS_disrupt (stripped
+     *        here) and ICS_accrete (carried in already formed).
+     */
+    BEGIN_TEST("ICS history: disrupted stars keep their formation bins and channels");
+
+    static struct GALAXY gals[2];
+    memset(gals, 0, sizeof(gals));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.SaveFullSFH = 1;
+    run_params.SaveFullICS = 1;
+
+    gals[0].ICS = gals[0].ICS_disrupt = 0.4f;
+    gals[0].SFHMassICSDisrupt[5] = 0.4f;
+    gals[1].StellarMass = 0.5f;
+    gals[1].BulgeMass = 0.2f;
+    gals[1].SFHMassDisk[10] = 0.3f;
+    gals[1].SFHMassBulge[20] = 0.2f;
+    gals[1].ICS = gals[1].ICS_disrupt = 0.1f;
+    gals[1].SFHMassICSDisrupt[5] = 0.1f;
+
+    disrupt_satellite_to_ICS(0, 1, 0.0, gals, &run_params);
+
+    double sum_d = 0.0, sum_a = 0.0;
+    for(int k = 0; k < ABSOLUTEMAXSNAPS; k++) {
+        sum_d += gals[0].SFHMassICSDisrupt[k];
+        sum_a += gals[0].SFHMassICSAccrete[k];
+    }
+    ASSERT_CLOSE(0.9, gals[0].ICS_disrupt, MERGER_GAS_SUM_TOL, "Setup: ICS_disrupt = 0.4 + 0.5");
+    ASSERT_CLOSE(0.1, gals[0].ICS_accrete, MERGER_GAS_SUM_TOL, "Setup: ICS_accrete = 0.1");
+    ASSERT_CLOSE(gals[0].ICS_disrupt, sum_d, MERGER_GAS_SUM_TOL, "Disrupt history sums to ICS_disrupt");
+    ASSERT_CLOSE(gals[0].ICS_accrete, sum_a, MERGER_GAS_SUM_TOL, "Accrete history sums to ICS_accrete");
+    ASSERT_CLOSE(0.3, gals[0].SFHMassICSDisrupt[10], MERGER_GAS_SUM_TOL, "Bin 10: the satellite's disk stars, disrupt channel");
+    ASSERT_CLOSE(0.2, gals[0].SFHMassICSDisrupt[20], MERGER_GAS_SUM_TOL, "Bin 20: the satellite's bulge stars, disrupt channel");
+    ASSERT_CLOSE(0.1, gals[0].SFHMassICSAccrete[5], MERGER_GAS_SUM_TOL, "Bin 5: the satellite's ICS, accrete channel");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Galaxy Merger Physics");
 
@@ -605,6 +656,7 @@ int main() {
     test_satellite_disk_follows_premerger_morphology();
     test_instability_burst_keeps_yield_in_disk();
     test_post_burst_h1_has_ionisation_cut();
+    test_ics_history_follows_disrupted_stars();
     
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

@@ -570,6 +570,7 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
 
     galaxies[t].ICS += galaxies[p].ICS;
     galaxies[t].MetalsICS += galaxies[p].MetalsICS;
+    move_ics_history(&galaxies[t], &galaxies[p], run_params);
 
     // The assembly history now belongs to the central; clear it on the satellite
     // so no later pass can count it twice.
@@ -1065,10 +1066,13 @@ void disrupt_satellite_to_ICS(const int centralgal, const int gal, const double 
     // Transfer ICS (same for all regimes)
     galaxies[centralgal].ICS += galaxies[gal].ICS;
     galaxies[centralgal].MetalsICS += galaxies[gal].MetalsICS;
+    move_ics_history(&galaxies[centralgal], &galaxies[gal], run_params);
 
-    // Transfer satellite's stellar mass to central's ICS (intra-cluster stars)
+    // Transfer satellite's stellar mass to central's ICS (intra-cluster stars);
+    // with SaveFullICS its disk and bulge histories become ICS history
     galaxies[centralgal].ICS += galaxies[gal].StellarMass;
     galaxies[centralgal].MetalsICS += galaxies[gal].MetalsStellarMass;
+    add_stars_to_ics_history(&galaxies[centralgal], &galaxies[gal], run_params);
 
     // Track ICS assembly: newly disrupted stellar mass goes to ICS_disrupt.
     // These stars become unbound here and now, so `time` (the lookback time of

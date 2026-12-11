@@ -115,6 +115,8 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
                 galaxies[i].ICS_disrupt = 0.0;
                 galaxies[i].ICS_accrete = 0.0;
                 galaxies[i].ICS_sum_mt = 0.0;
+                // the ICS history goes with the ICS (SaveFullICS)
+                move_ics_history(&galaxies[centralgal], &galaxies[i], run_params);
             }
             if(run_params->DarkSAGEMode >= 1) {
                 /* deposited at the satellite's radius (DarkSage strip_from_satellite()); from beyond
@@ -236,6 +238,12 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
 
     if(galaxies[centralgal].ICS < 0.0) {
         galaxies[centralgal].ICS = galaxies[centralgal].MetalsICS = 0.0;
+        if(run_params->SaveFullICS) {
+            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+                galaxies[centralgal].SFHMassICSDisrupt[snap] = galaxies[centralgal].SFHMassICSAccrete[snap] = 0.0f;
+                galaxies[centralgal].MHMetalsICSDisrupt[snap] = galaxies[centralgal].MHMetalsICSAccrete[snap] = 0.0f;
+            }
+        }
     }
 
     if(galaxies[centralgal].MetalsICS < 0.0) {

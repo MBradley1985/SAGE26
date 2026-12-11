@@ -86,6 +86,50 @@ extern "C" {
 
     /* SAGE26's instantaneous metal yield; DustySAGEMode 2 replaces it with Dusty-SAGE's delayed
      * yields (model_dust.c), so it is 0 there */
+    /*
+     * ICS history (SaveFullICS): the intracluster stars binned by the snapshot
+     * in which they formed, split into the same two channels as ICS_disrupt
+     * and ICS_accrete, so the Disrupt bins sum to ICS_disrupt and the Accrete
+     * bins to ICS_accrete.
+     *
+     * move_ics_history -- src's ICS is carried into dst's ICS (in infall_recipe,
+     * add_galaxies_together or a disruption): as for ICS_accrete, both of src's
+     * channels join dst's Accrete history, and src's histories are cleared.
+     */
+    static inline void move_ics_history(struct GALAXY *dst, struct GALAXY *src, const struct params *run_params)
+    {
+        if(!run_params->SaveFullICS) return;
+        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+            dst->SFHMassICSAccrete[snap] += src->SFHMassICSDisrupt[snap] + src->SFHMassICSAccrete[snap];
+            src->SFHMassICSDisrupt[snap] = src->SFHMassICSAccrete[snap] = 0.0f;
+        }
+        if(run_params->SaveFullMH) {
+            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+                dst->MHMetalsICSAccrete[snap] += src->MHMetalsICSDisrupt[snap] + src->MHMetalsICSAccrete[snap];
+                src->MHMetalsICSDisrupt[snap] = src->MHMetalsICSAccrete[snap] = 0.0f;
+            }
+        }
+    }
+
+    /*
+     * add_stars_to_ics_history -- src's stars are disrupted into dst's ICS: as
+     * for ICS_disrupt, src's disk and bulge histories (which sum to its
+     * StellarMass) join dst's Disrupt history.  src is not output afterwards,
+     * so its stellar histories are left as they are.
+     */
+    static inline void add_stars_to_ics_history(struct GALAXY *dst, const struct GALAXY *src, const struct params *run_params)
+    {
+        if(!run_params->SaveFullICS) return;
+        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+            dst->SFHMassICSDisrupt[snap] += src->SFHMassDisk[snap] + src->SFHMassBulge[snap];
+        }
+        if(run_params->SaveFullMH) {
+            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+                dst->MHMetalsICSDisrupt[snap] += src->MHMetalsDisk[snap] + src->MHMetalsBulge[snap];
+            }
+        }
+    }
+
     static inline double sage26_yield(const struct params *run_params)
     {
         return (run_params->DustySAGEMode == 2) ? 0.0 : run_params->Yield;

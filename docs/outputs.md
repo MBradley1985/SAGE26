@@ -58,6 +58,8 @@ field reference. Everything else is in code units.
    +- SnapNum, Type, GalaxyIndex, ...   (one dataset per field)
    +- SFHMassDisk, SFHMassBulge          (only if SaveFullSFH = 1)
    +- MHMetalsDisk, MHMetalsBulge        (only if SaveFullMH = 1)
+   +- SFHMassICSDisrupt, SFHMassICSAccrete, ICS_disrupt, ICS_accrete   (only if SaveFullICS = 1)
+   +- MHMetalsICSDisrupt, MHMetalsICSAccrete  (only if SaveFullICS = 1 and SaveFullMH = 1)
 ```
 
 Each galaxy-property dataset has two HDF5 attributes:
@@ -298,13 +300,17 @@ that the mean assembly time can be reconstructed downstream:
 Mean ICS assembly lookback for a given galaxy:
 
 ```
-<t_assembly> = ICS_sum_mt / (ICS_disrupt + ICS_accrete)
+<t_assembly> = ICS_sum_mt / (ICS_disrupt + ICS_accrete) = ICS_sum_mt / IntraClusterStars
 ```
 
 The result is in code-time units; multiply by
 `UnitTime_in_Megayears` (read from the HDF5 header) to convert to Myr.
 
-These fields are always present in both writers and always accumulate.
+The fields always accumulate. `ICS_sum_mt` is always written. In the HDF5
+output `ICS_disrupt` and `ICS_accrete` are written only with `SaveFullICS = 1`,
+together with `SFHMassICSDisrupt` / `SFHMassICSAccrete`, which resolve each
+channel by formation time (see the star formation history section); the
+binary writer has a fixed record layout and always includes them.
 
 ## DarkSAGEMode annuli (`DarkSAGEMode >= 1`)
 
@@ -375,6 +381,17 @@ from the previous snapshot to snapshot k); do not difference consecutive
 bins. When a progenitor skipped snapshots, the interval spans all of them
 and the mass is filed in the bin of the snapshot that ends it.
 
+With `SaveFullICS = 1` (which needs `SaveFullSFH = 1`) a third history is
+written in the same bins:
+
+| Dataset | Shape | Units | Description |
+|---------|-------|-------|-------------|
+| `SFHMassICSDisrupt` | (ngalaxies, SimMaxSnaps) | 1.0e10 Msun / h | Intracluster stars disrupted straight into this galaxy's ICS, by the snapshot bin in which they formed: the disk and bulge histories of the disrupted satellites. Sums to `ICS_disrupt`. |
+| `SFHMassICSAccrete` | (ngalaxies, SimMaxSnaps) | 1.0e10 Msun / h | ICS carried in already formed by infalling or merging satellites (both of their channels), by formation bin. Sums to `ICS_accrete`. |
+| `MHMetalsICSDisrupt`, `MHMetalsICSAccrete` | (ngalaxies, SimMaxSnaps) | 1.0e10 Msun / h | Metal mass in those stars, by formation bin (also needs `SaveFullMH = 1`). Together they sum to `MetalsIntraClusterStars`. |
+
+`SFHMassICSDisrupt + SFHMassICSAccrete` sums to `IntraClusterStars`.
+
 This option roughly doubles the per-galaxy footprint of the output
 file, so leave it off unless you need the full SFH.
 
@@ -406,6 +423,7 @@ array-of-structs.
 | `FileNameGalaxies` | Filename stem; final names are `<stem>_<filenr>` (binary) or `<stem>_<filenr>.hdf5` (HDF5), plus `<stem>.hdf5` master. |
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
 | `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
+| `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |
 | `CGMrecipeOn` | Populates `CGMgas`, `MetalsCGMgas`, `tcool`, `tff`, `RcoolToRvir`, `mdot_cool`, `mdot_stream`. With it off, these stay at their initialised values. `Regime` is written either way (the classifier always runs) but is only acted on when this is 1; `CoolingRate` is populated on both paths. |
 | `EnhancedStarFormationOn` | Populates `FFBRegime`, and `g_max` in mode 2. |
