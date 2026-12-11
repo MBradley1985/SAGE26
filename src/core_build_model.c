@@ -279,8 +279,10 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
                         galaxies[ngal].MergTime = 999.9f;
                         // Set the type first: a former satellite that has just become
                         // the central must be treated as a central from here on
-                        // (the concentration below tests Type).
+                        // (the concentration below tests Type).  A central's cold
+                        // disc is no longer truncated by ram pressure.
                         galaxies[ngal].Type = 0;
+                        galaxies[ngal].RamPressureRadius = -1.0f;
 
                         // Compute and store halo concentration if enabled
                         if(run_params->ConcentrationOn > 0) {
@@ -544,10 +546,16 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
             } else if(galaxies[p].Type == 1) {
                 // Satellites hand their baryon excess to the central once per
                 // substep, in the same place and on the same cadence as the
-                // original SAGE. strip_from_satellite removes excess / N per
-                // substep with the excess recomputed each time, so the
-                // per-snapshot fraction is 1 - (1 - 1/N)^N and does depend on
-                // the substep count N (see docs/physics/infall.md).
+                // original SAGE.  With StrippingMode 0 strip_from_satellite
+                // removes excess / N per substep, so the per-snapshot fraction
+                // is 1 - (1 - 1/N)^N and depends on the substep count N; modes
+                // 1 and 2 remove 1 - exp(-dt / t_dyn,sat), which does not (see
+                // docs/physics/infall.md).
+                // StrippingMode 2: satellites of hot-regime hosts first lose cold gas to
+                // ram pressure, into their own hot-phase reservoir
+                if(run_params->StrippingMode == 2 && galaxies[centralgal].Regime == 1) {
+                    ram_pressure_strip_cold_gas(centralgal, p, galaxies, run_params);
+                }
                 strip_from_satellite(centralgal, p, Zcurr, effective_steps, galaxies, run_params);
             }
 

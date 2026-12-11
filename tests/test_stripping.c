@@ -477,6 +477,121 @@ void test_stripping_conserves_metals_at_metallicity_cap() {
                  "Metals conserved by stripping");
 }
 
+/* Sums of a few float masses of O(1). */
+static const double STRIP_MODE_TOL = 1e-6;
+
+/* A hot-regime satellite with a baryon excess, its own t_dyn = Rvir / Vvir, and dT. */
+static void setup_mode_satellite(struct GALAXY *galaxies, struct params *run_params, const int mode)
+{
+    memset(galaxies, 0, 2 * sizeof(struct GALAXY));
+    memset(run_params, 0, sizeof(*run_params));
+    run_params->CGMrecipeOn = 1;
+    run_params->BaryonFrac = 0.17;
+    run_params->StrippingMode = mode;
+    galaxies[0].Regime = 1;
+    galaxies[0].HotGas = 10.0f;
+    galaxies[1].Regime = 1;
+    galaxies[1].Mvir = 10.0f;            /* baryon floor 1.7 */
+    galaxies[1].HotGas = 3.0f;
+    galaxies[1].StellarMass = 0.5f;      /* excess 3.5 - 1.7 = 1.8 */
+    galaxies[1].Rvir = 0.1f;
+    galaxies[1].Vvir = 100.0f;           /* t_dyn = 1e-3 code units */
+    galaxies[1].dT = 1.0e-3;             /* one dynamical time */
+}
+
+void test_stripping_mode1_independent_of_substeps() {
+    /*
+     * Asserts: with StrippingMode 1 the gas stripped over one snapshot is the
+     *          same for 1 and 4 substeps and equals excess * (1 - exp(-dT/t)).
+     *
+     * Setup: excess 1.8, t_dyn = dT; one call with nsteps = 1, and four calls
+     *        with nsteps = 4 on a fresh copy.
+     *
+     * Physical reason: each substep removes 1 - exp(-dt/t) of the current
+     *        excess, and only stripping changes the excess here, so the
+     *        fractions multiply to 1 - exp(-dT/t) = 0.632 for any substep
+     *        count.  (Mode 0 gives 100% for 1 substep and 68% for 4.)
+     */
+    BEGIN_TEST("StrippingMode 1: stripping independent of the substep count");
+
+    struct GALAXY g1[2], g4[2], m1[2], m4[2];
+    struct params rp1, rp4, rm1, rm4;
+    setup_mode_satellite(g1, &rp1, 1);
+    setup_mode_satellite(g4, &rp4, 1);
+    setup_mode_satellite(m1, &rm1, 0);
+    setup_mode_satellite(m4, &rm4, 0);
+
+    strip_from_satellite(0, 1, 0.0, 1, g1, &rp1);
+    strip_from_satellite(0, 1, 0.0, 1, m1, &rm1);
+    for(int k = 0; k < 4; k++) {
+        strip_from_satellite(0, 1, 0.0, 4, g4, &rp4);
+        strip_from_satellite(0, 1, 0.0, 4, m4, &rm4);
+    }
+
+    const double expected = 1.8 * (1.0 - exp(-1.0));
+    ASSERT_CLOSE(expected, 3.0 - g1[1].HotGas, STRIP_MODE_TOL, "1 substep: excess * (1 - e^-1)");
+    ASSERT_CLOSE(expected, 3.0 - g4[1].HotGas, STRIP_MODE_TOL, "4 substeps: the same");
+    ASSERT_TRUE(fabs((3.0 - m1[1].HotGas) - (3.0 - m4[1].HotGas)) > 0.1, "Mode 0 differs between 1 and 4 substeps");
+}
+
+/* A satellite of a hot host, inside Rvir and moving through its hot gas. */
+static void setup_rps_satellite(struct GALAXY *galaxies, struct params *run_params, const double v_rel)
+{
+    memset(galaxies, 0, 2 * sizeof(struct GALAXY));
+    memset(run_params, 0, sizeof(*run_params));
+    run_params->CGMrecipeOn = 1;
+    run_params->StrippingMode = 2;
+    run_params->G = 43.0071;             /* (Mpc/h) (km/s)^2 / (1e10 Msun/h) */
+    run_params->BoxSize = 100.0;
+    run_params->AA[0] = 1.0;
+    galaxies[0].Regime = 1;
+    galaxies[0].HotGas = 1000.0f;        /* 1e13 Msun/h of hot gas */
+    galaxies[0].Rvir = 1.0f;
+    galaxies[1].Regime = 1;
+    galaxies[1].Pos[0] = 0.5f;           /* r = 0.5 Mpc/h */
+    galaxies[1].Vel[0] = (float)v_rel;
+    galaxies[1].ColdGas = 1.0f;
+    galaxies[1].MetalsColdGas = 0.01f;
+    galaxies[1].StellarMass = 2.0f;
+    galaxies[1].DiskScaleRadius = 0.005f;
+    galaxies[1].RamPressureRadius = -1.0f;
+}
+
+void test_ram_pressure_ratchet() {
+    /*
+     * Asserts: ram pressure strips part of a satellite's cold gas into its own
+     *          hot gas, conserving gas and metals, and a second call at the
+     *          same pressure strips nothing more (the truncation ratchet).
+     *
+     * Setup: a 1e10 Msun/h gas disc (r_d = 5 kpc/h) with 2e10 Msun/h of disc
+     *        stars, 0.5 Mpc/h from the centre of a 1e13 Msun/h hot halo,
+     *        moving at 1000 km/s; and the same at 1e5 km/s.
+     *
+     * Physical reason: the outer disc, where 2 pi G Sigma_disc Sigma_gas falls
+     *        below rho v^2, is removed; the remaining disc is truncated at
+     *        r_s, so the same pressure cannot strip it again.  A very high
+     *        pressure exceeds the central restoring pressure and strips all.
+     */
+    BEGIN_TEST("StrippingMode 2: ram pressure strips once per pressure, conserving mass");
+
+    struct GALAXY g[2];
+    struct params rp;
+    setup_rps_satellite(g, &rp, 1000.0);
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+    const double cold_after_one = g[1].ColdGas;
+    ASSERT_TRUE(cold_after_one > 0.0 && cold_after_one < 1.0, "Part of the cold gas is stripped");
+    ASSERT_CLOSE(1.0, g[1].ColdGas + g[1].HotGas, STRIP_MODE_TOL, "Gas conserved (to the satellite's hot gas)");
+    ASSERT_CLOSE(0.01, g[1].MetalsColdGas + g[1].MetalsHotGas, STRIP_MODE_TOL, "Metals conserved");
+    ASSERT_TRUE(g[1].RamPressureRadius > 0.0f, "Truncation radius recorded");
+
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+    ASSERT_CLOSE(cold_after_one, g[1].ColdGas, STRIP_MODE_TOL, "Same pressure again: nothing more stripped");
+
+    setup_rps_satellite(g, &rp, 1.0e5);
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+    ASSERT_TRUE(g[1].ColdGas == 0.0f, "Overwhelming pressure strips all the cold gas");
+}
+
 int main() {
     BEGIN_TEST_SUITE("Satellite Gas Stripping");
 
@@ -491,6 +606,8 @@ int main() {
     test_stripping_removes_excess_over_nsteps();
     test_stripping_converges_to_baryon_floor();
     test_stripping_conserves_metals_at_metallicity_cap();
+    test_stripping_mode1_independent_of_substeps();
+    test_ram_pressure_ratchet();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

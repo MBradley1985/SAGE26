@@ -142,9 +142,30 @@ stripped, and a Regime 1 satellite's `CGMgas` is never stripped. With
 `CGMrecipeOn = 1` satellites keep their `CGMgas` across snapshots
 (`infall_recipe()` zeroes it only when the recipe is off).
 
-**Known limitation (open).** The stripping should be made independent of
-the substep count, and a ram-pressure stripping term is probably needed;
-neither is in the current code.
+The scheme above is `StrippingMode = 0`, the default. Two alternatives:
+
+- **`StrippingMode = 1`** -- each substep removes `1 - exp(-dt / t_strip)`
+  of the current excess, with `t_strip = Rvir / Vvir` of the satellite's
+  own subhalo. The fractions multiply to `1 - exp(-dT / t_strip)` per
+  snapshot for any substep count and compose across snapshots, so the
+  stripping depends only on elapsed time, not on the substep count or the
+  snapshot spacing of the simulation.
+- **`StrippingMode = 2`** -- as 1, plus ram-pressure stripping of cold gas
+  (`ram_pressure_strip_cold_gas()`) for Type 1 satellites whose central is
+  in the hot regime (Regime 1). Following Gunn & Gott (1972), and DarkSage's
+  `ram_pressure_stripping()`, the host's hot gas is the isothermal profile
+  `rho(r) = HotGas / (4 pi R_vir r^2)` at the satellite's physical distance
+  `r` (no stripping beyond `R_vir`), and `P_ram = rho v^2` with `v` the
+  satellite's velocity relative to the central. The satellite's gas and
+  disc stars are exponential discs with scale `r_d = DiskScaleRadius`, so
+  the restoring pressure is `P0 exp(-2 r / r_d)` with
+  `P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0)`, and gas beyond
+  `r_s = 0.5 r_d ln(P0 / P_ram)` is removed (all of it if `P_ram >= P0`).
+  The truncation is kept as a ratchet (`RamPressureRadius`), so a second
+  call at the same pressure removes nothing and the result does not depend
+  on the substep count. The stripped gas joins the satellite's own
+  hot-phase reservoir, from which the normal stripping passes the excess to
+  the central. With `DarkSAGEMode` it leaves the outermost annuli first.
 
 Type 2 satellites (orphan satellites with no remaining subhalo) have no
 hot reservoir and are skipped.
