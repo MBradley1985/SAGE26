@@ -58,7 +58,7 @@ field reference. Everything else is in code units.
    +- SnapNum, Type, GalaxyIndex, ...   (one dataset per field)
    +- SFHMassDisk, SFHMassBulge          (only if SaveFullSFH = 1)
    +- MHMetalsDisk, MHMetalsBulge        (only if SaveFullMH = 1)
-   +- SFHMassICSDisrupt, SFHMassICSAccrete, ICS_disrupt, ICS_accrete   (only if SaveFullICS = 1)
+   +- SFHMassICSDisrupt, SFHMassICSAccrete, ICS_disrupt, ICS_accrete, ICS_sum_mt  (only if SaveFullICS = 1)
    +- MHMetalsICSDisrupt, MHMetalsICSAccrete  (only if SaveFullICS = 1 and SaveFullMH = 1)
 ```
 
@@ -306,9 +306,8 @@ Mean ICS assembly lookback for a given galaxy:
 The result is in code-time units; multiply by
 `UnitTime_in_Megayears` (read from the HDF5 header) to convert to Myr.
 
-The fields always accumulate. `ICS_sum_mt` is always written. In the HDF5
-output `ICS_disrupt` and `ICS_accrete` are written only with `SaveFullICS = 1`,
-together with `SFHMassICSDisrupt` / `SFHMassICSAccrete`, which resolve each
+The fields always accumulate. In the HDF5 output all three are written only
+with `SaveFullICS = 1`, together with `SFHMassICSDisrupt` / `SFHMassICSAccrete`, which resolve each
 channel by formation time (see the star formation history section); the
 binary writer has a fixed record layout and always includes them.
 
@@ -423,7 +422,7 @@ array-of-structs.
 | `FileNameGalaxies` | Filename stem; final names are `<stem>_<filenr>` (binary) or `<stem>_<filenr>.hdf5` (HDF5), plus `<stem>.hdf5` master. |
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
 | `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
-| `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
+| `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |
 | `CGMrecipeOn` | Populates `CGMgas`, `MetalsCGMgas`, `tcool`, `tff`, `RcoolToRvir`, `mdot_cool`, `mdot_stream`. With it off, these stay at their initialised values. `Regime` is written either way (the classifier always runs) but is only acted on when this is 1; `CoolingRate` is populated on both paths. |
 | `EnhancedStarFormationOn` | Populates `FFBRegime`, and `g_max` in mode 2. |

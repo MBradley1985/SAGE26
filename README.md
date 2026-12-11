@@ -32,7 +32,7 @@ of halo properties. Test trees for the
 | Feedback-free burst galaxies | `EnhancedStarFormationOn` | Li et al. (2024), Boylan-Kolchin (2025) |
 | 8 star formation prescriptions, 6 of them H2-based | `SFprescription` | BR06, S25, KD12, KMT09, K13, GD14 |
 | Separate merger/instability bulge tracking | `BulgeSizeOn` | Tonini et al. (2016) |
-| ICS assembly tracking (channels written with `SaveFullICS`) | always on | — |
+| ICS assembly tracking (written with `SaveFullICS`) | always on | — |
 | Full star formation history arrays | `SaveFullSFH` | — |
 | Full stellar metallicity history arrays | `SaveFullMH` | — |
 | Full intracluster-star history arrays | `SaveFullICS` | — |
@@ -278,7 +278,7 @@ ICS assembly tracking (`ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt`) is always on.
 | `OutputFormat` | string | `sage_hdf5`, `sage_binary`, or `lhalo_binary_output` to convert the input trees to lhalo-binary instead of running the model |
 | `SaveFullSFH` | 0/1 | Track per-snapshot SFR history arrays |
 | `SaveFullMH` | 0/1 | Track the metal mass in the stars of each SFH bin (needs `SaveFullSFH = 1`) |
-| `SaveFullICS` | 0/1 | Write the ICS channels (`ICS_disrupt`, `ICS_accrete`) and their per-SFH-bin histories, and their metals with `SaveFullMH` (needs `SaveFullSFH = 1`) |
+| `SaveFullICS` | 0/1 | Write the ICS assembly outputs (`ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt`) and the per-SFH-bin channel histories, and their metals with `SaveFullMH` (needs `SaveFullSFH = 1`) |
 | `NumOutputs` | int | Number of snapshot outputs; `-1` = all snapshots |
 
 `DarkSAGEMode` and `DustySAGEMode` add their own datasets (annulus arrays, spins, dust

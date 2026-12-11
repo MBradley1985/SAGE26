@@ -59,12 +59,13 @@
 #define DARK_DUSTY_OUTPUT_FIELDS(X) \
     X(DiscDust, N_BINS, "Dust in the cold gas of each annulus, summing to ColdDust.", "1.0e10 Msun/h")
 
-/* ICS channel outputs, written only when SaveFullICS = 1 (same X() form, written by the same code as
+/* ICS assembly outputs (channels and deposit-time accumulator), written only when SaveFullICS = 1 (same X() form, written by the same code as
  * DARKSAGE_OUTPUT_FIELDS), together with the SFHMassICSDisrupt / SFHMassICSAccrete histories that
  * resolve them by formation time. */
 #define ICS_CHANNEL_OUTPUT_FIELDS(X) \
     X(ICS_disrupt, 1, "In-situ ICS: cumulative satellite stellar mass stripped directly into THIS halo's ICS reservoir. Channel of last transfer, not of origin -- all ICS originates in disruption, but a packet formed in a progenitor group is booked under ICS_accrete once that group falls in.", "1.0e10 Msun/h") \
-    X(ICS_accrete, 1, "Ex-situ ICS: cumulative already-formed ICS brought into THIS halo by infalling or merging satellites. See ICS_disrupt on why this is a transfer channel, not an origin. ICS_disrupt + ICS_accrete == IntraClusterStars by construction.", "1.0e10 Msun/h")
+    X(ICS_accrete, 1, "Ex-situ ICS: cumulative already-formed ICS brought into THIS halo by infalling or merging satellites. See ICS_disrupt on why this is a transfer channel, not an origin. ICS_disrupt + ICS_accrete == IntraClusterStars by construction.", "1.0e10 Msun/h") \
+    X(ICS_sum_mt, 1, "Mass-weighted sum m*t (code time) at ICS deposition; divide by (ICS_disrupt+ICS_accrete) for mean assembly lookback.", "1.0e10 Msun/h * code_time")
 
 #define GALAXY_OUTPUT_FIELDS(X) \
     X(SnapNum, SnapNum, int32_t, H5T_NATIVE_INT, \
@@ -301,9 +302,6 @@
     X(mdot_stream, mdot_stream, float, H5T_NATIVE_FLOAT, \
       "Cold-stream accretion rate from the hot halo gas in the last substep, after the reservoir cap and AGN suppression (hot regime only).", \
       "Msun/yr") \
-    X(ICS_sum_mt, ICS_sum_mt, float, H5T_NATIVE_FLOAT, \
-      "Mass-weighted sum m*t (code time) at ICS deposition; divide by (ICS_disrupt+ICS_accrete) for mean assembly lookback.", \
-      "1.0e10 Msun/h * code_time") \
     X(g_max, g_max, double, H5T_NATIVE_DOUBLE, \
       "Peak NFW gravitational acceleration of this galaxy's halo at this snapshot (Boylan-Kolchin 2025 FFB test).", \
       "(km/s)^2/(Mpc/h)") \

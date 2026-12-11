@@ -1085,7 +1085,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
 #undef DUSTY_FIELD_PACK
     }
     if(run_params->SaveFullICS) {
-        // ICS channels (same packing as the DarkSAGE/Dusty fields)
+        // ICS assembly fields (same packing as the DarkSAGE/Dusty fields)
 #define ICS_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
                (const float *) &g->name, (width) * sizeof(float));
@@ -1147,7 +1147,6 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
     save_info->buffer_output_gals[output_snap_idx].mdot_stream[gals_in_buffer] = g->mdot_stream * run_params->UnitMass_in_g / run_params->UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS;
 
     // ICS assembly tracking
-    save_info->buffer_output_gals[output_snap_idx].ICS_sum_mt[gals_in_buffer] = g->ICS_sum_mt;
 
     //infall properties
     if(g->Type != 0) {
