@@ -217,9 +217,13 @@ burst, so the *star formation efficiency* reaches
 bookkeeps the resulting SN feedback; it just does not let feedback
 throttle the SFR. Unlike the main path, the stars and the reheated mass
 are not rescaled together against `ColdGas`: the stars are capped at
-`ColdGas`, the reheated mass is `eta_reheat` times the capped stars,
-limited to the cold gas the burst leaves behind, and the ejection is
-computed from that reheated mass.
+`ColdGas` only, the reheated mass `eta_reheat * stars` sets the energy
+spent lifting gas in the ejection (`E_lift`), and only afterwards is the
+reheated mass clamped to the cold gas the burst leaves behind. Where that
+clamp acts, the ejection is therefore smaller than one computed from the
+gas actually reheated. This is deliberate and is the model of SAGE26
+Paper II; computing the ejection from the clamped mass instead lowers the
+stellar mass at z ~ 7 by ~19%, and the full main-path balance by ~35%.
 
 Specifically, the differences between `starformation_ffb()` and the
 standard `starformation_and_feedback()` path are:
@@ -229,7 +233,8 @@ standard `starformation_and_feedback()` path are:
 2. **No disk-instability check** after SF -- rapid burst SF is assumed
    to stabilise the disk.
 3. **No stars + reheated balance** -- the stars are capped at `ColdGas`
-   alone (see above), so the feedback does not reduce the stars formed.
+   alone and the reheated mass is clamped after the ejection is computed
+   (see above), so the feedback does not reduce the stars formed.
 
 These differences apply to the FFB star-formation path only. A merger
 burst on an FFB galaxy goes through `collisional_starburst_recipe()` with
