@@ -545,16 +545,14 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
                 }
             } else if(galaxies[p].Type == 1) {
                 // Satellites hand their baryon excess to the central once per
-                // substep, in the same place and on the same cadence as the
-                // original SAGE.  With StrippingMode 0 strip_from_satellite
-                // removes excess / N per substep, so the per-snapshot fraction
-                // is 1 - (1 - 1/N)^N and depends on the substep count N; modes
-                // 1 and 2 remove 1 - exp(-dt / t_dyn,sat), which does not (see
-                // docs/physics/infall.md).
-                // StrippingMode 2: satellites first lose cold gas to the ram pressure of
-                // the host's hot-phase gas (HotGas and/or CGMgas), into their own
-                // hot-phase reservoir
-                if(run_params->StrippingMode == 2) {
+                // substep, in the same place as the original SAGE.
+                // strip_from_satellite removes 1 - exp(-dt / t_dyn,sat) of the
+                // excess, so the stripping depends only on elapsed time (see
+                // docs/physics/infall.md).  With RamPressureStrippingOn the
+                // satellite first loses cold gas to the ram pressure of the
+                // host's hot-phase gas (HotGas and/or CGMgas), into its own
+                // hot-phase reservoir.
+                if(run_params->RamPressureStrippingOn) {
                     ram_pressure_strip_cold_gas(centralgal, p, galaxies, run_params);
                 }
                 strip_from_satellite(centralgal, p, Zcurr, effective_steps, galaxies, run_params);

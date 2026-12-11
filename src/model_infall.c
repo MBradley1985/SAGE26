@@ -31,6 +31,8 @@
 #include "model_darksage_disc.h"
 #include "model_starformation_and_feedback.h"
 #include "model_cooling_heating.h"
+#include "model_darksage_sf.h"
+#include "model_darksage_instability.h"
 
 /* -------------------------------------------------------------------------
  * File-scope empirical constants (lifted per STYLE_C.md SS8).
@@ -266,18 +268,14 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
  * Called once per substep from evolve_galaxies().  The excess is the
  * satellite's baryons above reionization_modifier * BaryonFrac * Mvir; it is
  * taken from the satellite's hot-phase reservoir (CGMgas in Regime 0, HotGas
- * in Regime 1; no fallback between them).  How much of it goes per call is
- * set by StrippingMode:
- *
- *   0 -- excess / nsteps (SAGE).  The excess is recomputed every substep at
- *        fixed Mvir, so the fraction of the initial excess removed per
- *        snapshot is 1 - (1 - 1/nsteps)^nsteps: it depends on the substep
- *        count and so on the snapshot spacing.
- *   1, 2 -- excess * (1 - exp(-dt / t_strip)), with dt = dT / nsteps and
- *        t_strip = Rvir / Vvir of the satellite's own subhalo.  The fractions
- *        multiply to 1 - exp(-dT / t_strip) per snapshot for any nsteps and
- *        compose across snapshots, so the stripping depends only on elapsed
- *        time.  (Mode 2 adds cold-gas ram pressure, ram_pressure_strip_cold_gas.)
+ * in Regime 1; no fallback between them).  Each call removes
+ * excess * (1 - exp(-dt / t_strip)), with dt = dT / nsteps and
+ * t_strip = Rvir / Vvir of the satellite's own subhalo.  The fractions
+ * multiply to 1 - exp(-dT / t_strip) per snapshot for any nsteps and compose
+ * across snapshots, so the stripping depends only on elapsed time, not on the
+ * substep count or the snapshot spacing.  (SAGE removed excess / nsteps,
+ * about 64% of the excess per snapshot whatever its length.)  Cold-gas ram
+ * pressure is separate: ram_pressure_strip_cold_gas().
  */
 
 void strip_from_satellite(const int centralgal, const int gal, const double Zcurr, const int nsteps,
@@ -298,20 +296,14 @@ void strip_from_satellite(const int centralgal, const int gal, const double Zcur
                             + galaxies[gal].EjectedMass + galaxies[gal].BlackHoleMass
                             + galaxies[gal].ICS;
 
-    double strippedGas;
-    if(run_params->StrippingMode == 0) {
-        strippedGas = -1.0 *
-            (reionization_modifier * run_params->BaryonFrac * galaxies[gal].Mvir - satBaryons) / nsteps;
-    } else {
-        const double excess = satBaryons - reionization_modifier * run_params->BaryonFrac * galaxies[gal].Mvir;
-        const double dt = galaxies[gal].dT / nsteps;
-        double strip_fraction = 1.0;   /* no dynamical time to wait for: the whole excess goes */
-        if(galaxies[gal].Rvir > 0.0 && galaxies[gal].Vvir > 0.0) {
-            const double t_strip = galaxies[gal].Rvir / galaxies[gal].Vvir;   /* satellite's own t_dyn [code time] */
-            strip_fraction = 1.0 - exp(-dt / t_strip);
-        }
-        strippedGas = excess * strip_fraction;
+    const double excess = satBaryons - reionization_modifier * run_params->BaryonFrac * galaxies[gal].Mvir;
+    const double dt = galaxies[gal].dT / nsteps;
+    double strip_fraction = 1.0;   /* no dynamical time to wait for: the whole excess goes */
+    if(galaxies[gal].Rvir > 0.0 && galaxies[gal].Vvir > 0.0) {
+        const double t_strip = galaxies[gal].Rvir / galaxies[gal].Vvir;   /* satellite's own t_dyn [code time] */
+        strip_fraction = 1.0 - exp(-dt / t_strip);
     }
+    double strippedGas = excess * strip_fraction;
 
     if(strippedGas > 0.0) {
         /* Take from the reservoir this satellite actually holds its hot-phase gas
@@ -346,31 +338,67 @@ void strip_from_satellite(const int centralgal, const int gal, const double Zcur
     }
 }
 
+/* DarkSAGEMode 1: remove `mass` of cold gas from the outermost annuli inwards, as ram pressure
+ * truncates the disc from outside.  Only DiscGas is changed here; the caller re-syncs the annulus
+ * metals, dust and hydrogen phases to the bulk reservoirs afterwards. */
+static void remove_outer_annulus_gas(struct GALAXY *g, double mass)
+{
+    for(int i = N_BINS - 1; i >= 0 && mass > 0.0; i--) {
+        if(g->DiscGas[i] <= 0.0f) continue;
+        const double take = (mass < g->DiscGas[i]) ? mass : g->DiscGas[i];
+        g->DiscGas[i] = (take < g->DiscGas[i]) ? (float)(g->DiscGas[i] - take) : 0.0f;
+        mass -= take;
+    }
+}
+
+/* DarkSAGEMode 2-3: Gunn & Gott per annulus, as DarkSage's ram_pressure_stripping() with
+ * RamPressureOn = 1.  An annulus is emptied where P_ram >= 2 pi G Sigma_disc Sigma_gas, with
+ * Sigma_disc counting the disc stars only when the gas and stellar discs are coplanar; if the
+ * innermost annulus goes, all the gas goes; otherwise an annulus is shielded by the satellite's
+ * own hot gas unless the satellite's cold gas and stars outweigh it or the annulus lies beyond
+ * the hot gas (<r^2> = R2_hot_av).  Returns the gas removed and its metals and dust. */
+static double ram_pressure_strip_annuli(struct GALAXY *s, const double P_ram, double *metals_out,
+                                        double *dust_out, const struct params *run_params)
+{
+    const int coplanar = darksage_discs_coplanar(s);
+    const double sat_hot = s->HotGas + s->CGMgas;
+    double mass = 0.0, metals = 0.0, dust = 0.0;
+
+    for(int i = 0; i < N_BINS; i++) {
+        const double r_in = s->DiscRadii[i], r_out = s->DiscRadii[i+1];
+        const double area = M_PI * (r_out * r_out - r_in * r_in);
+        if(area <= 0.0 || s->DiscGas[i] <= 0.0f) continue;
+        const double sigma_gas = s->DiscGas[i] / area;
+        const double sigma_disc = sigma_gas + (coplanar ? s->DiscStars[i] / area : 0.0);
+        const double P_grav = 2.0 * M_PI * run_params->G * sigma_disc * sigma_gas;
+        if(P_ram < P_grav) continue;
+
+        const int strip_all = (i == 0);
+        const double r_ann2 = 0.5 * (r_out * r_out + r_in * r_in);
+        if(!strip_all && !((s->ColdGas + s->StellarMass) > sat_hot || r_ann2 > s->R2_hot_av)) continue;
+
+        for(int k = (strip_all ? 0 : i); k <= (strip_all ? N_BINS - 1 : i); k++) {
+            mass += s->DiscGas[k];
+            metals += s->DiscGasMetals[k];
+            dust += s->DiscDust[k];
+            s->DiscGas[k] = s->DiscGasMetals[k] = s->DiscDust[k] = 0.0f;
+            s->DiscH2[k] = s->DiscHI[k] = 0.0f;
+        }
+        if(strip_all) break;
+    }
+    *metals_out = metals;
+    *dust_out = dust;
+    return mass;
+}
+
 /* Mass fraction of an exponential disc inside x = r / r_d. */
 static double exp_disc_mass_inside(const double x)
 {
     return 1.0 - (1.0 + x) * exp(-x);
 }
 
-/* DarkSAGEMode: remove `mass` of cold gas from the outermost annuli inwards, as ram pressure
- * truncates the disc from outside; metals, dust and the hydrogen phases go in proportion. */
-static void remove_outer_annulus_gas(struct GALAXY *g, double mass)
-{
-    for(int i = N_BINS - 1; i >= 0 && mass > 0.0; i--) {
-        if(g->DiscGas[i] <= 0.0f) continue;
-        const double take = (mass < g->DiscGas[i]) ? mass : g->DiscGas[i];
-        const double keep = 1.0 - take / g->DiscGas[i];
-        g->DiscGas[i] = (keep > 0.0) ? (float)(g->DiscGas[i] - take) : 0.0f;
-        g->DiscGasMetals[i] *= (float)keep;
-        g->DiscDust[i] *= (float)keep;
-        g->DiscH2[i] *= (float)keep;
-        g->DiscHI[i] *= (float)keep;
-        mass -= take;
-    }
-}
-
 /*
- * ram_pressure_strip_cold_gas -- StrippingMode 2: strip cold gas from a
+ * ram_pressure_strip_cold_gas -- RamPressureStrippingOn: strip cold gas from a
  * satellite by the ram pressure of its host's hot-phase gas (Gunn & Gott 1972).
  *
  * Physical setup:
@@ -382,36 +410,40 @@ static void remove_outer_annulus_gas(struct GALAXY *g, double mass)
  *   and a hot-regime host through its HotGas plus any residual CGM.  Both are
  *   evaluated at the satellite's physical distance r from the central (no
  *   stripping beyond Rvir).  The ram pressure is P_ram = rho v^2, with v the
- *   satellite's velocity relative to the central.  The satellite's cold gas
- *   and disc stars are exponential discs with the common scale radius
- *   r_d = DiskScaleRadius, so the restoring pressure
- *   2 pi G Sigma_disc(r) Sigma_gas(r) = P0 exp(-2 r / r_d), with
- *   P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0).  Gas beyond
- *   x_s = r_s / r_d = 0.5 ln(P0 / P_ram) is stripped (all of it if
- *   P_ram >= P0).
+ *   satellite's velocity relative to the central.
  *
- * Step independence:
- *   The truncation is a ratchet, RamPressureRadius = x_t (in units of r_d).
- *   The gas left inside x_t is taken to fill the truncated disc, so its
- *   central surface density is ColdGas / (2 pi r_d^2 m(x_t)), with m(x) the
- *   mass fraction of an exponential disc inside x, and only the gas between
- *   x_s and x_t is removed, ColdGas * (1 - m(x_s) / m(x_t)), when x_s < x_t.
- *   At fixed pressure a second call removes nothing, so the stripping does
- *   not depend on the substep count.
+ * Restoring pressure, by disc model:
+ *   DarkSAGEMode 0 and 1 -- the bulk disc.  The satellite's cold gas and disc
+ *   stars are exponential discs with the common scale radius
+ *   r_d = DiskScaleRadius, so 2 pi G Sigma_disc(r) Sigma_gas(r) =
+ *   P0 exp(-2 r / r_d), with P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0).
+ *   Gas beyond x_s = r_s / r_d = 0.5 ln(P0 / P_ram) is stripped (all of it if
+ *   P_ram >= P0).  The truncation is a ratchet, RamPressureRadius = x_t: the
+ *   gas left inside x_t fills the truncated disc, so its central surface
+ *   density is ColdGas / (2 pi r_d^2 m(x_t)), with m(x) the mass fraction of
+ *   an exponential disc inside x, and only the gas between x_s and x_t is
+ *   removed, ColdGas * (1 - m(x_s) / m(x_t)), when x_s < x_t.  At fixed
+ *   pressure a second call removes nothing, so the stripping does not depend
+ *   on the substep count.  In DarkSAGEMode 1 the gas leaves the outermost
+ *   annuli, which are then re-synced to the bulk (metals, dust, H2, HI), so
+ *   mode 1 stays identical to DarkSAGEMode 0.
+ *   DarkSAGEMode 2 and 3 -- the annuli, whose discs set the radii: Gunn & Gott
+ *   per annulus as DarkSage does (ram_pressure_strip_annuli()).  A stripped
+ *   annulus is empty, so repeated calls at the same pressure strip nothing.
  *
  * Destination:
- *   As in DarkSage (ram_pressure_stripping()), the stripped gas joins the
- *   satellite's own hot-phase reservoir (CGMgas in Regime 0, HotGas
- *   otherwise), from which strip_from_satellite() passes the baryon excess to
- *   the central.  With DarkSAGEMode it leaves the outermost annuli first.
+ *   As in DarkSage, the stripped gas joins the satellite's own hot-phase
+ *   reservoir (CGMgas in Regime 0, HotGas otherwise), from which
+ *   strip_from_satellite() passes the baryon excess to the central.
  *
  * References:
  *   - Gunn & Gott (1972), ApJ 176, 1 -- the ram-pressure stripping criterion.
  *   - DarkSage (Stevens et al. 2016), ram_pressure_stripping(): the same
- *     criterion per annulus, with the host's isothermal hot gas.
+ *     criterion per annulus, with the host's hot gas.
  *
  * Invariants:
- *   Gas, metals and dust are moved, not created; ColdGas >= 0.
+ *   Gas, metals and dust are moved, not created; ColdGas >= 0; with
+ *   DarkSAGEMode the annuli still sum to the bulk reservoirs.
  */
 void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GALAXY *galaxies,
                                  const struct params *run_params)
@@ -420,7 +452,7 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
     const struct GALAXY *c = &galaxies[centralgal];
     const double r_d = s->DiskScaleRadius;
 
-    if(s->ColdGas <= 0.0 || r_d <= 0.0 || c->HotGas + c->CGMgas <= 0.0 || c->Rvir <= 0.0) return;
+    if(s->ColdGas <= 0.0 || c->HotGas + c->CGMgas <= 0.0 || c->Rvir <= 0.0) return;
 
     /* Step 1: ram pressure of the host's hot-phase gas at the satellite's position:
      * HotGas in the isothermal profile, CGMgas in the Carr et al. (2023) profile */
@@ -436,45 +468,68 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
     const double P_ram = (rho_hot + rho_cgm) * v2;
     if(P_ram <= 0.0) return;
 
-    /* Step 2: central restoring pressure of the (possibly already truncated) disc */
-    const int truncated = (s->RamPressureRadius >= 0.0f);
-    const double x_t = s->RamPressureRadius;
-    const double m_t = truncated ? exp_disc_mass_inside(x_t) : 1.0;
-    if(m_t <= 0.0) return;
-    const double area = 2.0 * M_PI * r_d * r_d;
-    const double sigma_gas0 = s->ColdGas / (area * m_t);
-    const double disc_stars = s->StellarMass - s->BulgeMass;
-    const double sigma_star0 = (disc_stars > 0.0) ? disc_stars / area : 0.0;
-    const double P0 = 2.0 * M_PI * run_params->G * sigma_gas0 * (sigma_gas0 + sigma_star0);
+    /* Step 2: the gas stripped (and, from the annuli, its metals and dust) */
+    double stripped, metals, dust;
+    const int annuli = (run_params->DarkSAGEMode >= 2);
+    if(annuli) {
+        stripped = ram_pressure_strip_annuli(s, P_ram, &metals, &dust, run_params);
+        if(stripped <= 0.0) return;
+        if(stripped > s->ColdGas) stripped = s->ColdGas;
+    } else {
+        if(r_d <= 0.0) return;
+        /* central restoring pressure of the (possibly already truncated) exponential disc */
+        const int truncated = (s->RamPressureRadius >= 0.0f);
+        const double x_t = s->RamPressureRadius;
+        const double m_t = truncated ? exp_disc_mass_inside(x_t) : 1.0;
+        if(m_t <= 0.0) return;
+        const double area = 2.0 * M_PI * r_d * r_d;
+        const double sigma_gas0 = s->ColdGas / (area * m_t);
+        const double disc_stars = s->StellarMass - s->BulgeMass;
+        const double sigma_star0 = (disc_stars > 0.0) ? disc_stars / area : 0.0;
+        const double P0 = 2.0 * M_PI * run_params->G * sigma_gas0 * (sigma_gas0 + sigma_star0);
 
-    /* Step 3: stripping radius, and the gas between it and the old truncation */
-    const double x_s = (P_ram >= P0) ? 0.0 : 0.5 * log(P0 / P_ram);
-    if(truncated && x_s >= x_t) return;
-    double stripped = s->ColdGas * (1.0 - exp_disc_mass_inside(x_s) / m_t);
-    if(stripped <= 0.0) return;
-    if(stripped > s->ColdGas) stripped = s->ColdGas;
-    s->RamPressureRadius = (float)x_s;
+        /* stripping radius, and the gas between it and the old truncation */
+        const double x_s = (P_ram >= P0) ? 0.0 : 0.5 * log(P0 / P_ram);
+        if(truncated && x_s >= x_t) return;
+        stripped = s->ColdGas * (1.0 - exp_disc_mass_inside(x_s) / m_t);
+        if(stripped <= 0.0) return;
+        if(stripped > s->ColdGas) stripped = s->ColdGas;
+        s->RamPressureRadius = (float)x_s;
+        metals = (stripped >= s->ColdGas) ? s->MetalsColdGas
+               : get_metallicity(s->ColdGas, s->MetalsColdGas) * stripped;
+        dust = (s->ColdGas > 0.0) ? s->ColdDust * (stripped / s->ColdGas) : 0.0;
+    }
+    if(metals > s->MetalsColdGas) metals = s->MetalsColdGas;
+    if(dust > s->ColdDust) dust = s->ColdDust;
 
-    /* Step 4: move the gas, its metals and dust to the satellite's hot-phase reservoir */
+    /* Step 3: move the gas, its metals and dust to the satellite's hot-phase reservoir */
     const int to_cgm = (run_params->CGMrecipeOn == 1 && s->Regime == 0);
     float *hot_gas    = to_cgm ? &s->CGMgas       : &s->HotGas;
     float *hot_metals = to_cgm ? &s->MetalsCGMgas : &s->MetalsHotGas;
     float *hot_dust   = to_cgm ? &s->CGMDust      : &s->HotDust;
-    const double metals = (stripped >= s->ColdGas) ? s->MetalsColdGas
-                        : get_metallicity(s->ColdGas, s->MetalsColdGas) * stripped;
-    dust_move(&s->ColdDust, s->ColdGas, stripped, hot_dust);
-    if(run_params->DarkSAGEMode >= 1) {
-        remove_outer_annulus_gas(s, stripped);
-    }
     if(stripped >= s->ColdGas) {
         s->ColdGas = s->MetalsColdGas = 0.0f;
+        s->ColdDust = 0.0f;
     } else {
         s->ColdGas -= stripped;
         s->MetalsColdGas -= metals;
+        s->ColdDust -= dust;
+        if(s->MetalsColdGas < 0.0f) s->MetalsColdGas = 0.0f;
+        if(s->ColdDust < 0.0f) s->ColdDust = 0.0f;
     }
     *hot_gas += stripped;
     *hot_metals += metals;
+    *hot_dust += dust;
     clamp_phases_to_hydrogen(s);
+
+    /* Step 4: keep the annuli consistent with the bulk reservoirs */
+    if(run_params->DarkSAGEMode == 1) {
+        remove_outer_annulus_gas(s, stripped);
+    }
+    if(run_params->DarkSAGEMode >= 1) {
+        darksage_sync_disc_metals(gal, galaxies);   /* gas and star metals, and dust */
+        darksage_sync_disc_phases(gal, galaxies);
+    }
 }
 
 // ============================================================================

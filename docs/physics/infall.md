@@ -124,15 +124,21 @@ function transfers excess hot-phase gas from the satellite to the central.
 It is called from `evolve_galaxies()` once per substep, as in the original
 SAGE. The "excess" is the satellite's current baryons (stars, cold, hot and
 CGM gas, ejected mass, black hole and ICS) above `BaryonFrac * Mvir_sat *
-reionization_modifier`, and each call removes `excess / N`, where `N` is
-the number of substeps in the snapshot interval.
+reionization_modifier`. Each call removes `1 - exp(-dt / t_strip)` of the
+current excess, with `dt = dT / N` the substep length and
+`t_strip = Rvir / Vvir` of the satellite's own subhalo. The fractions
+multiply to `1 - exp(-dT / t_strip)` per snapshot for any substep count and
+compose across snapshots, so the stripping depends only on elapsed time,
+not on the substep count or on the snapshot spacing of the simulation.
 
-Because the excess is recomputed from the reduced baryons on every
-substep while `Mvir_sat` is fixed over the interval, the fraction of the
-initial excess removed per snapshot is `1 - (1 - 1/N)^N`: 100% for
-`N = 1`, 75% for `N = 2`, and about 63% (`1 - 1/e`) for large `N`. The
-amount stripped therefore depends on the substep count (see
+Up to v1.0.1 each call removed `excess / N` instead. Because the excess is
+recomputed every substep at fixed `Mvir_sat`, that removed
+`1 - (1 - 1/N)^N` of the excess per snapshot (about 64% at the default
+substep counts) whatever the length of the interval, so the stripping rate
+depended on the simulation's snapshot cadence (see
 [`SATELLITE_STRIPPING_FINDINGS.md`](../developer/SATELLITE_STRIPPING_FINDINGS.md)).
+At Millennium's low-redshift spacing the time-based scheme strips more
+slowly (roughly 20-35% of the excess per snapshot).
 
 The gas is taken from the reservoir the satellite holds its hot-phase gas
 in -- `CGMgas` for a Regime 0 satellite, `HotGas` for a Regime 1 satellite
@@ -142,34 +148,49 @@ stripped, and a Regime 1 satellite's `CGMgas` is never stripped. With
 `CGMrecipeOn = 1` satellites keep their `CGMgas` across snapshots
 (`infall_recipe()` zeroes it only when the recipe is off).
 
-The scheme above is `StrippingMode = 0`, the default. Two alternatives:
+## Ram-pressure stripping of cold gas (`RamPressureStrippingOn = 1`, default)
 
-- **`StrippingMode = 1`** -- each substep removes `1 - exp(-dt / t_strip)`
-  of the current excess, with `t_strip = Rvir / Vvir` of the satellite's
-  own subhalo. The fractions multiply to `1 - exp(-dT / t_strip)` per
-  snapshot for any substep count and compose across snapshots, so the
-  stripping depends only on elapsed time, not on the substep count or the
-  snapshot spacing of the simulation.
-- **`StrippingMode = 2`** -- as 1, plus ram-pressure stripping of cold gas
-  (`ram_pressure_strip_cold_gas()`) for Type 1 satellites. Following Gunn &
-  Gott (1972), and DarkSage's `ram_pressure_stripping()`, the medium is the
-  host central's hot-phase gas at the satellite's physical distance `r` (no
-  stripping beyond `R_vir`), each reservoir in the profile its cooling
-  recipe assumes: `HotGas` as the isothermal `rho(r) = HotGas / (4 pi R_vir
-  r^2)`, and `CGMgas` as the Carr et al. (2023) `alpha = 1.4` power law
-  (`cgm_gas_density()`), not an isothermal sphere. A CGM-regime host thus
-  strips through its CGM, a hot-regime host through its `HotGas` plus any
-  residual CGM. `P_ram = rho v^2` with `v` the satellite's velocity
-  relative to the central. The satellite's gas and
-  disc stars are exponential discs with scale `r_d = DiskScaleRadius`, so
-  the restoring pressure is `P0 exp(-2 r / r_d)` with
-  `P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0)`, and gas beyond
-  `r_s = 0.5 r_d ln(P0 / P_ram)` is removed (all of it if `P_ram >= P0`).
-  The truncation is kept as a ratchet (`RamPressureRadius`), so a second
-  call at the same pressure removes nothing and the result does not depend
-  on the substep count. The stripped gas joins the satellite's own
-  hot-phase reservoir, from which the normal stripping passes the excess to
-  the central. With `DarkSAGEMode` it leaves the outermost annuli first.
+Before the excess is stripped, a Type 1 satellite loses cold gas to ram
+pressure (`ram_pressure_strip_cold_gas()`). Following Gunn & Gott (1972),
+and DarkSage's `ram_pressure_stripping()`, the medium is the host
+central's hot-phase gas at the satellite's physical distance `r` (no
+stripping beyond `R_vir`), each reservoir in the profile its cooling
+recipe assumes: `HotGas` as the isothermal `rho(r) = HotGas / (4 pi R_vir
+r^2)`, and `CGMgas` as the Carr et al. (2023) `alpha = 1.4` power law
+(`cgm_gas_density()`), not an isothermal sphere. A CGM-regime host thus
+strips through its CGM, a hot-regime host through its `HotGas` plus any
+residual CGM. `P_ram = rho v^2` with `v` the satellite's velocity relative
+to the central.
+
+The satellite's gas and disc stars are exponential discs with scale
+`r_d = DiskScaleRadius`, so the restoring pressure is `P0 exp(-2 r / r_d)`
+with `P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0)`, and gas beyond
+`r_s = 0.5 r_d ln(P0 / P_ram)` is removed (all of it if `P_ram >= P0`).
+The truncation is kept as a ratchet (`RamPressureRadius`), so a second
+call at the same pressure removes nothing and the result does not depend
+on the substep count. The stripped gas joins the satellite's own
+hot-phase reservoir, from which the excess stripping passes it to the
+central.
+
+With `DarkSAGEMode`:
+
+- **Mode 1** uses the bulk exponential-disc criterion above, so the bulk
+  result is identical to `DarkSAGEMode = 0`; the stripped gas is taken
+  from the outermost annuli inwards, and the annulus metals, dust and
+  hydrogen phases are then re-synced to the bulk reservoirs, so the annuli
+  still sum to the bulk.
+- **Modes 2 and 3**, whose disc radii come from the annuli, apply Gunn &
+  Gott per annulus, as DarkSage's `ram_pressure_stripping()` does
+  (`RamPressureOn = 1` there): an annulus is emptied where
+  `rho v^2 >= 2 pi G Sigma_disc Sigma_gas`, with `Sigma_disc` counting the
+  disc stars only when the gas and stellar discs are within
+  `DS_THETA_THRESH_DEG` of each other; if the innermost annulus goes, all
+  the gas goes; otherwise an annulus is shielded by the satellite's own hot
+  gas unless the satellite's cold gas and stars outweigh that hot gas or the
+  annulus lies beyond it (`<r^2> = R2_hot_av`). The annulus's own gas,
+  metals and dust move, and the bulk reservoirs are reduced by the same
+  amounts. A stripped annulus is empty, so the result does not depend on the
+  substep count.
 
 Type 2 satellites (orphan satellites with no remaining subhalo) have no
 hot reservoir and are skipped.
@@ -182,8 +203,9 @@ hot reservoir and are skipped.
 | `Reionization_z0` | Reionization onset redshift. |
 | `Reionization_zr` | Reionization completion redshift. |
 | `BaryonFrac` | Universal baryon fraction f_b = Omega_b / Omega_m. |
-| `ReIncorporationFactor` | Sets `Vcrit` for the reincorporation cutoff (`Vcrit = 354.26 km/s * factor`). Larger values delay reincorporation in low-mass halos. Default `0.19`. |
+| `ReIncorporationFactor` | Sets `Vcrit` for the reincorporation cutoff (`Vcrit = 354.53 km/s * factor`). Larger values delay reincorporation in low-mass halos. Default `0.19`. |
 | `CGMrecipeOn` | Routes infall, reincorporation, and satellite CGM by regime when set. |
+| `RamPressureStrippingOn` | 1 (default) adds cold-gas ram-pressure stripping of Type 1 satellites; 0 switches it off. |
 
 See [`parameters.md`](../parameters.md) for full descriptions and defaults.
 

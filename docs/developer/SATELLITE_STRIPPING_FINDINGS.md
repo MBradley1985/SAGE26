@@ -14,11 +14,11 @@
 > code; the sections presenting the dynamical-time scheme as the default
 > describe a proposal, not the shipped behaviour.
 >
-> **Update (2026-12-11):** `StrippingMode` now offers a time-based scheme
-> (mode 1: `1 - exp(-dt / t_dyn,sat)` per substep, with the satellite's own
-> dynamical time) and cold-gas ram pressure in hot hosts on top of it (mode 2).
-> The default, mode 0, is still the substep-count-dependent scheme. See
-> `docs/physics/infall.md`.
+> **Update (2026-12-11):** the excess stripping is now always time-based,
+> `1 - exp(-dt / t_dyn,sat)` per substep with the satellite's own dynamical
+> time, so it no longer depends on the substep count or the snapshot cadence;
+> cold-gas ram pressure (`RamPressureStrippingOn`, on by default) acts on top
+> of it. See `docs/physics/infall.md`.
 **Context:** Follow-up to `DYNAMIC_TIMESTEP_CONVERGENCE.md`, which flagged that
 satellite stripping in stock SAGE is tied to the substep *count* rather than to
 elapsed time — a latent issue that becomes visible now that SAGE26 uses

@@ -21,7 +21,7 @@ extern "C" {
     extern double infall_recipe(const int centralgal, const int ngal, const double Zcurr, struct GALAXY *galaxies, const struct params *run_params);
     extern double do_reionization(const int gal, const double Zcurr, struct GALAXY *galaxies, const struct params *run_params);
     extern void add_infall_to_hot(const int gal, double infallingGas, struct GALAXY *galaxies, const struct params *run_params);
-    /* StrippingMode 2: cold-gas ram-pressure stripping of a satellite by its host's hot/CGM gas */
+    /* RamPressureStrippingOn: cold-gas ram-pressure stripping of a satellite by its host's hot/CGM gas */
     extern void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GALAXY *galaxies,
                                             const struct params *run_params);
     extern void strip_from_satellite(const int centralgal, const int gal, const double Zcurr, const int nsteps, struct GALAXY *galaxies, const struct params *run_params);

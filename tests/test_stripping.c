@@ -18,8 +18,9 @@
 #include "../src/model_misc.h"
 #include "../src/model_infall.h"
 
-/* Substep count handed to strip_from_satellite(): it removes the satellite's
- * baryon excess divided by this, so a value > 1 means gradual stripping. */
+/* Substep count handed to strip_from_satellite(): each call removes
+ * 1 - exp(-dT / (NSTEPS t_dyn)) of the satellite's baryon excess, where the
+ * satellite's own t_dyn = Rvir / Vvir (or all of it if t_dyn is undefined). */
 #define NSTEPS 10
 
 void test_stripping_removes_gas_from_satellite() {
@@ -348,7 +349,7 @@ void test_no_stripping_below_mass_threshold() {
 }
 
 void test_stripping_timescale() {
-    BEGIN_TEST("Stripping Occurs Gradually (STEPS Factor)");
+    BEGIN_TEST("Stripping occurs gradually (per-substep timescale)");
     
     struct GALAXY galaxies[2];
     memset(galaxies, 0, sizeof(struct GALAXY) * 2);
@@ -373,6 +374,9 @@ void test_stripping_timescale() {
     galaxies[1].ICS = 0.0;
     galaxies[1].EjectedMass = 0.0;
     galaxies[1].CGMgas = 0.0;
+    galaxies[1].Rvir = 0.1;               /* t_dyn = Rvir / Vvir = 1e-3 */
+    galaxies[1].Vvir = 100.0;
+    galaxies[1].dT = 1.0e-3;              /* one t_dyn per snapshot */
     
     double initial_hot = galaxies[1].HotGas;
     
@@ -380,8 +384,7 @@ void test_stripping_timescale() {
     
     double stripped = initial_hot - galaxies[1].HotGas;
     
-    // Should strip a fraction per timestep, not all at once
-    // (divided by STEPS in code)
+    // One substep strips 1 - exp(-dt / t_dyn) of the excess, not all of it
     if(stripped > 0.0) {
         ASSERT_LESS_THAN(stripped, initial_hot,
                         "Doesn't strip all gas in one step");
@@ -405,6 +408,9 @@ static double strip_hotgas(int nsteps, int ncalls) {
     galaxies[1].Mvir = 10.0;           // BF*Mvir = 1.7
     galaxies[1].HotGas = 5.0;          // excess = 3.3
     galaxies[1].MetalsHotGas = 0.05;
+    galaxies[1].Rvir = 0.1;            // t_dyn = 1e-3
+    galaxies[1].Vvir = 100.0;
+    galaxies[1].dT = 1.0e-3;           // one t_dyn per snapshot of nsteps substeps
 
     for(int i = 0; i < ncalls; i++) {
         strip_from_satellite(0, 1, 0.0, nsteps, galaxies, &run_params);
@@ -413,14 +419,14 @@ static double strip_hotgas(int nsteps, int ncalls) {
 }
 
 void test_stripping_removes_excess_over_nsteps() {
-    BEGIN_TEST("One substep strips excess/nsteps");
+    BEGIN_TEST("One substep strips 1 - exp(-dt / t_dyn) of the excess");
 
     const double excess0 = 5.0 - 0.17 * 10.0;      // 3.3
     const double hot = strip_hotgas(NSTEPS, 1);
 
-    // A single substep removes exactly 1/nsteps of the current baryon excess.
-    ASSERT_CLOSE(5.0 - excess0 / NSTEPS, hot, 1e-5,
-                 "Strips exactly excess/nsteps in one substep");
+    // dt = dT / NSTEPS = t_dyn / NSTEPS, so one substep removes 1 - e^(-1/NSTEPS).
+    ASSERT_CLOSE(5.0 - excess0 * (1.0 - exp(-1.0 / NSTEPS)), hot, 1e-5,
+                 "Strips excess * (1 - exp(-dt / t_dyn)) in one substep");
 }
 
 void test_stripping_converges_to_baryon_floor() {
@@ -481,13 +487,12 @@ void test_stripping_conserves_metals_at_metallicity_cap() {
 static const double STRIP_MODE_TOL = 1e-6;
 
 /* A hot-regime satellite with a baryon excess, its own t_dyn = Rvir / Vvir, and dT. */
-static void setup_mode_satellite(struct GALAXY *galaxies, struct params *run_params, const int mode)
+static void setup_mode_satellite(struct GALAXY *galaxies, struct params *run_params)
 {
     memset(galaxies, 0, 2 * sizeof(struct GALAXY));
     memset(run_params, 0, sizeof(*run_params));
     run_params->CGMrecipeOn = 1;
     run_params->BaryonFrac = 0.17;
-    run_params->StrippingMode = mode;
     galaxies[0].Regime = 1;
     galaxies[0].HotGas = 10.0f;
     galaxies[1].Regime = 1;
@@ -499,10 +504,10 @@ static void setup_mode_satellite(struct GALAXY *galaxies, struct params *run_par
     galaxies[1].dT = 1.0e-3;             /* one dynamical time */
 }
 
-void test_stripping_mode1_independent_of_substeps() {
+void test_stripping_independent_of_substeps() {
     /*
-     * Asserts: with StrippingMode 1 the gas stripped over one snapshot is the
-     *          same for 1 and 4 substeps and equals excess * (1 - exp(-dT/t)).
+     * Asserts: the gas stripped over one snapshot is the same for 1 and 4
+     *          substeps and equals excess * (1 - exp(-dT/t)).
      *
      * Setup: excess 1.8, t_dyn = dT; one call with nsteps = 1, and four calls
      *        with nsteps = 4 on a fresh copy.
@@ -510,28 +515,24 @@ void test_stripping_mode1_independent_of_substeps() {
      * Physical reason: each substep removes 1 - exp(-dt/t) of the current
      *        excess, and only stripping changes the excess here, so the
      *        fractions multiply to 1 - exp(-dT/t) = 0.632 for any substep
-     *        count.  (Mode 0 gives 100% for 1 substep and 68% for 4.)
+     *        count.  (The SAGE excess/N scheme gave 100% for 1 substep and
+     *        68% for 4.)
      */
-    BEGIN_TEST("StrippingMode 1: stripping independent of the substep count");
+    BEGIN_TEST("Stripping independent of the substep count");
 
-    struct GALAXY g1[2], g4[2], m1[2], m4[2];
-    struct params rp1, rp4, rm1, rm4;
-    setup_mode_satellite(g1, &rp1, 1);
-    setup_mode_satellite(g4, &rp4, 1);
-    setup_mode_satellite(m1, &rm1, 0);
-    setup_mode_satellite(m4, &rm4, 0);
+    struct GALAXY g1[2], g4[2];
+    struct params rp1, rp4;
+    setup_mode_satellite(g1, &rp1);
+    setup_mode_satellite(g4, &rp4);
 
     strip_from_satellite(0, 1, 0.0, 1, g1, &rp1);
-    strip_from_satellite(0, 1, 0.0, 1, m1, &rm1);
     for(int k = 0; k < 4; k++) {
         strip_from_satellite(0, 1, 0.0, 4, g4, &rp4);
-        strip_from_satellite(0, 1, 0.0, 4, m4, &rm4);
     }
 
     const double expected = 1.8 * (1.0 - exp(-1.0));
     ASSERT_CLOSE(expected, 3.0 - g1[1].HotGas, STRIP_MODE_TOL, "1 substep: excess * (1 - e^-1)");
     ASSERT_CLOSE(expected, 3.0 - g4[1].HotGas, STRIP_MODE_TOL, "4 substeps: the same");
-    ASSERT_TRUE(fabs((3.0 - m1[1].HotGas) - (3.0 - m4[1].HotGas)) > 0.1, "Mode 0 differs between 1 and 4 substeps");
 }
 
 /* A satellite of a hot host, inside Rvir and moving through its hot gas. */
@@ -540,7 +541,7 @@ static void setup_rps_satellite(struct GALAXY *galaxies, struct params *run_para
     memset(galaxies, 0, 2 * sizeof(struct GALAXY));
     memset(run_params, 0, sizeof(*run_params));
     run_params->CGMrecipeOn = 1;
-    run_params->StrippingMode = 2;
+    run_params->RamPressureStrippingOn = 1;
     run_params->G = 43.0071;             /* (Mpc/h) (km/s)^2 / (1e10 Msun/h) */
     run_params->BoxSize = 100.0;
     run_params->AA[0] = 1.0;
@@ -572,7 +573,7 @@ void test_ram_pressure_ratchet() {
      *        r_s, so the same pressure cannot strip it again.  A very high
      *        pressure exceeds the central restoring pressure and strips all.
      */
-    BEGIN_TEST("StrippingMode 2: ram pressure strips once per pressure, conserving mass");
+    BEGIN_TEST("Ram pressure strips once per pressure, conserving mass");
 
     struct GALAXY g[2];
     struct params rp;
@@ -605,7 +606,7 @@ void test_ram_pressure_in_cgm_host() {
      *        in its Carr et al. (2023) profile; the satellite's stripped gas
      *        joins the reservoir its own regime uses.
      */
-    BEGIN_TEST("StrippingMode 2: ram pressure through a CGM-regime host");
+    BEGIN_TEST("Ram pressure through a CGM-regime host");
 
     struct GALAXY g[2];
     struct params rp;
@@ -619,6 +620,104 @@ void test_ram_pressure_in_cgm_host() {
     ASSERT_TRUE(g[1].ColdGas < 1.0f, "Cold gas stripped by the host's CGM");
     ASSERT_CLOSE(1.0, g[1].ColdGas + g[1].CGMgas, STRIP_MODE_TOL, "Stripped gas joins the satellite's CGMgas");
     ASSERT_EQUAL_FLOAT(0.0, g[1].HotGas, "Nothing goes to the satellite's HotGas");
+}
+
+/* Give the satellite of setup_rps_satellite() 30 annuli 0.5 kpc/h wide holding exponential gas
+ * and star discs (scale 5 kpc/h) that sum exactly to its bulk ColdGas, MetalsColdGas and disc
+ * stars, with coplanar gas and stellar spins. */
+static void setup_rps_annuli(struct GALAXY *g, const int darksage_mode, struct params *rp)
+{
+    rp->DarkSAGEMode = darksage_mode;
+    const double r_d = g->DiskScaleRadius;
+    double wsum = 0.0, w[N_BINS];
+    for(int i = 0; i <= N_BINS; i++) g->DiscRadii[i] = (float)(0.0005 * i);
+    for(int i = 0; i < N_BINS; i++) {
+        const double a = g->DiscRadii[i] / r_d, b = g->DiscRadii[i+1] / r_d;
+        w[i] = (1.0 + a) * exp(-a) - (1.0 + b) * exp(-b);   /* exponential-disc mass in the annulus */
+        wsum += w[i];
+    }
+    for(int i = 0; i < N_BINS; i++) {
+        g->DiscGas[i] = (float)(g->ColdGas * w[i] / wsum);
+        g->DiscGasMetals[i] = (float)(g->MetalsColdGas * w[i] / wsum);
+        g->DiscStars[i] = (float)(g->StellarMass * w[i] / wsum);
+    }
+    g->SpinGas[2] = g->SpinStars[2] = 1.0f;
+    g->R2_hot_av = 0.0f;   /* no hot-gas shielding: every annulus lies beyond it */
+}
+
+/* Gas and metals agree between annuli and bulk to float round-off over 30 annuli. */
+static const double ANNULUS_SUM_TOL = 1e-5;
+
+static double annulus_sum(const float *a)
+{
+    double t = 0.0;
+    for(int i = 0; i < N_BINS; i++) t += a[i];
+    return t;
+}
+
+void test_ram_pressure_darksage_mode1() {
+    /*
+     * Asserts: with DarkSAGEMode 1 ram pressure strips exactly what it strips
+     *          with DarkSAGEMode 0 (the bulk criterion), takes the gas from the
+     *          outermost annuli first, and leaves the annuli summing to the
+     *          bulk ColdGas and MetalsColdGas.
+     *
+     * Setup: the satellite of test_ram_pressure_ratchet (1000 km/s, partial
+     *        stripping), once without annuli and once with 30 exponential
+     *        annuli.
+     *
+     * Physical reason: DarkSAGEMode 1 shares SAGE26's bulk recipes over the
+     *        annuli and must give the same bulk result; ram pressure removes
+     *        the outer disc, and the bulk reservoirs remain authoritative.
+     */
+    BEGIN_TEST("Ram pressure with DarkSAGEMode 1: bulk result, outer annuli, sums kept");
+
+    struct GALAXY g0[2], g1[2];
+    struct params rp0, rp1;
+    setup_rps_satellite(g0, &rp0, 1000.0);
+    setup_rps_satellite(g1, &rp1, 1000.0);
+    setup_rps_annuli(&g1[1], 1, &rp1);
+
+    ram_pressure_strip_cold_gas(0, 1, g0, &rp0);
+    ram_pressure_strip_cold_gas(0, 1, g1, &rp1);
+
+    ASSERT_CLOSE(g0[1].ColdGas, g1[1].ColdGas, STRIP_MODE_TOL, "Same cold gas left as DarkSAGEMode 0");
+    ASSERT_CLOSE(g1[1].ColdGas, annulus_sum(g1[1].DiscGas), ANNULUS_SUM_TOL, "Annulus gas sums to ColdGas");
+    ASSERT_CLOSE(g1[1].MetalsColdGas, annulus_sum(g1[1].DiscGasMetals), ANNULUS_SUM_TOL, "Annulus metals sum to MetalsColdGas");
+    ASSERT_TRUE(g1[1].DiscGas[N_BINS - 1] == 0.0f && g1[1].DiscGas[0] > 0.0f, "Outermost annulus emptied, innermost kept");
+}
+
+void test_ram_pressure_darksage_annuli() {
+    /*
+     * Asserts: with DarkSAGEMode 2 ram pressure acts per annulus (DarkSage's
+     *          criterion): it empties the outer annuli whose restoring
+     *          pressure is below P_ram, keeps the inner ones, keeps the annuli
+     *          summing to the bulk, and strips nothing more on a second call.
+     *
+     * Setup: as test_ram_pressure_darksage_mode1 with DarkSAGEMode 2.
+     *
+     * Physical reason: 2 pi G Sigma_disc Sigma_gas falls outwards, so the
+     *        stripped annuli are the outer ones; a stripped annulus is empty
+     *        and cannot be stripped again.
+     */
+    BEGIN_TEST("Ram pressure with DarkSAGEMode 2: per-annulus Gunn & Gott");
+
+    struct GALAXY g[2];
+    struct params rp;
+    setup_rps_satellite(g, &rp, 1000.0);
+    setup_rps_annuli(&g[1], 2, &rp);
+
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+    const double cold_once = g[1].ColdGas;
+
+    ASSERT_TRUE(cold_once > 0.0 && cold_once < 1.0, "Part of the cold gas is stripped");
+    ASSERT_TRUE(g[1].DiscGas[N_BINS - 1] == 0.0f && g[1].DiscGas[0] > 0.0f, "Outer annuli emptied, inner kept");
+    ASSERT_CLOSE(g[1].ColdGas, annulus_sum(g[1].DiscGas), ANNULUS_SUM_TOL, "Annulus gas sums to ColdGas");
+    ASSERT_CLOSE(g[1].MetalsColdGas, annulus_sum(g[1].DiscGasMetals), ANNULUS_SUM_TOL, "Annulus metals sum to MetalsColdGas");
+    ASSERT_CLOSE(1.0, g[1].ColdGas + g[1].HotGas, STRIP_MODE_TOL, "Gas conserved");
+
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+    ASSERT_CLOSE(cold_once, g[1].ColdGas, STRIP_MODE_TOL, "Same pressure again: nothing more stripped");
 }
 
 int main() {
@@ -635,9 +734,11 @@ int main() {
     test_stripping_removes_excess_over_nsteps();
     test_stripping_converges_to_baryon_floor();
     test_stripping_conserves_metals_at_metallicity_cap();
-    test_stripping_mode1_independent_of_substeps();
+    test_stripping_independent_of_substeps();
     test_ram_pressure_ratchet();
     test_ram_pressure_in_cgm_host();
+    test_ram_pressure_darksage_mode1();
+    test_ram_pressure_darksage_annuli();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

@@ -115,7 +115,7 @@ static void annulus_unstable(const int i, const struct GALAXY *g, const double c
 }
 
 /* Whether the gas and stellar discs are close enough to be one two-fluid disc */
-static int discs_coplanar(const struct GALAXY *g)
+int darksage_discs_coplanar(const struct GALAXY *g)
 {
     double cos_angle = g->SpinStars[0] * g->SpinGas[0] + g->SpinStars[1] * g->SpinGas[1] + g->SpinStars[2] * g->SpinGas[2];
     if(cos_angle > 1.0) cos_angle = 1.0;
@@ -128,7 +128,7 @@ void darksage_unstable_profile(const int p, double gas_w[N_BINS], double star_w[
 {
     const struct GALAXY *g = &galaxies[p];
     const double c_s = darksage_cold_gas_dispersion(run_params->ZZ[g->SnapNum], run_params);
-    const int coplanar = discs_coplanar(g);
+    const int coplanar = darksage_discs_coplanar(g);
     for(int i = 0; i < N_BINS; i++) annulus_unstable(i, g, c_s, coplanar, &gas_w[i], &star_w[i], run_params);
 }
 
@@ -158,7 +158,7 @@ void darksage_instability_sink(const int p, struct GALAXY *galaxies, const struc
     struct GALAXY *g = &galaxies[p];
     const double *edge = run_params->DiscBinEdge;
     const double c_s = darksage_cold_gas_dispersion(run_params->ZZ[g->SnapNum], run_params);
-    const int coplanar = discs_coplanar(g);
+    const int coplanar = darksage_discs_coplanar(g);
 
     for(int i = N_BINS - 1; i > 0; i--) {
         double unstable_gas, unstable_stars;

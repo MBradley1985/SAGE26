@@ -231,7 +231,7 @@ struct GALAXY
     float infallVmax;        /* Vmax at infall [km/s] */
     float infallStellarMass; /* StellarMass at infall [10^10 Msun/h] */
     float TimeOfInfall;      /* snapshot number at infall (stored as float); -1 = never a satellite */
-    float RamPressureRadius; /* StrippingMode 2: radius, in units of DiskScaleRadius, inside which ram pressure
+    float RamPressureRadius; /* RamPressureStrippingOn: radius, in units of DiskScaleRadius, inside which ram pressure
                                 has truncated the cold-gas disc (a ratchet); -1 = untruncated */
 
     float MassLoading; /* SN mass-loading factor eta = M_ejected / M_* for the current SF episode */
@@ -581,9 +581,8 @@ struct params
                                           // correct at any substep count (unlike the Sfr* rate bins).
     int32_t    SaveFullMH;                // 1 = additionally save the per-snapshot MHMetalsDisk/MHMetalsBulge
                                           // histories, the metal mass in the stars of the SFH bins (needs SaveFullSFH = 1)
-    int32_t    StrippingMode;             // satellite stripping: 0 = SAGE excess / N per substep (default);
-                                          // 1 = 1 - exp(-dt / t_dyn,sat) of the excess per substep (step- and
-                                          // cadence-independent); 2 = 1 plus cold-gas ram pressure of the host's hot/CGM gas
+    int32_t    RamPressureStrippingOn;    // 1 = satellites also lose cold gas to the ram pressure of their host's hot/CGM
+                                          // gas (default); 0 = off
     int32_t    SaveFullICS;               // 1 = additionally save SFHMassICSDisrupt/SFHMassICSAccrete, the per-snapshot
                                           // history of the intracluster stars by channel, and with SaveFullMH also
                                           // MHMetalsICSDisrupt/MHMetalsICSAccrete (needs SaveFullSFH = 1)
