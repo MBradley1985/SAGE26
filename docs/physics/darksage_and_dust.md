@@ -87,6 +87,15 @@ below it.
 All of these enter through the disc scale radius (modes 2 and 3) and are
 absent in mode 1.
 
+**Ram-pressure stripping** (`RamPressureStrippingOn`, on by default; see
+[`infall.md`](infall.md)). Mode 1 applies SAGE26's bulk criterion and takes
+the gas from the outermost annuli, so it stays identical to mode 0. Modes 2
+and 3 apply Gunn & Gott per annulus as DarkSage does. Their discs are larger
+and less dense, so ram pressure removes much more: on mini-Millennium at
+z = 0 it lowers satellite cold gas and HI by 35-36% in modes 2 and 3,
+against 6% in modes 0 and 1, and in mode 3 total stellar mass rises by 2%
+as the stripped gas reaches the centrals and cools there.
+
 ## DustySAGEMode: dust
 
 Follows Dusty-SAGE (Triani et al. 2020; source `PhD/dusty-sage/src`). Code:
