@@ -309,29 +309,31 @@ if __name__ == '__main__':
     print(f'Reading galaxy properties from {len(file_list)} files...\n')
 
     # Initialize arrays indexed by snapshot number
-    StellarMassFull = [0] * (LastSnap + 1)
-    SfrDiskFull = [0] * (LastSnap + 1)
-    SfrBulgeFull = [0] * (LastSnap + 1)
-    BlackHoleMassFull = [0] * (LastSnap + 1)
-    BulgeMassFull = [0] * (LastSnap + 1)
-    HaloMassFull = [0] * (LastSnap + 1)
-    cgmFull = [0] * (LastSnap + 1)
-    hotgasFull = [0] * (LastSnap + 1)
-    fullcgmFull = [0] * (LastSnap + 1)
-    TypeFull = [0] * (LastSnap + 1)
-    OutflowRateFull = [0] * (LastSnap + 1)
-    coldgasFull = [0] * (LastSnap + 1)
+    StellarMassFull = [np.array([])] * (LastSnap + 1)
+    SfrDiskFull = [np.array([])] * (LastSnap + 1)
+    SfrBulgeFull = [np.array([])] * (LastSnap + 1)
+    BlackHoleMassFull = [np.array([])] * (LastSnap + 1)
+    BulgeMassFull = [np.array([])] * (LastSnap + 1)
+    HaloMassFull = [np.array([])] * (LastSnap + 1)
+    cgmFull = [np.array([])] * (LastSnap + 1)
+    hotgasFull = [np.array([])] * (LastSnap + 1)
+    fullcgmFull = [np.array([])] * (LastSnap + 1)
+    TypeFull = [np.array([])] * (LastSnap + 1)
+    OutflowRateFull = [np.array([])] * (LastSnap + 1)
+    coldgasFull = [np.array([])] * (LastSnap + 1)
     dT = [0] * (LastSnap + 1)
-    RegimeFull = [0] * (LastSnap + 1)
-    DiskRadiusFull = [0] * (LastSnap + 1)
-    BulgeRadiusFull = [0] * (LastSnap + 1)
-    RvirFull = [0] * (LastSnap + 1)
-    FFBRegimeFull = [0] * (LastSnap + 1)
-    ConcentrationFull = [0] * (LastSnap + 1)
-    MetallicityFull = [0] * (LastSnap + 1)
-    H2GasFull = [0] * (LastSnap + 1)
-    RcoolToRvirFull = [0] * (LastSnap + 1)
+    RegimeFull = [np.array([])] * (LastSnap + 1)
+    DiskRadiusFull = [np.array([])] * (LastSnap + 1)
+    BulgeRadiusFull = [np.array([])] * (LastSnap + 1)
+    RvirFull = [np.array([])] * (LastSnap + 1)
+    FFBRegimeFull = [np.array([])] * (LastSnap + 1)
+    ConcentrationFull = [np.array([])] * (LastSnap + 1)
+    MetallicityFull = [np.array([])] * (LastSnap + 1)
+    H2GasFull = [np.array([])] * (LastSnap + 1)
+    RcoolToRvirFull = [np.array([])] * (LastSnap + 1)
 
+    # Snapshots absent from the files (runs that write only some snapshots) keep
+    # empty arrays, so every figure below simply skips them.
     for snap in range(FirstSnap, LastSnap + 1):
         Snapshot = f'Snap_{snap}'
 
@@ -1034,7 +1036,7 @@ if __name__ == '__main__':
         phi_err = np.std(phi_snapshots, axis=0) / np.sqrt(len(phi_snapshots))
         
         # Only plot where we have data
-        valid = (phi > 0) & (phi_err > 0)
+        valid = phi > 0  # a single snapshot per bin has phi_err = 0 and still gets a curve
         if not np.any(valid):
             continue
             
@@ -1118,7 +1120,7 @@ if __name__ == '__main__':
         phi = np.mean(phi_snapshots, axis=0)
         phi_err = np.std(phi_snapshots, axis=0) / np.sqrt(len(phi_snapshots))
 
-        valid = (phi > 0) & (phi_err > 0)
+        valid = phi > 0  # a single snapshot per bin has phi_err = 0 and still gets a curve
         if not np.any(valid):
             continue
 
@@ -1426,7 +1428,7 @@ if __name__ == '__main__':
         phi_err = np.std(phi_snapshots, axis=0) / np.sqrt(len(phi_snapshots))
         
         # Only plot where we have data
-        valid = (phi > 0) & (phi_err > 0)
+        valid = phi > 0  # a single snapshot per bin has phi_err = 0 and still gets a curve
         if not np.any(valid):
             continue
         
