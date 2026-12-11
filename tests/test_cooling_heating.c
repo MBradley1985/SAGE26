@@ -656,6 +656,26 @@ void test_cooling_emptying_cgm_moves_all_metals() {
     ASSERT_CLOSE(metals_before, gal[0].MetalsColdGas, COOLING_DIAG_TOL, "Metals arrive in the cold gas");
 }
 
+void test_cooling_table_clamped_above() {
+    /*
+     * Asserts: above the last Sutherland & Dopita table entry (log T = 8.5)
+     *          the cooling rate is held at its value there.
+     *
+     * Setup: rates at log T = 8.5, 9.0 and 10.0 at solar-like metallicity.
+     *
+     * Physical reason: the table ends at 10^8.5 K; extrapolating its last
+     *        interval linearly in log T has no physical basis, so the rate is
+     *        clamped at both ends of the table, as it already was below 10^4 K.
+     */
+    BEGIN_TEST("Cooling table: rate clamped above log T = 8.5");
+
+    const double logZ = log10(0.02);
+    const double rate_top = get_metaldependent_cooling_rate(8.5, logZ);
+
+    ASSERT_CLOSE(1.0, get_metaldependent_cooling_rate(9.0, logZ) / rate_top, COOLING_DIAG_TOL, "log T = 9 gives the 8.5 rate");
+    ASSERT_CLOSE(1.0, get_metaldependent_cooling_rate(10.0, logZ) / rate_top, COOLING_DIAG_TOL, "log T = 10 gives the 8.5 rate");
+}
+
 // ============================================================================
 // MAIN TEST RUNNER
 // ============================================================================
@@ -682,6 +702,7 @@ int main(void) {
     test_rcool_reset_in_cgm_regime();
     test_mdot_is_applied_rate();
     test_cooling_emptying_cgm_moves_all_metals();
+    test_cooling_table_clamped_above();
 
     PRINT_TEST_SUMMARY();
     
