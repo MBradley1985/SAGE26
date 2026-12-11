@@ -237,9 +237,15 @@ void determine_and_store_ffb_regime(const int ngal, const double Zcurr,
         g_crit = run_params->G * BK25_G_CRIT_MSUN_PC2 * Msun_code / (pc_code * pc_code) / run_params->Hubble_h;
     }
 
-    // Classify each galaxy as FFB or normal
+    // Classify each central as FFB or normal
     for(int p = 0; p < ngal; p++) {
         if(galaxies[p].mergeType > 0) continue;
+
+        /* Only centrals are classified, as for the CGM regime.  A satellite's
+         * subhalo Mvir shrinks as it is stripped (and is 0 for an orphan), so
+         * it does not measure the halo the criteria refer to; satellites keep
+         * the FFBRegime they had as a central at infall. */
+        if(galaxies[p].Type != 0) continue;
 
         // The Li+24 / BK25 criteria apply regardless of the halo's CGM/hot
         // regime: FFB is set by the burst's own density and feedback timescale,

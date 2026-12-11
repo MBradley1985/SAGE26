@@ -447,6 +447,43 @@ void test_ffb_mode0_all_normal()
     ASSERT_EQUAL_INT(0, gals[2].FFBRegime, "Galaxy 2: FFBRegime=0 when mode off");
 }
 
+void test_ffb_satellites_keep_infall_regime()
+{
+    /*
+     * Asserts: determine_and_store_ffb_regime() classifies centrals only; a
+     *          satellite keeps the FFBRegime it already has.
+     *
+     * Setup: Li+24 mode at z = 10; a central and a satellite both 100x above
+     *        the FFB threshold mass, with FFBRegime preset to 0, and a
+     *        satellite far below the threshold with FFBRegime preset to 1.
+     *
+     * Physical reason: f_ffb -> 1 far above the threshold, so the central
+     *        becomes FFB.  A satellite's subhalo mass does not measure the
+     *        halo the criterion refers to, so its flag must not change in
+     *        either direction.
+     */
+    BEGIN_TEST("FFB classification: centrals only, satellites keep their flag");
+
+    struct params rp;
+    init_millennium_params(&rp);
+    rp.EnhancedStarFormationOn = 1;
+
+    const double z = 10.0;
+    const double M_big = 100.0 * calculate_ffb_threshold_mass(z, &rp);
+
+    struct GALAXY gals[3];
+    memset(gals, 0, sizeof(gals));
+    gals[0].Type = 0; gals[0].Mvir = M_big; gals[0].Rvir = 0.05; gals[0].FFBRegime = 0;
+    gals[1].Type = 1; gals[1].Mvir = M_big; gals[1].Rvir = 0.05; gals[1].FFBRegime = 0;
+    gals[2].Type = 1; gals[2].Mvir = 1e-6 * M_big; gals[2].Rvir = 0.01; gals[2].FFBRegime = 1;
+
+    determine_and_store_ffb_regime(3, z, gals, &rp);
+
+    ASSERT_EQUAL_INT(1, gals[0].FFBRegime, "Massive central becomes FFB");
+    ASSERT_EQUAL_INT(0, gals[1].FFBRegime, "Massive satellite keeps FFBRegime = 0");
+    ASSERT_EQUAL_INT(1, gals[2].FFBRegime, "Low-mass satellite keeps FFBRegime = 1");
+}
+
 void test_ffb_mode1_sigmoid_limits()
 {
     BEGIN_TEST("EnhancedStarFormationOn=1 follows the Li+24 sigmoid");
@@ -943,6 +980,7 @@ int main()
 
     /* FFB regime determination */
     test_ffb_mode0_all_normal();
+    test_ffb_satellites_keep_infall_regime();
     test_ffb_mode1_sigmoid_limits();
     test_ffb_same_seed_reproduces();
     test_ffb_regime_does_not_gate();

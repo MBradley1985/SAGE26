@@ -140,7 +140,8 @@ a population on `Regime` -- it is a probabilistic label, not a mass cut.
 | 0 | Normal halo (standard star formation + SN feedback). |
 | 1 | FFB halo (Li+2024 / Boylan-Kolchin+2025 starburst path; disk-instability check skipped, SN feedback still applied). |
 
-Only set when `EnhancedStarFormationOn > 0`.
+Only set when `EnhancedStarFormationOn > 0`. Only centrals are classified; a
+satellite keeps the value it had as a central at infall.
 
 ## Galaxy property reference
 
