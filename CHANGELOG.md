@@ -8,6 +8,26 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## v1.1.2 -- 2026-12-13
+
+Output and input options only; **the model and its default output are
+unchanged** (mini-Millennium regression baseline bit-identical).
+
+- New `CompressOutputOn` (default 0): 1 writes every HDF5 galaxy dataset
+  with gzip (level 4) + shuffle. Lossless; h5py and the HDF5 library read the
+  files as before, and the 8192-row chunks are kept. The history arrays
+  (`SaveFullSFH`/`MH`/`ICS`) are mostly empty bins: a mini-Millennium run with
+  every history on shrinks 535 MB -> 54 MB (10x), and with the DarkSAGE and
+  Dusty annulus arrays on as well 850 MB -> 255 MB (3.3x). 1 with
+  `sage_binary` output, or an HDF5 library without zlib, stops the run.
+  `tests/test_compression.sh` checks that every dataset and attribute is
+  identical with and without it.
+- GADGET-4 reader: reads GADGET-4's single-file `trees.hdf5` (falls back from
+  `trees.0.hdf5`), converts the stored HDF5 types on read (64-bit IDs, double
+  precision builds), and reads the int64 `SubhaloNr` correctly. Galaxy output
+  unchanged.
+- `ABSOLUTEMAXSNAPS` 200 -> 256: trees with up to 255 snapshots.
+
 ## v1.1.1 -- 2026-12-11
 
 Reverts one model change of v1.1.0: the feedback-free-burst (FFB) path keeps

@@ -10,6 +10,7 @@
  * the per-task output files via HDF5 external links, run by Task 0 only).
  * Output hierarchy: File -> "Snap_<N>" group -> property datasets.
  * Each dataset is extensible (chunked at NUM_GALS_PER_BUFFER = 8192 rows).
+ * With CompressOutputOn = 1 every galaxy dataset is also gzip + shuffle compressed.
  *
  * SAGE26 -- released under MIT (see LICENSE).
  */
@@ -28,6 +29,8 @@
 #include "../macros.h"
 #include "../model_misc.h"
 #include "../sage.h"
+
+#define OUTPUT_GZIP_LEVEL 4   /* CompressOutputOn = 1 */
 
 
 /* Field count derived from the single source of truth in save_gals_hdf5_fields.h */
@@ -52,6 +55,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
 static int32_t write_header(hid_t file_id, const struct forest_info *forest_info, const struct params *run_params);
 
 static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, const struct params *run_params);
+static herr_t set_output_filters(hid_t prop, const struct params *run_params);
 static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num_to_write,
                                        struct save_info *save_info, const struct params *run_params);
 
@@ -201,6 +205,14 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
 {
     char buffer[3*MAX_STRING_LEN];
 
+    // CompressOutputOn needs an HDF5 library built with zlib (the standard builds are).
+    if(run_params->CompressOutputOn &&
+       (H5Zfilter_avail(H5Z_FILTER_DEFLATE) <= 0 || H5Zfilter_avail(H5Z_FILTER_SHUFFLE) <= 0)) {
+        fprintf(stderr, "Error: CompressOutputOn = 1 but this HDF5 library has no gzip (deflate) or shuffle filter.\n"
+                        "Rebuild HDF5 with zlib, or set CompressOutputOn 0.\n");
+        return INVALID_OPTION_IN_PARAMS;
+    }
+
     // Create the file.
     // Use 3*MAX_STRING_LEN because OutputDir and FileNameGalaxies can be MAX_STRING_LEN.  Add a bit more buffer for the filenr and '.hdf5'.
     snprintf(buffer, 3*MAX_STRING_LEN-1, "%s/%s_%d.hdf5", run_params->OutputDir, run_params->FileNameGalaxies, filenr);
@@ -298,6 +310,9 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
             CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
                                             "Could not set the HDF5 chunking for output snapshot number %d.  Chunk size was %d.\n",
                                             snap_idx, (int32_t) chunk_dims[0]);
+            status = set_output_filters(prop, run_params);
+            CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
+                                            "Could not set the compression filters for output snapshot number %d.\n", snap_idx);
 
             // Now create the dataset.
             hid_t dataset_id = H5Dcreate2(file_id, full_field_name, field_dtypes[field_idx], dataspace_id, H5P_DEFAULT, prop, H5P_DEFAULT);
@@ -365,6 +380,9 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                 sfh_status = H5Pset_chunk(prop_cum, 2, chunk_dims_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
                                                 "Could not set chunking for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
+                sfh_status = set_output_filters(prop_cum, run_params);
+                CHECK_STATUS_AND_RETURN_ON_FAIL(sfh_status, (int32_t) sfh_status,
+                                                "Could not set the compression filters for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
                 hid_t dataspace_cum = H5Screate_simple(2, dims_cum, maxdims_cum);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(dataspace_cum, (int32_t) dataspace_cum,
@@ -1393,6 +1411,20 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
  * ICS_CHANNEL_OUTPUT_FIELDS) of the options that are on, in one snapshot group: 1-D for width 1,
  * else [0, width].
  */
+/*
+ * set_output_filters -- with CompressOutputOn = 1, add shuffle + gzip to a chunked
+ * dataset-creation property list.  Shuffle groups the bytes of each value, so the
+ * mostly-empty history bins compress well; gzip level 4 is as fast as level 1 here
+ * and close to level 6 in size.  Lossless: the stored values are unchanged.
+ */
+static herr_t set_output_filters(hid_t prop, const struct params *run_params)
+{
+    if(!run_params->CompressOutputOn) return 0;
+    herr_t status = H5Pset_shuffle(prop);
+    if(status < 0) return status;
+    return H5Pset_deflate(prop, OUTPUT_GZIP_LEVEL);
+}
+
 static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, const struct params *run_params)
 {
     const char *names[] = {
@@ -1457,6 +1489,8 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
         CHECK_STATUS_AND_RETURN_ON_FAIL(prop, (int32_t) prop, "Could not create the property list for %s", names[k]);
         herr_t status = H5Pset_chunk(prop, rank, chunk);
         CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not set chunking for %s", names[k]);
+        status = set_output_filters(prop, run_params);
+        CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not set the compression filters for %s", names[k]);
         hid_t space = H5Screate_simple(rank, dims, maxdims);
         CHECK_STATUS_AND_RETURN_ON_FAIL(space, (int32_t) space, "Could not create the dataspace for %s", names[k]);
         hid_t dset = H5Dcreate2(file_id, full_name, H5T_NATIVE_FLOAT, space, H5P_DEFAULT, prop, H5P_DEFAULT);
