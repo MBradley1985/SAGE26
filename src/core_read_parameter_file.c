@@ -109,6 +109,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->SaveFullSFH                = 0;
     run_params->SaveFullMH                 = 0;
     run_params->SaveFullICS                = 0;
+    run_params->CompressOutputOn           = 0;
     run_params->RamPressureStrippingOn     = 1;
     run_params->UseM200c                   = 0;   /* tree's own halo mass */
     run_params->StarburstColdGasOn         = 1;
@@ -197,6 +198,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("SaveFullSFH",           &(run_params->SaveFullSFH),          INT, 0);
     REG("SaveFullMH",            &(run_params->SaveFullMH),           INT, 0);
     REG("SaveFullICS",           &(run_params->SaveFullICS),          INT, 0);
+    REG("CompressOutputOn",      &(run_params->CompressOutputOn),     INT, 0);
     REG("RamPressureStrippingOn", &(run_params->RamPressureStrippingOn), INT, 0);
     REG("UseM200c",              &(run_params->UseM200c),             INT, 0);
     REG("StarburstColdGasOn",    &(run_params->StarburstColdGasOn),   INT, 0);
@@ -562,6 +564,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"SaveFullSFH",            run_params->SaveFullSFH,            0, 1},
             {"SaveFullMH",             run_params->SaveFullMH,             0, 1},
             {"SaveFullICS",            run_params->SaveFullICS,            0, 1},
+            {"CompressOutputOn",       run_params->CompressOutputOn,       0, 1},
             {"RamPressureStrippingOn", run_params->RamPressureStrippingOn, 0, 1},
             {"UseM200c",               run_params->UseM200c,               0, 1},
             {"StarburstColdGasOn",     run_params->StarburstColdGasOn,     0, 1},
@@ -592,6 +595,12 @@ int read_parameter_file(const char *fname, struct params *run_params)
     /* The metal histories only give a metallicity when divided by the SFH mass bins. */
     if(run_params->SaveFullMH && !run_params->SaveFullSFH) {
         fprintf(stderr, "Error: SaveFullMH = 1 needs SaveFullSFH = 1.\n");
+        ABORT(EXIT_FAILURE);
+    }
+
+    /* Compression is an HDF5 filter; the binary formats have none. */
+    if(run_params->CompressOutputOn && run_params->OutputFormat != sage_hdf5) {
+        fprintf(stderr, "Error: CompressOutputOn = 1 needs OutputFormat sage_hdf5.\n");
         ABORT(EXIT_FAILURE);
     }
 

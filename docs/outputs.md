@@ -70,6 +70,12 @@ Each galaxy-property dataset has two HDF5 attributes:
 The SFH datasets additionally carry a `NumSnapshots`
 attribute equal to `SimMaxSnaps`.
 
+With `CompressOutputOn = 1` every `Snap_<N>` dataset is gzip (level 4) +
+shuffle compressed; the values are unchanged and h5py decompresses on read.
+`h5ls -v` or h5py's `dataset.compression` shows the filter. Existing files can
+be compressed after the fact with
+`h5repack -f SHUF -f GZIP=4 in.hdf5 out.hdf5`.
+
 A separate master file (`<FileNameGalaxies>.hdf5`) is written at the
 end of the run; it contains the same `Header` group and uses HDF5
 external links to expose each per-task file's snapshot data under a
@@ -421,6 +427,7 @@ array-of-structs.
 | `OutputDir` | Directory for the output files. |
 | `FileNameGalaxies` | Filename stem; final names are `<stem>_<filenr>` (binary) or `<stem>_<filenr>.hdf5` (HDF5), plus `<stem>.hdf5` master. |
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
+| `CompressOutputOn` | gzip + shuffle compresses every `Snap_<N>` dataset (HDF5 only); values unchanged. |
 | `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
 | `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |

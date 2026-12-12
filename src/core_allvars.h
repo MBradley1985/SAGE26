@@ -586,6 +586,8 @@ struct params
     int32_t    SaveFullICS;               // 1 = additionally save SFHMassICSDisrupt/SFHMassICSAccrete, the per-snapshot
                                           // history of the intracluster stars by channel, and with SaveFullMH also
                                           // MHMetalsICSDisrupt/MHMetalsICSAccrete (needs SaveFullSFH = 1)
+    int32_t    CompressOutputOn;          // 0 = uncompressed HDF5 output (default); 1 = every galaxy dataset gzip (level 4)
+                                          // + shuffle compressed. Values are unchanged; h5py reads either transparently.
     int32_t    UseM200c;                  // 0: Mvir is the tree's own halo mass (default); 1: the Consistent-Trees readers
                                           // take M200c instead of Rockstar's Bryan & Norman Mvir (other readers already give M200c)
     int32_t    StarburstColdGasOn;        // 0: starbursts use H2 (follows SFprescription); 1: all non-FFB starbursts use cold gas
