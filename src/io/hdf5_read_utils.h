@@ -24,8 +24,14 @@ extern "C" {
     extern int32_t fill_hdf5_metadata_names(struct HDF5_METADATA_NAMES *metadata_names, enum Valid_TreeTypes my_TreeType);
 
 
-// Handy macro
-#define READ_PARTIAL_DATASET(fd, group_name, dataset_name, ndim, offset, count, buffer) { \
+// Handy macros: read a hyperslab of `group_name/dataset_name` into `buffer`.
+// READ_PARTIAL_DATASET stores the values in the dataset's own (file) type.
+// READ_PARTIAL_DATASET_TYPED converts them to the HDF5 memory type `mem_type`
+// (e.g. H5T_NATIVE_FLOAT), so `buffer` holds that type whatever the file stores.
+#define READ_PARTIAL_DATASET(fd, group_name, dataset_name, ndim, offset, count, buffer) \
+        READ_PARTIAL_DATASET_TYPED(fd, group_name, dataset_name, ndim, offset, count, -1, buffer)
+
+#define READ_PARTIAL_DATASET_TYPED(fd, group_name, dataset_name, ndim, offset, count, mem_type, buffer) { \
         hid_t h5_grp = H5Gopen(fd, group_name, H5P_DEFAULT);            \
         XRETURN(h5_grp >= 0, -HDF5_ERROR, "Error: Could not open group = '%s'\n", group_name); \
         hid_t h5_dset = H5Dopen2(h5_grp, dataset_name, H5P_DEFAULT);    \
@@ -44,7 +50,7 @@ extern "C" {
                 "Error: Failed to create memory space for dataset = '%s'.\n" \
                 "The dimensions of the dataset was %"PRIu64", count[0] = %"PRIu64"\nThe file ID was %d\n.", \
                 dataset_name, (uint64_t) ndim, (uint64_t) *count, (int32_t) fd); \
-        const hid_t h5_dtype = H5Dget_type(h5_dset);                    \
+        const hid_t h5_dtype = ((hid_t) (mem_type) < 0) ? H5Dget_type(h5_dset) : H5Tcopy(mem_type); \
         macro_status = H5Dread(h5_dset, h5_dtype, h5_memspace, h5_space, H5P_DEFAULT, buffer); \
         XRETURN(macro_status >= 0, -HDF5_ERROR, "Error: Failed to read array for dataset = '%s'.\n" \
                 "The dimensions of the dataset was %"PRIu64", count[0] = %"PRIu64"\nThe file ID was %d\n.", \

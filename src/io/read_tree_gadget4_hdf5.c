@@ -34,6 +34,11 @@ static int load_tree_table_gadget4_hdf5(const int firstfile, const int lastfile,
 static void get_forests_filename_gadget4_hdf5(char *filename, const size_t len, const int filenr,  const struct params *run_params)
 {
     snprintf(filename, len - 1, "%s/%s.%d%s", run_params->SimulationDir, run_params->TreeName, filenr, run_params->TreeExtension);
+
+    /* GADGET-4 writes a single tree file as <TreeName><ext> (no file number) */
+    if(run_params->NumSimulationTreeFiles == 1 && access(filename, R_OK) != 0) {
+        snprintf(filename, len - 1, "%s/%s%s", run_params->SimulationDir, run_params->TreeName, run_params->TreeExtension);
+    }
 }
 
 
@@ -556,9 +561,11 @@ int setup_forests_io_gadget4_hdf5(struct forest_info *forests_info,
 }
 
 
-#define READ_TREE_PROPERTY(fd, offset, sage_name, dataset_name, count, C_dtype) { \
+/* C_dtype and H5_dtype must name the same type: HDF5 converts the stored values to H5_dtype,
+   so the read does not depend on how GADGET-4 was built (e.g. IDS_64BIT, OUTPUT_IN_DOUBLEPRECISION) */
+#define READ_TREE_PROPERTY(fd, offset, sage_name, dataset_name, count, C_dtype, H5_dtype) { \
         const long long ndim = 1;                                                  \
-        READ_PARTIAL_DATASET(fd, "TreeHalos", dataset_name, ndim, offset, count, buffer);\
+        READ_PARTIAL_DATASET_TYPED(fd, "TreeHalos", dataset_name, ndim, offset, count, H5_dtype, buffer);\
         C_dtype *macro_x = (C_dtype *) buffer;                          \
         for (hsize_t halo_idx = 0; halo_idx < count[0]; halo_idx++){       \
             local_halos[halo_idx].sage_name = *macro_x;                 \
@@ -566,9 +573,9 @@ int setup_forests_io_gadget4_hdf5(struct forest_info *forests_info,
         }                                                               \
     }
 
-#define READ_TREE_PROPERTY_MULTIPLEDIM(fd, offset, sage_name, dataset_name, ndim, count, C_dtype) { \
+#define READ_TREE_PROPERTY_MULTIPLEDIM(fd, offset, sage_name, dataset_name, ndim, count, C_dtype, H5_dtype) { \
         const long long dims = 2;                                                  \
-        READ_PARTIAL_DATASET(fd, "TreeHalos", dataset_name, dims, offset, count, buffer);\
+        READ_PARTIAL_DATASET_TYPED(fd, "TreeHalos", dataset_name, dims, offset, count, H5_dtype, buffer);\
         C_dtype *macro_x = (C_dtype *) buffer;                          \
         for (hsize_t halo_idx = 0; halo_idx < count[0]; halo_idx++){       \
             for (int dim = 0; dim < NDIM; dim++) {                      \
@@ -620,31 +627,31 @@ int64_t load_forest_gadget4_hdf5(const int64_t forestnr, struct halo_data **halo
         }
         const hsize_t numhalos_this_file[1] = {g4->nhalos_per_file_per_forest[forestnr][ifile]};
         /* Merger Tree Pointers */
-        READ_TREE_PROPERTY(fd, nhalo_offset, Descendant, "TreeDescendant", numhalos_this_file, int);
-        READ_TREE_PROPERTY(fd, nhalo_offset, FirstProgenitor, "TreeFirstProgenitor", numhalos_this_file, int);
-        READ_TREE_PROPERTY(fd, nhalo_offset, NextProgenitor, "TreeNextProgenitor", numhalos_this_file, int);
-        READ_TREE_PROPERTY(fd, nhalo_offset, FirstHaloInFOFgroup, "TreeFirstHaloInFOFgroup", numhalos_this_file, int);
-        READ_TREE_PROPERTY(fd, nhalo_offset, NextHaloInFOFgroup, "TreeNextHaloInFOFgroup", numhalos_this_file, int);
+        READ_TREE_PROPERTY(fd, nhalo_offset, Descendant, "TreeDescendant", numhalos_this_file, int, H5T_NATIVE_INT);
+        READ_TREE_PROPERTY(fd, nhalo_offset, FirstProgenitor, "TreeFirstProgenitor", numhalos_this_file, int, H5T_NATIVE_INT);
+        READ_TREE_PROPERTY(fd, nhalo_offset, NextProgenitor, "TreeNextProgenitor", numhalos_this_file, int, H5T_NATIVE_INT);
+        READ_TREE_PROPERTY(fd, nhalo_offset, FirstHaloInFOFgroup, "TreeFirstHaloInFOFgroup", numhalos_this_file, int, H5T_NATIVE_INT);
+        READ_TREE_PROPERTY(fd, nhalo_offset, NextHaloInFOFgroup, "TreeNextHaloInFOFgroup", numhalos_this_file, int, H5T_NATIVE_INT);
 
         /* Halo Properties */
         const hsize_t multi_dim_offset[] = {nhalo_offset[0], 0};
         const hsize_t multi_dim_count[] = {numhalos_this_file[0], 3};
-        READ_TREE_PROPERTY(fd, nhalo_offset, Len, "SubhaloLen", numhalos_this_file, int);
+        READ_TREE_PROPERTY(fd, nhalo_offset, Len, "SubhaloLen", numhalos_this_file, int, H5T_NATIVE_INT);
         // READ_TREE_PROPERTY(fd, nhalo_offset, M_Mean200, Group_M_Mean200, numhalos_this_file, float);//MS: units 10^10 Msun/h for all Illustris mass fields
         // READ_TREE_PROPERTY(fd, nhalo_offset, M_Mean200, "SubhaloMass", numhalos_this_file, float);//MS: units 10^10 Msun/h for all Illustris mass fields
-        READ_TREE_PROPERTY(fd, nhalo_offset, Mvir, "Group_M_Crit200", numhalos_this_file, float);//MS: 16/9/2019 sage uses Mvir but assumes that contains M200c
+        READ_TREE_PROPERTY(fd, nhalo_offset, Mvir, "Group_M_Crit200", numhalos_this_file, float, H5T_NATIVE_FLOAT);//MS: 16/9/2019 sage uses Mvir but assumes that contains M200c
         // READ_TREE_PROPERTY(fd, nhalo_offset, M_TopHat, Group_M_TopHat200, numhalos_this_file, float);
-        READ_TREE_PROPERTY_MULTIPLEDIM(fd, multi_dim_offset, Pos, "SubhaloPos", 3, multi_dim_count, float);//needs to be converted from kpc/h -> Mpc/h
-        READ_TREE_PROPERTY_MULTIPLEDIM(fd, multi_dim_offset, Vel, "SubhaloVel", 3, multi_dim_count, float);//km/s
-        READ_TREE_PROPERTY(fd, nhalo_offset, VelDisp, "SubhaloVelDisp", numhalos_this_file, float);//km/s
-        READ_TREE_PROPERTY(fd, nhalo_offset, Vmax, "SubhaloVmax", numhalos_this_file, float);//km/s
-        READ_TREE_PROPERTY_MULTIPLEDIM(fd, multi_dim_offset, Spin, "SubhaloSpin", 3, multi_dim_count, float);//(kpc/h)(km/s) -> convert to (Mpc)*(km/s). Does it need sqrt(3)?
-        READ_TREE_PROPERTY(fd, nhalo_offset, MostBoundID, "SubhaloIDMostbound", numhalos_this_file, unsigned int);
+        READ_TREE_PROPERTY_MULTIPLEDIM(fd, multi_dim_offset, Pos, "SubhaloPos", 3, multi_dim_count, float, H5T_NATIVE_FLOAT);//comoving, same length unit as the run (no conversion)
+        READ_TREE_PROPERTY_MULTIPLEDIM(fd, multi_dim_offset, Vel, "SubhaloVel", 3, multi_dim_count, float, H5T_NATIVE_FLOAT);//km/s
+        READ_TREE_PROPERTY(fd, nhalo_offset, VelDisp, "SubhaloVelDisp", numhalos_this_file, float, H5T_NATIVE_FLOAT);//km/s
+        READ_TREE_PROPERTY(fd, nhalo_offset, Vmax, "SubhaloVmax", numhalos_this_file, float, H5T_NATIVE_FLOAT);//km/s
+        READ_TREE_PROPERTY_MULTIPLEDIM(fd, multi_dim_offset, Spin, "SubhaloSpin", 3, multi_dim_count, float, H5T_NATIVE_FLOAT);//specific angular momentum, (length unit)(km/s) (no conversion)
+        READ_TREE_PROPERTY(fd, nhalo_offset, MostBoundID, "SubhaloIDMostbound", numhalos_this_file, unsigned long long, H5T_NATIVE_ULLONG);
 
         /* File Position Info */
-        READ_TREE_PROPERTY(fd, nhalo_offset, SnapNum, "SnapNum", numhalos_this_file, int);
+        READ_TREE_PROPERTY(fd, nhalo_offset, SnapNum, "SnapNum", numhalos_this_file, int, H5T_NATIVE_INT);
         // READ_TREE_PROPERTY(fd, nhalo_offset, FileNr, FileNr, numhalos_this_file, int);
-        READ_TREE_PROPERTY(fd, nhalo_offset, SubhaloIndex, "SubhaloNr", numhalos_this_file, int);//MS: Unsure if this is the right field mapping (another option is SubhaloNumber)
+        READ_TREE_PROPERTY(fd, nhalo_offset, SubhaloIndex, "SubhaloNr", numhalos_this_file, int, H5T_NATIVE_INT);//stored as int64 by GADGET-4. MS: Unsure if this is the right field mapping (another option is SubhaloNumber)
         //READ_TREE_PROPERTY(fd, nhalo_offset, SubHalfMass, SubHalfMass, numhalos_this_file, float);//MS: Unsure what this field captures -> thankfully unused within sage
 
         local_halos += numhalos_this_file[0];
