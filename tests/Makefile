@@ -50,6 +50,18 @@ MIMIC_READER_SOURCES = \
 	$(SRC_DIR)/io/read_tree_lhalo_binary.c \
 	$(SRC_DIR)/io/read_tree_mimic_lhalo_binary.c
 
+# Extra sources for the GADGET-4 tree-reader test (I/O layer only, needs HDF5).
+# HDF5_DIR as in the main Makefile: from h5ls on $$PATH, else the conda prefix that holds GSL (CI).
+GADGET4_READER_SOURCES = \
+	$(SRC_DIR)/core_utils.c \
+	$(SRC_DIR)/core_mymalloc.c \
+	$(SRC_DIR)/io/forest_utils.c \
+	$(SRC_DIR)/io/hdf5_read_utils.c \
+	$(SRC_DIR)/io/read_tree_gadget4_hdf5.c
+HDF5_DIR ?= $(or $(strip $(shell which h5ls 2>/dev/null | sed 's/\/bin\/h5ls//')),$(shell gsl-config --prefix))
+HDF5_CFLAGS = -DHDF5 -I$(HDF5_DIR)/include
+HDF5_LDFLAGS = -L$(HDF5_DIR)/lib -lhdf5 -Xlinker -rpath -Xlinker $(HDF5_DIR)/lib
+
 # Test files
 TEST_SOURCES = \
 	test_conservation.c \
@@ -74,7 +86,8 @@ TEST_SOURCES = \
 	test_halo_ids.c \
 	test_darksage.c \
 	test_dust.c \
-	test_mimic_lhalo_reader.c
+	test_mimic_lhalo_reader.c \
+	test_gadget4_reader.c
 
 # Function to check if all dependencies exist for a test
 # Usage: $(call check_test_deps,test_name)
@@ -203,6 +216,12 @@ $(OUTPUT_DIR)/test_mimic_lhalo_reader: test_mimic_lhalo_reader.c test_framework.
 	$(CC) $(CFLAGS) -DMIMIC_LHALO_RECORDS_PER_READ=2 $< $(MIMIC_READER_SOURCES) $(LDFLAGS) -o $@
 	@echo "✓ Built $@"
 
+# The GADGET-4 reader test has its own source list and links HDF5.
+$(OUTPUT_DIR)/test_gadget4_reader: test_gadget4_reader.c test_framework.h $(GADGET4_READER_SOURCES) | $(OUTPUT_DIR)
+	@echo "Building $@..."
+	$(CC) $(CFLAGS) $(HDF5_CFLAGS) $< $(GADGET4_READER_SOURCES) $(LDFLAGS) $(HDF5_LDFLAGS) -o $@
+	@echo "✓ Built $@"
+
 # Run all tests
 test: $(TEST_BINS)
 	@if [ -z "$(TEST_BINS)" ]; then \
@@ -270,6 +289,9 @@ test_dust: $(OUTPUT_DIR)/test_dust
 test_mimic_lhalo_reader: $(OUTPUT_DIR)/test_mimic_lhalo_reader
 	$(OUTPUT_DIR)/test_mimic_lhalo_reader
 
+test_gadget4_reader: $(OUTPUT_DIR)/test_gadget4_reader
+	$(OUTPUT_DIR)/test_gadget4_reader
+
 # Quick test (just conservation laws - fastest)
 quick: $(OUTPUT_DIR)/test_conservation
 	$(OUTPUT_DIR)/test_conservation
@@ -304,4 +326,4 @@ help:
 	@echo "  run_integration_tests.sh - Full integration tests"
 	@echo ""
 
-.PHONY: all test quick clean help test_conservation test_regime test_rheat test_bulge test_physics test_mimic_lhalo_reader
+.PHONY: all test quick clean help test_conservation test_regime test_rheat test_bulge test_physics test_mimic_lhalo_reader test_gadget4_reader
