@@ -50,7 +50,8 @@ field reference. Everything else is in code units.
 |  |                 file, plus UnitLength_in_cm/UnitMass_in_g/
 |  |                 UnitVelocity_in_cm_per_s and frac_volume_processed)
 |  +- Misc/         (attributes: num_cores, sage_data_version,
-|  |                              sage_version, git_SHA_reference)
+|  |                              sage_version, git_SHA_reference,
+|  |                              sage26_version)
 |  +- snapshot_redshifts   (1-D dataset, length SimMaxSnaps)
 |  +- output_snapshots     (1-D dataset, length NumOutputs)
 +- TreeInfo/<snap>/  (per-tree galaxy counts for each output snapshot)
@@ -61,6 +62,12 @@ field reference. Everything else is in code units.
    +- SFHMassICSDisrupt, SFHMassICSAccrete, ICS_disrupt, ICS_accrete, ICS_sum_mt  (only if SaveFullICS = 1)
    +- MHMetalsICSDisrupt, MHMetalsICSAccrete  (only if SaveFullICS = 1 and SaveFullMH = 1)
 ```
+
+Provenance in `Header/Misc`: `sage26_version` is the SAGE26 release
+(from `CITATION.cff` at build time) and `git_SHA_reference` is the commit
+checked out at build time, ending in `-dirty` when `src/` or the `Makefile`
+had uncommitted changes. `sage_version` and `sage_data_version` are the
+inherited sage-model output-format markers and stay at `1.00`.
 
 Each galaxy-property dataset has two HDF5 attributes:
 

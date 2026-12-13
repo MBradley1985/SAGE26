@@ -1655,6 +1655,7 @@ static int32_t write_header(hid_t file_id, const struct forest_info *forest_info
     CREATE_STRING_ATTRIBUTE(misc_group_id, "sage_data_version", &SAGE_DATA_VERSION, strlen(SAGE_DATA_VERSION) + 1);
     CREATE_STRING_ATTRIBUTE(misc_group_id, "sage_version", &SAGE_VERSION, strlen(SAGE_VERSION) + 1);
     CREATE_STRING_ATTRIBUTE(misc_group_id, "git_SHA_reference", &GITREF_STR, strlen(GITREF_STR) + 1);
+    CREATE_STRING_ATTRIBUTE(misc_group_id, "sage26_version", &SAGE26_VERSION_STR, strlen(SAGE26_VERSION_STR) + 1);
 
     // Output file info.
     CREATE_STRING_ATTRIBUTE(runtime_group_id, "FileNameGalaxies", &run_params->FileNameGalaxies, strlen(run_params->FileNameGalaxies) + 1);

@@ -213,13 +213,37 @@ ifeq ($(DO_CHECKS), 1)
   GIT_EXE := $(shell for g in git /opt/homebrew/bin/git /usr/bin/git; do \
                        if $$g --version >/dev/null 2>&1; then echo $$g; break; fi; \
                      done)
+  # GITREF is the commit checked out at build time, with "-dirty" appended when
+  # src/ or this Makefile differ from it (the rest of the tree does not change
+  # the binary, so local .par or plotting edits do not count).
   ifneq ($(GIT_EXE),)
-    GITREF := $(shell $(GIT_EXE) show-ref --head 2>/dev/null | head -n 1 | cut -d " " -f 1)
+    GITREF := $(shell $(GIT_EXE) rev-parse HEAD 2>/dev/null)
+    ifneq ($(strip $(GITREF)),)
+      GIT_DIRTY := $(shell $(GIT_EXE) status --porcelain -- $(SRC_PREFIX) Makefile 2>/dev/null)
+      ifneq ($(strip $(GIT_DIRTY)),)
+        GITREF := $(GITREF)-dirty
+      endif
+    endif
   endif
   ifeq ($(strip $(GITREF)),)
     GITREF := unknown
   endif
   OPTS += -DGITREF_STR='"$(GITREF)"'
+
+  # Release number: CITATION.cff is bumped at every release and ships with the
+  # Zenodo tarball, so this works without git.
+  SAGE26_VERSION := $(shell sed -n 's/^version:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$$/\1/p' CITATION.cff 2>/dev/null)
+  ifeq ($(strip $(SAGE26_VERSION)),)
+    SAGE26_VERSION := unknown
+  endif
+  OPTS += -DSAGE26_VERSION_STR='"$(SAGE26_VERSION)"'
+
+  # Objects are only rebuilt when their sources change, so a new commit alone
+  # would leave the old SHA in save_gals_hdf5.o. Rewrite this stamp whenever the
+  # build info changes and make the writer depend on it.
+  BUILD_INFO_STAMP := $(SRC_PREFIX)/.build_info
+  BUILD_INFO := $(GITREF) $(SAGE26_VERSION)
+  $(shell [ "$$(cat $(BUILD_INFO_STAMP) 2>/dev/null)" = "$(BUILD_INFO)" ] || echo "$(BUILD_INFO)" > $(BUILD_INFO_STAMP))
 
   ifdef USE-MPI
     MPI_LINK_FLAGS:=$(firstword $(shell $(CC) --showme:link 2>/dev/null))
@@ -303,10 +327,13 @@ pyext: lib$(LIBNAME).so
 %.o: %.c $(INCL) Makefile
 	$(CC) $(OPTS) $(OPTIMIZE) $(CCFLAGS) -c $< -o $@
 
+# Writes git_SHA_reference and sage26_version into every HDF5 output file.
+$(SRC_PREFIX)/io/save_gals_hdf5.o: $(SRC_PREFIX)/.build_info
+
 
 celan celna clena: clean
 clean:
-	rm -f $(OBJS) $(EXEC) $(SAGELIB) _$(LIBNAME)_cffi*.so _$(LIBNAME)_cffi.[co]
+	rm -f $(OBJS) $(EXEC) $(SAGELIB) $(SRC_PREFIX)/.build_info _$(LIBNAME)_cffi*.so _$(LIBNAME)_cffi.[co]
 
 tests: $(EXEC)
 ifdef GSL_FOUND
