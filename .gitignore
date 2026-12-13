@@ -9,6 +9,8 @@ tests/test_build/
 tests/test_output/
 docs/referee/
 darksage_work/
+input/
+Papers_and_sources/
 
 *.o
 *.*~
@@ -62,3 +64,5 @@ potential_bug2/SAGE26 r_heat in the CGM regime - problem and proposed fix 2026-1
 
 # Build provenance stamp written by the Makefile
 src/.build_info
+plotting/allresults-compare.py
+data/gama/gkvScienceCatv02.fits

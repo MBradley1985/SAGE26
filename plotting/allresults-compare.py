@@ -45,7 +45,7 @@ warnings.filterwarnings("ignore")
 # the automatic choice below for that model only.
 MODELS = [
     {'dir': 'output/millennium/',          'label': 'SAGE26 Millennium'},
-    {'dir': 'output/microuchuu',  'label': 'SAGE26 microUchuu'},]
+    {'dir': 'output/millennium_vanilla',  'label': 'SAGE16 Millennium'},]
 
 OUTPUT_DIR = 'output/compare_plots/'    # relative to the SAGE26 top directory
 DATA_DIR = None                         # None -> <script_dir>/../data

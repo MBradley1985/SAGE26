@@ -1,0 +1,68 @@
+gkvInputCat
+gkvScienceCat
+v02
+2021-06-23
+Sabine Bellstedt <sabine.bellstedt@uwa.edu.au>
+
+This table provides a trimmed-down, science-ready version of table
+gvkInputCat. It combines a subset of the columns in gkvInputCat with
+redshift information and pre-defined selections of various
+scientifically useful sub-samples.
+
+The objects in this table were selected from gvkInputCat by:
+
+r = 8.9 - 2.5*log10(flux_rt) < 20.5
+AND
+uberclass = galaxy, star OR ambiguous
+
+where the r < 20.5 cut was chosen because this is the limit to which
+FIR photometry has been extracted (see the gkvFarIR DMU). This is the
+broadest possible sample we believe most users might be interested in.
+
+The above sample was matched to <a href="/dr4/schema/table.php?id=467">SpecObjv27</a> on CATAID to obtain
+redshift information for each object. Objects without a match in
+SpecObj were flagged by setting NQ=0 and Z=-9.999.
+
+Various more restrictive scientifically useful samples are defined by
+column SC, where larger values define progressively more restricted
+samples:
+
+SC  	   Sample
+--------------------------------------------------------------------
+>= 0	   All objects in the table:
+	   r < 20.5, galaxies, ambiguous, stars, including
+   	   masked objects and duplicates
+
+>= 1       As above, but excluding duplicates:
+   	   r < 20.5, galaxies, ambiguous, stars, including
+   	   masked objects, no duplicates
+
+>= 2	   As above, but excluding stars:
+   	   r < 20.5, galaxies, ambiguous, no stars, including
+	   masked objects, no duplicates   
+
+>= 3 	   As above, but excluding objects outside of survey regions
+           or inside regions masked by stars:
+	   r < 20.5, galaxies, ambiguous, no stars, no masked
+	   objects, no duplicates	   
+
+>= 4	   As above, but excluding ambiguous objects:
+   	   r < 20.5, unique galaxies in good regions only
+
+>= 5	   As above, mag limit = 50% redshift completeness limit:
+   	   r < 20.46, unique galaxies in good regions only
+
+>= 6	   As above, mag limit = 90% redshift completeness limit:
+   	   r < 19.77, unique galaxies in good regions only
+
+>= 7	   As above, mag limit = 95% redshift completeness limit
+   	   (GAMA III Main Survey):
+   	   r < 19.65, unique galaxies in good regions only
+
+= 8	   As above, mag limit = 98% redshift completeness limit:
+   	   r < 19.40, unique galaxies in good regions only
+--------------------------------------------------------------------
+
+Note that the GAMA III Main Survey (defined by 95% spectroscopic
+completeness) is selected by SC >= 7.
+

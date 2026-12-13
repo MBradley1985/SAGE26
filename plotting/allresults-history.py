@@ -277,10 +277,10 @@ if __name__ == '__main__':
     print(f'  Reading snapshots: {FirstSnap} to {LastSnap}')
 
     # Determine SMFsnaps based on available snapshots (filter to only available ones)
-    default_smf_snaps = [LastSnap, 37, 32, 27, 23, 20, 18, 16]
-    SMFsnaps = [s for s in default_smf_snaps if s in sim_params['available_snapshots'] and FirstSnap <= s <= LastSnap]
-    if not SMFsnaps:
-        SMFsnaps = [LastSnap]  # At minimum, use the last snapshot
+    # Snapshot closest to each target z (the Millennium snaps 63, 37, 32, 27, 23, 20, 18, 16), so any
+    # simulation's snapshot numbering works (snap 37 is z~1.4 in Millennium but z~20 in a 199-output list)
+    SMFsnaps = [LastSnap] + [int(np.argmin(np.abs(np.array(redshifts) - target_z)))
+                             for target_z in (1.39, 2.07, 3.06, 4.18, 5.29, 6.20, 7.27)]
 
     # Set up directories
     if args.output_dir:
@@ -513,58 +513,22 @@ if __name__ == '__main__':
     elif(whichimf == 1):
         plt.plot(np.log10(10.0**M *1.6/1.8), yval, 'r:', lw=10, alpha=0.5, label='... z=[3.0,4.0]')
     
-    ###### z=0
-
-    w = np.where(StellarMassFull[SMFsnaps[0]] > 0.0)[0]
-    mass = np.log10(StellarMassFull[SMFsnaps[0]][w])
-
+    # z=0, 1.3, 2, 3 in black, blue, green, red; snapshots with no galaxies (or not read) are skipped
     binwidth = 0.1
-    mi = np.floor(min(mass)) - 2
-    ma = np.floor(max(mass)) + 2
-    NB = int((ma - mi) / binwidth)
-    (counts, binedges) = np.histogram(mass, range=(mi, ma), bins=NB)
-    xaxeshisto = binedges[:-1] + 0.5 * binwidth
-
-    plt.plot(xaxeshisto, counts / volume / binwidth, 'k-', label='Model galaxies')
-
-    ###### z=1.3
-    
-    w = np.where(StellarMassFull[SMFsnaps[1]] > 0.0)[0]
-    mass = np.log10(StellarMassFull[SMFsnaps[1]][w])
-
-    mi = np.floor(min(mass)) - 2
-    ma = np.floor(max(mass)) + 2
-    NB = int((ma - mi) / binwidth)
-    (counts, binedges) = np.histogram(mass, range=(mi, ma), bins=NB)
-    xaxeshisto = binedges[:-1] + 0.5 * binwidth
-
-    plt.plot(xaxeshisto, counts / volume / binwidth, 'b-')
-
-    ###### z=2
-    
-    w = np.where(StellarMassFull[SMFsnaps[2]] > 0.0)[0]
-    mass = np.log10(StellarMassFull[SMFsnaps[2]][w])
-
-    mi = np.floor(min(mass)) - 2
-    ma = np.floor(max(mass)) + 2
-    NB = int((ma - mi) / binwidth)
-    (counts, binedges) = np.histogram(mass, range=(mi, ma), bins=NB)
-    xaxeshisto = binedges[:-1] + 0.5 * binwidth
-
-    plt.plot(xaxeshisto, counts / volume / binwidth, 'g-')
-
-    ###### z=3
-    
-    w = np.where(StellarMassFull[SMFsnaps[3]] > 0.0)[0]
-    mass = np.log10(StellarMassFull[SMFsnaps[3]][w])
-
-    mi = np.floor(min(mass)) - 2
-    ma = np.floor(max(mass)) + 2
-    NB = int((ma - mi) / binwidth)
-    (counts, binedges) = np.histogram(mass, range=(mi, ma), bins=NB)
-    xaxeshisto = binedges[:-1] + 0.5 * binwidth
-
-    plt.plot(xaxeshisto, counts / volume / binwidth, 'r-')
+    for snap, col, lab in zip(SMFsnaps[:4], ['k-', 'b-', 'g-', 'r-'], ['Model galaxies', None, None, None]):
+        if not (FirstSnap <= snap <= LastSnap):
+            continue
+        w = np.where(StellarMassFull[snap] > 0.0)[0]
+        if len(w) == 0:
+            print(f'  (no galaxies with stellar mass at snap {snap}, z={redshifts[snap]:.2f}: skipped)')
+            continue
+        mass = np.log10(StellarMassFull[snap][w])
+        mi = np.floor(min(mass)) - 2
+        ma = np.floor(max(mass)) + 2
+        NB = int((ma - mi) / binwidth)
+        (counts, binedges) = np.histogram(mass, range=(mi, ma), bins=NB)
+        xaxeshisto = binedges[:-1] + 0.5 * binwidth
+        plt.plot(xaxeshisto, counts / volume / binwidth, col, label=lab)
 
     ######
 
