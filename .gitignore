@@ -59,3 +59,6 @@ plotting/random_plotting_scripts/
 SAGE26_model_issues.md
 sage26-handback.md
 potential_bug2/SAGE26 r_heat in the CGM regime - problem and proposed fix 2026-11-23.md
+
+# Build provenance stamp written by the Makefile
+src/.build_info
