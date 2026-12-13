@@ -8,6 +8,21 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## Unreleased
+
+Build provenance only; model and galaxy output unchanged (mini-Millennium
+regression baseline bit-identical, 660 datasets).
+
+- `Header/Misc/git_SHA_reference` is now `git rev-parse HEAD`, with `-dirty`
+  appended when `src/` or the `Makefile` differ from that commit. Previously
+  it had no dirty flag, and because objects only rebuild when their source
+  changes, a binary could keep the SHA of an older checkout.
+  `save_gals_hdf5.o` now depends on a build-info stamp (`src/.build_info`,
+  ignored by git), so a new commit rebuilds it without `make clean`.
+- New `Header/Misc/sage26_version` attribute with the release number, read
+  from `CITATION.cff`. `sage_version` and `sage_data_version` stay at the
+  sage-model format value `1.00`.
+
 ## v1.1.2 -- 2026-12-13
 
 Output and input options only; **the model and its default output are
