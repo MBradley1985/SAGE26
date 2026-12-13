@@ -1,9 +1,13 @@
 """The GAMA III main-survey redshift distribution, from the DR4 catalogue.
 
-Reads gkvScienceCatv02.fits (GAMA DR4, Driver et al. 2022, MNRAS 513, 439;
-downloaded from https://gama-survey.org/dr4/data/cat/gkvInputCat/v02/) and
-writes gama_dr4_nz_r1965.ecsv: galaxies per deg^2 per unit redshift in the
-equatorial fields G09, G12 and G15.
+Reads gkvScienceCatv02.fits (GAMA DR4, Driver et al. 2022, MNRAS 513, 439)
+and writes gama_dr4_nz_r1965.ecsv: galaxies per deg^2 per unit redshift in
+the equatorial fields G09, G12 and G15.
+
+The catalogue (581 MB) is too big for git and is not committed: it is
+downloaded from GAMA's DR4 site (URL below) when it is not here, and its
+size and SHA-256 are written into the table, so a rebuilt table can be
+checked against the one in git.
 
 Selection, as the catalogue's notes define the GAMA III Main Survey:
 SC >= 7, i.e. r < 19.65 with r = 8.9 - 2.5 log10(flux_rt) (AB, corrected
@@ -28,6 +32,11 @@ import numpy as np
 from astropy.io import fits
 
 HERE = Path(__file__).parent
+CATALOGUE = HERE / "gkvScienceCatv02.fits"
+URL = (
+    "https://gama-survey.org/dr4/data/cat/gkvInputCat/v02/"
+    "gkvScienceCatv02.fits"
+)
 FIELDS = {
     "G09": (129.0, 141.0, -2.0, 3.0),
     "G12": (174.0, 186.0, -3.0, 2.0),
@@ -36,8 +45,32 @@ FIELDS = {
 EDGES = np.round(np.arange(0.0, 0.62, 0.02), 2)
 
 
+def fetch() -> Path:
+    """The catalogue: downloaded once if it is not here."""
+    if CATALOGUE.exists():
+        return CATALOGUE
+    import urllib.request
+
+    part = CATALOGUE.with_suffix(".part")
+    print(f"Downloading {URL} (581 MB) ...")
+    urllib.request.urlretrieve(URL, part)
+    part.replace(CATALOGUE)
+    return CATALOGUE
+
+
+def sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 24), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def main() -> None:
-    d = fits.open(HERE / "gkvScienceCatv02.fits", memmap=True)[1].data
+    cat = fetch()
+    d = fits.open(cat, memmap=True)[1].data
     ra, dec = d["RAcen"], d["Deccen"]
     sc, uc, nq, z = d["SC"], d["uberclass"], d["NQ"], d["Z"]
     r = 8.9 - 2.5 * np.log10(np.clip(d["flux_rt"], 1e-30, None))
@@ -90,6 +123,9 @@ def main() -> None:
             f"#   area_deg2: {area_total:.2f}\n"
             "#   units: galaxies per deg^2 per unit redshift\n"
             "#   made_by: make_gama_nz.py\n"
+            f"#   catalogue_url: {URL}\n"
+            f"#   catalogue_bytes: {cat.stat().st_size}\n"
+            f"#   catalogue_sha256: {sha256(cat)}\n"
         )
         for line in lines:
             fh.write(line + "\n")

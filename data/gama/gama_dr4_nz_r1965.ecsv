@@ -12,6 +12,9 @@
 #   area_deg2: 165.08
 #   units: galaxies per deg^2 per unit redshift
 #   made_by: make_gama_nz.py
+#   catalogue_url: https://gama-survey.org/dr4/data/cat/gkvInputCat/v02/gkvScienceCatv02.fits
+#   catalogue_bytes: 609652800
+#   catalogue_sha256: 9b1b85d5fddcf6ccb4ecc3363f06614f013f5bd704791507aa465971060f997a
 # G09: 59.98 deg2 nominal, star-masked share 0.1204, effective 52.76 deg2; main survey 50301 galaxies, 48664 with NQ > 2 (0.9675)
 # G12: 59.98 deg2 nominal, star-masked share 0.0565, effective 56.59 deg2; main survey 55681 galaxies, 54322 with NQ > 2 (0.9756)
 # G15: 59.98 deg2 nominal, star-masked share 0.0707, effective 55.74 deg2; main survey 55046 galaxies, 53491 with NQ > 2 (0.9718)
