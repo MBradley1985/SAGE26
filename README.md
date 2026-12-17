@@ -278,7 +278,7 @@ pick up.
 | Parameter | Values | Effect |
 |-----------|--------|--------|
 | `MentariSEDOn` | 0/1 | Write the SED files (needs HDF5 output; writes the SFH and metal-history bins itself) |
-| `MentariOutput` | 0-2 | 0: absolute AB magnitudes with and without dust, `LIR`, dust depths; 1: also apparent magnitudes at each snapshot's redshift; 2: also rest-frame spectra |
+| `MentariOutput` | 0-2 | 0: absolute AB magnitudes with and without dust, `LIR`, dust depths; 1: also apparent magnitudes at each snapshot's redshift; 2: also rest-frame spectra, with and without dust |
 | `MentariBands` | string | Comma-separated filter names (default: GALEX, SDSS, 2MASS, WISE, PACS, SPIRE) |
 
 It runs in the first `python3` on the `PATH` with numpy, h5py and scipy, checked before

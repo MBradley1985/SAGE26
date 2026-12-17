@@ -373,3 +373,29 @@ def test_compressed_sed_file_holds_the_same_values(tmp_path):
                 ds = b[snap][k]
                 assert ds.compression == "gzip" and ds.compression_opts == ms.GZIP_LEVEL and ds.shuffle, k
                 np.testing.assert_array_equal(ds[:], a[snap][k][:])
+
+
+def test_level_2_spectra_let_the_dust_be_redone(tmp_path):
+    """SpectrumYoung + SpectrumOld are the stars alone (they give MagNoDust),
+    and with TauV_BC, TauV_ISM and EtaISM they rebuild the dusty spectrum
+    (Charlot & Fall 2000) exactly below 0.36 micron, where the Dale et al.
+    (2014) templates begin; up to 1 micron Spectrum adds only their small
+    emission."""
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    out = ms.process_file(model, level=2, bands=("Sdss_r",))
+    with h5py.File(out, "r") as f:
+        g = f["Snap_32"]
+        w = g["Wavelength"][:]
+        young, old, dusty = g["SpectrumYoung"][:].astype(float), g["SpectrumOld"][:].astype(float), g["Spectrum"][:]
+        lit = np.isfinite(g["MagNoDust_Sdss_r"][:])
+        mags = ms.ab_mags(w, (young + old)[lit], "Sdss_r", 0.0, H, OM, OL)
+        np.testing.assert_allclose(mags, g["MagNoDust_Sdss_r"][:][lit], atol=1e-4)
+        redone = ms.dimmed(w, young, old, g["TauV_BC"][:], np.full(len(young), ms.ETA_BC),
+                           g["TauV_ISM"][:], g["EtaISM"][:])
+        uv = (w > 1000) & (w < ms.tables().dale_lam[0])
+        np.testing.assert_allclose(redone[lit][:, uv], dusty[lit][:, uv], rtol=1e-5, atol=1e-30)
+        opt = (w >= ms.tables().dale_lam[0]) & (w < 1e4)
+        excess = dusty[lit][:, opt] / redone[lit][:, opt] - 1
+        assert excess.min() > -1e-5 and excess.max() < 0.01
+        assert np.all(young[:, w > ms.tables().wave[-1]] == 0)

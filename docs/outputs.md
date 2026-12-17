@@ -425,6 +425,7 @@ light in.
 | `TauV_ISM`, `TauV_BC` | -- | V-band optical depths of the diffuse ISM and of the birth clouds. |
 | `EtaISM` | -- | Slope of the ISM's attenuation curve, tau ~ lambda^eta. |
 | `Spectrum`, `Wavelength` | L_sun / A, A | Rest-frame spectrum through the dust with its emission (`MentariOutput = 2`). |
+| `SpectrumYoung`, `SpectrumOld` | L_sun / A | The stars younger and older than 10 Myr, no dust, on the same grid (`MentariOutput = 2`). Their sum is the stars alone; with `TauV_BC`, `TauV_ISM` and `EtaISM` they give `Spectrum` without the dust emission (young stars dimmed by exp(-(tau_ISM + tau_BC)), the rest by exp(-tau_ISM), tau = tau_V (lambda / 5500 A)^eta with eta = -1.3 for the clouds), so the dust can be redone, e.g. at a galaxy's own inclination. |
 
 `Header` records the bands, `MentariOutput`, the cosmology and
 `RecycleFraction` used, and where the dust came from. With

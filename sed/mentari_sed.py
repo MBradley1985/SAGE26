@@ -407,19 +407,38 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
                 out[f"MagAppNoDust_{b}"][rows] = ab_mags(wave_bc, intrinsic, b, z, h, om, ol)
         if level >= 2:
             if "Spectrum" not in out:
-                out["Wavelength"] = wave
-                out["Spectrum"] = np.zeros((n, len(wave)), np.float32)
+                out.update(_empty_spectra(n, wave))
             out["Spectrum"][rows] = spec
+            out["SpectrumYoung"][rows] = _on_grid(wave, wave_bc, young)
+            out["SpectrumOld"][rows] = _on_grid(wave, wave_bc, old)
     if level >= 2 and "Spectrum" not in out:
-        out["Wavelength"] = tables().wave if dust is None else _ir_grids(len(wave_bc))[1]
-        out["Spectrum"] = np.zeros((n, len(out["Wavelength"])), np.float32)
+        out.update(_empty_spectra(n, wave_bc if dust is None else _ir_grids(len(wave_bc))[1]))
+    return out
+
+
+SPECTRA = ("Spectrum", "SpectrumYoung", "SpectrumOld")
+
+
+def _empty_spectra(n, wave):
+    return {"Wavelength": wave, **{k: np.zeros((n, len(wave)), np.float32) for k in SPECTRA}}
+
+
+def _on_grid(wave, wave_bc, spec):
+    """Starlight on BC03's grid moved onto the output grid; zero beyond
+    BC03's last wavelength, as Mentari adds the starlight."""
+    if len(wave) == len(wave_bc):
+        return spec
+    out = np.zeros((len(spec), len(wave)))
+    inside = wave <= wave_bc[-1]
+    out[:, inside] = _interp_many(wave[inside], wave_bc, spec)
     return out
 
 
 # -- A model file -------------------------------------------------------------
 
 UNITS = {"LIR": "L_sun", "TauV_ISM": "-", "TauV_BC": "-", "EtaISM": "-",
-         "Spectrum": "L_sun / A (rest frame)", "Wavelength": "A (rest frame)"}
+         "Spectrum": "L_sun / A (rest frame)", "SpectrumYoung": "L_sun / A (rest frame)",
+         "SpectrumOld": "L_sun / A (rest frame)", "Wavelength": "A (rest frame)"}
 DESCRIPTIONS = {
     "Mag": "Absolute AB magnitude (10 pc, rest frame), through the dust with its emission",
     "MagNoDust": "Absolute AB magnitude (10 pc, rest frame), the stars alone",
@@ -430,6 +449,9 @@ DESCRIPTIONS = {
     "TauV_BC": "V-band optical depth of the birth clouds (stars younger than 10 Myr)",
     "EtaISM": "Slope of the diffuse ISM's attenuation curve, tau ~ lambda^eta",
     "Spectrum": "Rest-frame spectrum through the dust with its emission",
+    "SpectrumYoung": "Rest-frame light of the stars younger than 10 Myr, no dust "
+                     "(behind the birth clouds and the ISM in Spectrum)",
+    "SpectrumOld": "Rest-frame light of the older stars, no dust (behind the ISM in Spectrum)",
     "Wavelength": "Wavelengths of Spectrum",
     "GalaxyIndex": "As in the model file, row for row",
 }
@@ -458,8 +480,8 @@ def out_path(path):
 
 
 def _write(group, name, data, compress):
-    """A dataset, gzip + shuffle compressed when asked (spectra always)."""
-    pack = (compress or name == "Spectrum") and np.size(data) > 0
+    """A dataset, gzip + shuffle compressed when asked (the spectra always)."""
+    pack = (compress or name in SPECTRA) and np.size(data) > 0
     kw = dict(compression="gzip", compression_opts=GZIP_LEVEL, shuffle=True) if pack else {}
     return group.create_dataset(name, data=data, **kw)
 
