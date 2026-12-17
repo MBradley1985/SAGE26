@@ -588,6 +588,13 @@ struct params
                                           // MHMetalsICSDisrupt/MHMetalsICSAccrete (needs SaveFullSFH = 1)
     int32_t    CompressOutputOn;          // 0 = uncompressed HDF5 output (default); 1 = every galaxy dataset gzip (level 4)
                                           // + shuffle compressed. Values are unchanged; h5py reads either transparently.
+    int32_t    MentariSEDOn;              // 0 = off (default); 1 = after the run each task writes the light of its galaxies
+                                          // to <FileNameGalaxies>_sed_<task>.hdf5 by Mentari's method (sed/mentari_sed.py;
+                                          // needs HDF5 output, and switches on SaveFullSFH and SaveFullMH itself)
+    int32_t    MentariOutput;             // 0 = absolute AB magnitudes, L_IR and dust depths (default); 1 = also apparent
+                                          // magnitudes at the snapshot's redshift; 2 = also rest-frame spectra
+    char       MentariBands[MAX_STRING_LEN];  // comma-separated filter names (Mentari's); empty = the default set
+    char       MentariPython[MAX_STRING_LEN]; // not a parameter: the Python found at start-up for the post-processing
     int32_t    UseM200c;                  // 0: Mvir is the tree's own halo mass (default); 1: the Consistent-Trees readers
                                           // take M200c instead of Rockstar's Bryan & Norman Mvir (other readers already give M200c)
     int32_t    StarburstColdGasOn;        // 0: starbursts use H2 (follows SFprescription); 1: all non-FFB starbursts use cold gas

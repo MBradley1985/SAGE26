@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+"""
+mentari_sed.py -- the light of SAGE26 galaxies, by Mentari's method.
+
+Post-processing for MentariSEDOn: reads a SAGE26 HDF5 output file
+(model_N.hdf5) and writes the galaxies' magnitudes to a new file beside it
+(model_sed_N.hdf5), the same Snap_N groups in the same row order.
+
+The method is Mentari's (Triani, Croton & Sinha 2020, Proc. IAU Symp. 341,
+119; Triani et al. 2023, MNRAS 519, 2500), taken from its code:
+
+  stars      Bruzual & Charlot (2003) populations, Chabrier IMF, at the
+             nearest of 6 metallicities, from each galaxy's cumulative mass
+             formed and metallicity interpolated onto BC03's 221 ages
+             (generate_SED)
+  dust       Charlot & Fall (2000): stars younger than 10 Myr behind their
+             birth clouds (Lagos et al. 2019) and all stars behind the
+             diffuse ISM, its depth and slope from Trayford et al. (2020)
+             with their scatter (compute_attenuation_parameters,
+             prescription 0), from the run's ColdDust (DustySAGEMode)
+  dust glow  the absorbed light re-emitted as a Dale et al. (2014) template
+             (Marcillac et al. 2006 choice) and, in the far-infrared, a
+             Safarzadeh et al. (2016) template (combine_Dale_SUNRISE)
+  magnitudes AB, photon counting (compute_mab): absolute at 10 pc, and
+             apparent at the snapshot's redshift
+
+Where SAGE26 departs from Mentari's code:
+  - Ages from the run's own snapshot list and cosmology, the stars' ages
+    counted from the snapshot (Mentari: 13.6098 Gyr, from z = 0).
+  - Histories from SAGE26's SFH bins (SFHMass*, MHMetals*), the mass that
+    survives recycling turned back into mass formed (/ (1 - R)), from the
+    Big Bang so the first bin is kept.
+  - Apparent magnitudes divide the flux by (1 + z) and use the run's
+    cosmology.
+  - eta_ISM_up's lost minus signs restored (0.91 -> -0.91, ...).
+  - The Dale et al. (2014) templates are lambda L_lambda: divided by lambda
+    before they are scaled to L_IR (Mentari uses them as L_lambda).
+  - Each galaxy's random draws (Mentari's dust scatter and inclinations)
+    come from its GalaxyIndex, so they do not depend on how a run is split.
+  - The tables are packed once by make_mentari_tables.py (float32 BC03;
+    the GALEX NUV, WFC3IR F110W and WFPC2 F300W filter rows corrected).
+
+Run: python sed/mentari_sed.py output/millennium/model_0.hdf5
+     [--level 0|1|2] [--bands Sdss_r,TwoMass_Ks] [--alist file]
+
+SAGE26 -- released under MIT (see LICENSE).
+"""
+
+import argparse
+import functools
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import h5py
+import numpy as np
+from scipy import integrate
+
+ROOT = Path(__file__).resolve().parent
+TABLES = ROOT / "data" / "mentari_tables.hdf5"
+
+TIME_BC = 1e7          # yr: stars younger than this are in their birth clouds
+L_SUN = 3.839e33       # erg/s, Mentari's
+C_ANG = 2.9979e18      # A/s, Mentari's
+PC_CM = 3.0856e18      # cm, Mentari's
+GYR_H = 9.7779222      # Gyr: 1/H0 for H0 = 100 km/s/Mpc
+CHUNK = 1000           # galaxies at a time: bounds the (n, 7000) spectra
+# Apple's BLAS raises divide/overflow/invalid flags in matrix products of
+# finite numbers whose results are finite (and equal einsum's); the products
+# below are done without those warnings.
+QUIET = dict(divide="ignore", over="ignore", invalid="ignore")
+GZIP_LEVEL = 4         # as SAGE26's own output with CompressOutputOn
+
+DEFAULT_BANDS = (
+    "GALEX_FUV", "GALEX_NUV",
+    "Sdss_u", "Sdss_g", "Sdss_r", "Sdss_i", "Sdss_z",
+    "TwoMass_J", "TwoMass_H", "TwoMass_Ks",
+    "WISE_W1", "WISE_W2", "WISE_W3", "WISE_W4",
+    "PACS_70um", "PACS_100um", "PACS_160um",
+    "SPIRE_250um", "SPIRE_350um", "SPIRE_500um",
+)
+
+# Mentari's dust (compute_tauBC_Trayford, compute_tauISM_Trayford,
+# compute_etaISM_Trayford): Lagos et al. (2019) birth clouds, Trayford et
+# al. (2020) ISM depth and slope ranges against log dust surface density.
+FDUST_MW, Z_SUN, SIGMA_MW = 0.33, 0.0189, 85.0   # -, -, Msun/pc^2
+ETA_BC = -1.3
+EDGE_ON = 7.3                                      # disc radius / thickness
+SIGMA_TAU = np.array([4.088, 4.351, 4.579, 4.823, 5.057, 5.292, 5.528, 5.765,
+                      6.001, 6.234, 6.470, 6.704, 6.941, 7.177, 7.416])
+TAU_UP = np.array([0.06, 0.105, 0.132, 0.211, 0.29, 0.435, 0.607, 0.805,
+                   1.003, 1.241, 1.426, 1.664, 1.849, 1.967, 2.099])
+TAU_DOWN = np.array([0.013, 0.026, 0.052, 0.092, 0.145, 0.237, 0.356, 0.528,
+                     0.699, 0.898, 1.056, 1.162, 1.281, 1.347, 1.598])
+SIGMA_ETA = np.array([4.116, 4.354, 4.588, 4.822, 5.061, 5.293, 5.533, 5.763,
+                      6.003, 6.236, 6.469, 6.706, 6.943, 7.181, 7.411])
+ETA_ISM_DOWN = np.array([-2.12, -1.96, -1.71, -1.64, -1.5, -1.32, -1.16, -0.99,
+                         -0.84, -0.74, -0.68, -0.606, -0.5, -0.42, -0.4])
+ETA_ISM_UP = np.array([-1.08, -1.049, -1.016, -0.96, -0.91, -0.803, -0.696,
+                       -0.58, -0.508, -0.41, -0.37, -0.327, -0.237, -0.172,
+                       -0.196])  # Mentari has 0.91 ... 0.196: lost minus signs
+
+# Each galaxy's draws, in Mentari's order: the birth clouds' inclination,
+# the ISM's inclination (for its depth), the depth, the inclination again
+# (for the slope), the slope.
+N_DRAWS = 5
+
+
+# -- Tables -----------------------------------------------------------------
+
+@functools.cache
+def tables():
+    """Mentari's tables, as packed by make_mentari_tables.py."""
+    with h5py.File(TABLES, "r") as f:
+        b, d, s = f["bc03"], f["dale"], f["safarzadeh"]
+        z = b["Z"][:]
+        dale_lam = d["wave_micron"][:] * 1e4
+        dale_spec = 10.0 ** d["log_spec"][:]  # lambda L_lambda
+        t = SimpleNamespace(
+            age=b["age_yr"][:], wave=b["wave_A"][:], lum=b["lum"][:].astype(np.float64),
+            half=(z[1:] + z[:-1]) / 2,
+            filters={k: (g["wave_A"][:], g["response"][:]) for k, g in f["filters"].items()},
+            dale_lam=dale_lam, dale_llambda=dale_spec / dale_lam, log_fnu=d["log_fnu_60_100"][:],
+            sun_lir=s["log_lir"][:], sun_md=s["log_mdust"][:], sun_sed=s["sed"][:],
+            sun_lam=s["wave_micron"][:] * 1e4,
+        )
+    return t
+
+
+# -- Cosmology ----------------------------------------------------------------
+
+def _e(a, om, ol):
+    return np.sqrt(om / a**3 + (1.0 - om - ol) / a**2 + ol)
+
+
+def age_gyr(a, h, om, ol):
+    """Age of the universe (Gyr) at each scale factor a."""
+    f = lambda x: 1.0 / (x * _e(x, om, ol))  # noqa: E731
+    return np.array([integrate.quad(f, 0.0, ai, epsabs=0, epsrel=1e-10)[0]
+                     for ai in np.atleast_1d(a)]) * GYR_H / h
+
+
+def luminosity_distance_pc(z, h, om, ol):
+    """Mentari's luminosity_distance (pc), in the run's cosmology."""
+    dh = C_ANG / 1.0e13 / (100.0 * h) * 1.0e6
+    ok = 1.0 - om - ol
+    dc = dh * integrate.quad(lambda x: (om * (1 + x)**3 + ok * (1 + x)**2 + ol)**-0.5,
+                             0.0, z, epsrel=1e-4)[0]
+    if ok > 0:
+        dm = dh * np.sinh(dc / dh * np.sqrt(ok)) / np.sqrt(ok)
+    elif ok < 0:
+        dm = dh * np.sin(dc / dh * np.sqrt(-ok)) / np.sqrt(-ok)
+    else:
+        dm = dc
+    return dm * (1 + z)
+
+
+# -- Stars ------------------------------------------------------------------
+
+def histories(sfh, mh, a_list, snap, h, om, ol):
+    """Lookback times (yr, the Big Bang first), cumulative mass formed and
+    cumulative metallicity (n, snap + 2) at a snapshot, from SFH bins of
+    mass formed (n, >= snap + 1) and their metals.  Bin k holds the stars
+    formed in the step ending at snapshot k."""
+    t = age_gyr(a_list[: snap + 1], h, om, ol)
+    mass = np.cumsum(sfh[:, : snap + 1], axis=1)
+    metals = np.cumsum(mh[:, : snap + 1], axis=1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = np.where(mass > 0, metals / mass, 0.0)
+    lookback = np.r_[t[-1], t[-1] - t] * 1e9
+    return lookback, np.c_[np.zeros(len(mass)), mass], np.c_[z[:, :1], z]
+
+
+def _interp_rows(x, xp, fp):
+    """np.interp(x, xp, row) for every row of fp (n, len(xp))."""
+    a = np.array([np.interp(x, xp, e) for e in np.eye(len(xp))])
+    with np.errstate(**QUIET):
+        return fp @ a
+
+
+def metal_bins(z, half):
+    """Mentari's BC03 metallicity for each step: 0-5, or -1 on a boundary
+    (which generate_SED leaves out)."""
+    out = np.full(z.shape, -1, int)
+    out[z < half[0]] = 0
+    for j in range(len(half) - 1):
+        out[(z > half[j]) & (z <= half[j + 1])] = j + 1
+    out[z > half[-1]] = len(half)
+    return out
+
+
+def bc03_steps(lookback, mass, metal):
+    """Mass formed between each pair of BC03 ages (n, 220) and its BC03
+    metallicity, as generate_SED takes them."""
+    t = tables()
+    order = np.argsort(lookback, kind="stable")
+    xp = np.asarray(lookback, float)[order]
+    m = _interp_rows(t.age, xp, np.asarray(mass, float)[:, order])
+    z = _interp_rows(t.age, xp, np.asarray(metal, float)[:, order])
+    return m[:, :-1] - m[:, 1:], metal_bins(z[:, :-1], t.half)
+
+
+def stellar(lookback, mass, metal):
+    """generate_SED's starlight (L_sun / A), split into the stars in their
+    birth clouds (younger than TIME_BC) and the rest: (young, old)."""
+    t = tables()
+    dm, zb = bc03_steps(lookback, mass, metal)
+    young = t.age[:-1] < TIME_BC
+    out = [np.zeros((len(dm), len(t.wave))) for _ in range(2)]
+    for j in range(t.lum.shape[0]):
+        w = np.where(zb == j, dm, 0.0)
+        if w.any():
+            with np.errstate(**QUIET):
+                out[0] += w[:, young] @ t.lum[j][:-1][young]
+                out[1] += w[:, ~young] @ t.lum[j][:-1][~young]
+    return out[0], out[1]
+
+
+# -- Dust -------------------------------------------------------------------
+
+def _splitmix(x):
+    mask = np.uint64(0xFFFFFFFFFFFFFFFF)
+    x = (x + np.uint64(0x9E3779B97F4A7C15)) & mask
+    x = ((x ^ (x >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)) & mask
+    x = ((x ^ (x >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)) & mask
+    return x ^ (x >> np.uint64(31))
+
+
+def uniforms(keys, n_draws):
+    """(n, n_draws) uniform draws in [0, 1), each galaxy's own from its key."""
+    k = np.asarray(keys).astype(np.uint64)
+    with np.errstate(over="ignore"):
+        cols = [_splitmix(_splitmix(k) + np.uint64(c + 1)) for c in range(n_draws)]
+    return (np.stack(cols, 1) >> np.uint64(11)).astype(float) / 2.0**53
+
+
+def _area(rad, u):
+    """Mentari's compute_area: the disc seen at inclination u * pi / 2."""
+    edge = rad / EDGE_ON
+    return 2 * np.pi * rad * (np.sin(u * np.pi / 2) * (rad - edge) + edge)
+
+
+def attenuation(dust, gas, radius_mpc, keys):
+    """Mentari's compute_attenuation_parameters, prescription 0:
+    (tau_BC, eta_BC, tau_ISM, eta_ISM) of each galaxy, from its cold dust
+    and gas (Msun) and disc scale radius (Mpc).  No dust, no attenuation."""
+    dust, gas, rad = (np.asarray(x, float) for x in (dust, gas, radius_mpc))
+    n = len(dust)
+    tau_bc, tau_ism, eta_ism = np.zeros(n), np.zeros(n), np.zeros(n)
+    eta_bc = np.full(n, ETA_BC)
+    w = (dust > 0) & (gas > 0) & (rad > 0)
+    if not w.any():
+        return tau_bc, eta_bc, tau_ism, eta_ism
+    u = uniforms(np.asarray(keys)[w], N_DRAWS)
+    d, g, r = dust[w], gas[w], rad[w]
+    # Birth clouds (pc): Sigma_gas at least the Milky Way's clouds'.
+    sigma_gas = np.maximum(g / _area(0.5 * r * 1e6, u[:, 0]), SIGMA_MW)
+    tau_bc[w] = (d / g) * sigma_gas / (FDUST_MW * Z_SUN * SIGMA_MW)
+    # Diffuse ISM (kpc): depth and slope drawn within Trayford's ranges.
+    sig = np.log10(d / _area(0.5 * r * 1e3, u[:, 1]))
+    lo, hi = np.interp(sig, SIGMA_TAU, TAU_DOWN), np.interp(sig, SIGMA_TAU, TAU_UP)
+    tau_ism[w] = lo + (hi - lo) * u[:, 2]
+    sig = np.log10(d / _area(0.5 * r * 1e3, u[:, 3]))
+    up, dn = np.interp(sig, SIGMA_ETA, ETA_ISM_UP), np.interp(sig, SIGMA_ETA, ETA_ISM_DOWN)
+    lo, hi = np.minimum(up, dn), np.maximum(up, dn)
+    eta_ism[w] = lo + (hi - lo) * u[:, 4]
+    return tau_bc, eta_bc, tau_ism, eta_ism
+
+
+def _tau(tau_v, eta, wave):
+    """Mentari's compute_tau: tau_V (lambda / 5500 A)^eta, (n, n_wave)."""
+    return np.asarray(tau_v, float)[:, None] * (wave[None, :] / 5500.0) ** np.asarray(eta, float)[:, None]
+
+
+def dimmed(wave, young, old, tau_bc, eta_bc, tau_ism, eta_ism):
+    """The starlight through the dust: the young stars behind their clouds
+    and the ISM, the rest behind the ISM."""
+    t_ism = _tau(tau_ism, eta_ism, wave)
+    return young * np.exp(-(t_ism + _tau(tau_bc, eta_bc, wave))) + old * np.exp(-t_ism)
+
+
+# -- Dust glow --------------------------------------------------------------
+
+def _interp_many(x, xp, fp):
+    """np.interp(x, xp, row) for each row of fp (n, len(xp))."""
+    i = np.clip(np.searchsorted(xp, x, side="right") - 1, 0, len(xp) - 2)
+    t = np.clip((x - xp[i]) / (xp[i + 1] - xp[i]), 0.0, 1.0)
+    return fp[:, i] * (1 - t) + fp[:, i + 1] * t
+
+
+def l_ir(wave, intrinsic, dusty):
+    """Mentari's compute_LIR (L_sun): the light absorbed longward of 912 A."""
+    i0 = np.flatnonzero(wave < 912)[-1]
+    return np.trapezoid((intrinsic - dusty)[:, i0:-1], wave[i0:-1], axis=1)
+
+
+@functools.cache
+def _ir_grids(n_wave):
+    t = tables()
+    dale_wave = np.unique(np.concatenate((t.wave, t.dale_lam)))
+    all_wave = np.unique(np.concatenate((dale_wave[dale_wave < t.sun_lam[0]], t.sun_lam)))
+    return dale_wave, all_wave
+
+
+def infrared(wave, intrinsic, dusty, dust):
+    """Mentari's combine_Dale_SUNRISE: the dusty light with the absorbed
+    light re-emitted, on Mentari's UV to far-infrared grid:
+    (all_wave, spectra (n, len(all_wave)), L_IR)."""
+    t = tables()
+    dale_wave, all_wave = _ir_grids(len(wave))
+    lir = l_ir(wave, intrinsic, dusty)
+    # add_IR_Dale: the template the Marcillac et al. (2006) relation picks,
+    # scaled to L_IR.
+    dale = t.dale_llambda
+    with np.errstate(divide="ignore", invalid="ignore"):
+        idx = np.argmin(np.abs(t.log_fnu[None, :] - (0.128 * np.log10(lir) - 1.611)[:, None]), axis=1)
+        ir = dale[idx] * (lir / np.trapezoid(dale, t.dale_lam, axis=1)[idx])[:, None]
+    uvir = np.zeros((len(lir), len(dale_wave)))
+    wa = dale_wave <= wave[-1]
+    uvir[:, wa] += _interp_many(dale_wave[wa], wave, dusty)
+    we = dale_wave >= t.dale_lam[0]
+    uvir[:, we] += _interp_many(dale_wave[we], t.dale_lam, ir)
+    # find_template_SUNRISE: the template nearest in (L_IR, M_dust), else
+    # nearest in L_IR / M_dust, else none.
+    dust = np.asarray(dust, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        lg = np.where(dust > 0, np.log10(lir), 0.0)
+        md = np.where(dust > 0, np.log10(np.where(dust > 0, dust, 1.0)), 0.0)
+        dist = np.nan_to_num(np.hypot(t.sun_lir[None] - lg[:, None], t.sun_md[None] - md[:, None]), nan=np.inf)
+        ratio = np.nan_to_num(np.abs((lg - md)[:, None] - (t.sun_lir - t.sun_md)[None]), nan=np.inf)
+    near, by_ratio = dist.argmin(1), ratio.argmin(1)
+    rows = np.arange(len(lir))
+    close = dist[rows, near] < 0.5
+    pick = np.where(close, near, by_ratio)
+    use = close | (ratio[rows, by_ratio] < 0.5)
+    with np.errstate(over="ignore", invalid="ignore"):
+        far = t.sun_sed[pick] * np.where(use, 10.0**lg, 0.0)[:, None] / t.sun_lam[None, :]
+    out = np.zeros((len(lir), len(all_wave)))
+    wa = all_wave <= t.sun_lam[0]
+    out[:, wa] = _interp_many(all_wave[wa], dale_wave, uvir)
+    wb = all_wave > t.sun_lam[0]
+    out[:, wb] += _interp_many(all_wave[wb], t.sun_lam, far)
+    return all_wave, out, lir
+
+
+# -- Magnitudes ---------------------------------------------------------------
+
+def _trapz_weights(x):
+    w = np.zeros_like(x)
+    w[1:-1] = (x[2:] - x[:-2]) / 2
+    w[0], w[-1] = (x[1] - x[0]) / 2, (x[-1] - x[-2]) / 2
+    return w
+
+
+def ab_mags(wave, spec, band, z, h, om, ol):
+    """Mentari's compute_individual_mab for spectra (n, n_wave; L_sun / A):
+    absolute (10 pc) at z = 0, else apparent at redshift z."""
+    fw, fr = tables().filters[band]
+    fr = fr.copy()
+    fr[0] = fr[-1] = 0.0
+    if z > 0:
+        w = wave * (1 + z)
+        d_cm = luminosity_distance_pc(z, h, om, ol) * PC_CM
+    else:
+        w = wave
+        d_cm = 10 * PC_CM
+    scale = L_SUN / (4 * np.pi * d_cm**2) / (1 + z)
+    tr = np.interp(w, fw, fr)
+    with np.errstate(**QUIET):
+        fnu = (spec @ (tr * w * _trapz_weights(w))) * scale / np.trapezoid(tr / w, w) / C_ANG
+        m = -2.5 * np.log10(fnu) - 48.6
+    return np.where(np.isfinite(m), m, np.nan)
+
+
+# -- One snapshot -------------------------------------------------------------
+
+def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0):
+    """The light of galaxies at a snapshot, from SFH bins of mass formed and
+    their metals (Msun, (n, >= snap + 1)), and with dust = (ColdDust,
+    ColdGas (Msun), DiskRadius (Mpc), GalaxyIndex) Mentari's dust.  A dict
+    of (n,) arrays; NaN where there is no light."""
+    n = len(sfh)
+    lookback, mass, metal = histories(sfh, mh, a_list, snap, h, om, ol)
+    out = {k: np.full(n, np.nan) for b in bands for k in (f"Mag_{b}", f"MagNoDust_{b}")}
+    if level >= 1:
+        out.update({k: np.full(n, np.nan) for b in bands for k in (f"MagApp_{b}", f"MagAppNoDust_{b}")})
+    for k in ("LIR", "TauV_ISM", "TauV_BC", "EtaISM"):
+        out[k] = np.zeros(n)
+    wave_bc = tables().wave
+    lit = np.flatnonzero(mass[:, -1] > 0)
+    for start in range(0, len(lit), CHUNK):
+        rows = lit[start:start + CHUNK]
+        young, old = stellar(lookback, mass[rows], metal[rows])
+        intrinsic = young + old
+        if dust is not None:
+            d = [np.asarray(x)[rows] for x in dust]
+            tb, eb, ti, ei = attenuation(*d)
+            wave, spec, lir = infrared(wave_bc, intrinsic, dimmed(wave_bc, young, old, tb, eb, ti, ei), d[0])
+            out["LIR"][rows], out["TauV_ISM"][rows], out["TauV_BC"][rows], out["EtaISM"][rows] = lir, ti, tb, ei
+        else:
+            wave, spec = wave_bc, intrinsic
+        for b in bands:
+            out[f"Mag_{b}"][rows] = ab_mags(wave, spec, b, 0.0, h, om, ol)
+            out[f"MagNoDust_{b}"][rows] = ab_mags(wave_bc, intrinsic, b, 0.0, h, om, ol)
+            if level >= 1 and z > 0:
+                out[f"MagApp_{b}"][rows] = ab_mags(wave, spec, b, z, h, om, ol)
+                out[f"MagAppNoDust_{b}"][rows] = ab_mags(wave_bc, intrinsic, b, z, h, om, ol)
+        if level >= 2:
+            if "Spectrum" not in out:
+                out["Wavelength"] = wave
+                out["Spectrum"] = np.zeros((n, len(wave)), np.float32)
+            out["Spectrum"][rows] = spec
+    if level >= 2 and "Spectrum" not in out:
+        out["Wavelength"] = tables().wave if dust is None else _ir_grids(len(wave_bc))[1]
+        out["Spectrum"] = np.zeros((n, len(out["Wavelength"])), np.float32)
+    return out
+
+
+# -- A model file -------------------------------------------------------------
+
+UNITS = {"LIR": "L_sun", "TauV_ISM": "-", "TauV_BC": "-", "EtaISM": "-",
+         "Spectrum": "L_sun / A (rest frame)", "Wavelength": "A (rest frame)"}
+DESCRIPTIONS = {
+    "Mag": "Absolute AB magnitude (10 pc, rest frame), through the dust with its emission",
+    "MagNoDust": "Absolute AB magnitude (10 pc, rest frame), the stars alone",
+    "MagApp": "Apparent AB magnitude at the snapshot's redshift, through the dust with its emission",
+    "MagAppNoDust": "Apparent AB magnitude at the snapshot's redshift, the stars alone",
+    "LIR": "Infrared luminosity: the starlight the dust absorbed (Mentari's compute_LIR)",
+    "TauV_ISM": "V-band optical depth of the diffuse ISM",
+    "TauV_BC": "V-band optical depth of the birth clouds (stars younger than 10 Myr)",
+    "EtaISM": "Slope of the diffuse ISM's attenuation curve, tau ~ lambda^eta",
+    "Spectrum": "Rest-frame spectrum through the dust with its emission",
+    "Wavelength": "Wavelengths of Spectrum",
+    "GalaxyIndex": "As in the model file, row for row",
+}
+
+
+def _snap_list(path, given):
+    """The run's scale factors: --alist, else FileWithSnapList as written
+    (relative to here, then to the SAGE26 folder)."""
+    for p in ([Path(given)] if given else []):
+        if p.is_file():
+            return np.loadtxt(p)
+    with h5py.File(path, "r") as f:
+        rec = f["Header/Simulation"].attrs["FileWithSnapList"]
+    rec = Path(rec.decode() if isinstance(rec, bytes) else str(rec))
+    for p in (rec, ROOT.parent / rec):
+        if p.is_file():
+            return np.loadtxt(p)
+    raise FileNotFoundError(f"snapshot list {rec} not found; pass --alist")
+
+
+def out_path(path):
+    """model_3.hdf5 -> model_sed_3.hdf5 (model.hdf5 -> model_sed.hdf5)."""
+    stem, _, rank = path.stem.rpartition("_")
+    name = f"{stem}_sed_{rank}" if stem and rank.isdigit() else f"{path.stem}_sed"
+    return path.with_name(name + path.suffix)
+
+
+def _write(group, name, data, compress):
+    """A dataset, gzip + shuffle compressed when asked (spectra always)."""
+    pack = (compress or name == "Spectrum") and np.size(data) > 0
+    kw = dict(compression="gzip", compression_opts=GZIP_LEVEL, shuffle=True) if pack else {}
+    return group.create_dataset(name, data=data, **kw)
+
+
+def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False):
+    """Write the light of every galaxy in a SAGE26 model file to a new file
+    beside it, gzip compressed with compress (CompressOutputOn); returns its
+    path."""
+    path = Path(path)
+    out = Path(out) if out else out_path(path)
+    a_list = _snap_list(path, alist)
+    bad = [b for b in bands if b not in tables().filters]
+    if bad:
+        raise ValueError(f"unknown bands {bad}; see the filters in {TABLES}")
+    with h5py.File(path, "r") as f, h5py.File(out, "w") as o:
+        sim, run = f["Header/Simulation"].attrs, f["Header/Runtime"].attrs
+        h, om, ol = float(sim["hubble_h"]), float(sim["omega_matter"]), float(sim["omega_lambda"])
+        recycle = float(run["RecycleFraction"])
+        mfac = 1e10 / h
+        hd = o.create_group("Header")
+        hd.attrs.update({
+            "Description": "Galaxy light by Mentari's method (Triani et al. 2020, 2023); see sed/mentari_sed.py",
+            "ModelFile": path.name, "MentariOutput": level, "Bands": ",".join(bands),
+            "RecycleFraction": recycle, "hubble_h": h, "omega_matter": om, "omega_lambda": ol,
+            "Compressed": int(compress),
+            "DustFrom": "ColdDust" if any("ColdDust" in f[s] for s in f if s.startswith("Snap_")) else "none",
+        })
+        with h5py.File(TABLES, "r") as t:
+            hd.attrs["MentariCommit"] = t.attrs["MentariCommit"]
+        for name in sorted((s for s in f if s.startswith("Snap_")), key=lambda s: int(s[5:])):
+            g, snap = f[name], int(name[5:])
+            for need in ("SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge"):
+                if need not in g:
+                    raise KeyError(f"{path}:{name} has no {need}; needs SaveFullSFH = 1 and SaveFullMH = 1")
+            sfh = (g["SFHMassDisk"][:].astype(float) + g["SFHMassBulge"][:]) * mfac / (1 - recycle)
+            mh = (g["MHMetalsDisk"][:].astype(float) + g["MHMetalsBulge"][:]) * mfac / (1 - recycle)
+            dust = None
+            if "ColdDust" in g:
+                dust = (g["ColdDust"][:] * mfac, g["ColdGas"][:] * mfac,
+                        g["DiskRadius"][:].astype(float) / h, g["GalaxyIndex"][:])
+            z = float(g.attrs["redshift"])
+            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level)
+            og = o.create_group(name)
+            og.attrs.update(redshift=z, num_gals=len(sfh))
+            _write(og, "GalaxyIndex", g["GalaxyIndex"][:], compress)
+            for k, v in res.items():
+                ds = _write(og, k, np.asarray(v, np.float32) if k != "Wavelength" else v, compress)
+                kind = k.split("_")[0] if k.startswith("Mag") else k
+                ds.attrs["Units"] = UNITS.get(k, "AB mag")
+                ds.attrs["Description"] = DESCRIPTIONS[kind]
+            og["GalaxyIndex"].attrs["Description"] = DESCRIPTIONS["GalaxyIndex"]
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="SAGE26 SED post-processing by Mentari's method")
+    ap.add_argument("model", nargs="*", type=Path, help="SAGE26 HDF5 model file(s), e.g. model_0.hdf5")
+    ap.add_argument("--check", action="store_true",
+                    help="only check the tables and bands (SAGE26 runs this before a run starts)")
+    ap.add_argument("--level", type=int, default=0, choices=(0, 1, 2),
+                    help="0: absolute mags, L_IR, dust; 1: also apparent mags; 2: also spectra")
+    ap.add_argument("--bands", default=",".join(DEFAULT_BANDS), help="comma-separated filter names")
+    ap.add_argument("--alist", help="the run's snapshot scale-factor list")
+    ap.add_argument("--compress", action="store_true", help="gzip + shuffle every dataset (CompressOutputOn)")
+    args = ap.parse_args(argv)
+    bands = tuple(b.strip() for b in args.bands.split(",") if b.strip())
+    bad = [b for b in bands if b not in tables().filters]
+    if bad or not bands:
+        print(f"Mentari SED: unknown bands {bad}; the filters are the groups of {TABLES}",
+              file=sys.stderr)
+        return 1
+    if args.check:
+        return 0
+    for m in args.model:
+        print(f"Mentari SED: {m} -> {process_file(m, args.level, bands, args.alist, compress=args.compress)}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

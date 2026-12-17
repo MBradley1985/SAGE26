@@ -39,6 +39,7 @@ of halo properties. Test trees for the
 | Concentration | `ConcentrationOn` | Ishiyama+21 lookup table, Vmax/Vvir, Vmax/Vvir with subhalo infall freeze, Dutton & Macciò (2014) |
 | Radially resolved discs in 30 specific-angular-momentum annuli, gas and stellar spins | `DarkSAGEMode` | Stevens, Croton & Mutch (2016); Stevens et al. (2024) |
 | Dust: delayed AGB/SNII production, grain growth, SN destruction, sputtering | `DustySAGEMode` | Triani et al. (2020) |
+| Galaxy light: magnitudes, dust attenuation and emission, spectra, written after the run | `MentariSEDOn` | Triani, Croton & Sinha (2020); Triani et al. (2023) |
 | ConsistentTrees, Genesis, Gadget-4, Mimic L-Halo tree readers | `TreeType` | — |
 | HDF5 output + libsage.so for Python/PSO | `OutputFormat` | — |
 
@@ -84,6 +85,7 @@ outputs: [`docs/outputs.md`](docs/outputs.md).
 | [GSL](https://www.gnu.org/software/gsl/) | Yes | required for tests |
 | [HDF5](https://www.hdfgroup.org/) | Optional | HDF5 tree reading and output |
 | MPI | Optional | parallel execution |
+| Python 3 with numpy, h5py, scipy | Optional | `MentariSEDOn` (and the plotting scripts); `pip install -r requirements.txt` |
 
 ### Build
 
@@ -262,6 +264,26 @@ Follows Dusty-SAGE (Triani et al. 2020), with its known source bugs fixed (liste
 
 Grain growth needs H2, so it is off with `SFprescription` 0 or 2. With `DarkSAGEMode`
 on, the dust is carried by the annuli (`DiscDust`).
+
+### Galaxy light (`MentariSEDOn`)
+
+With `MentariSEDOn 1`, each task turns its galaxies' star-formation and metal
+histories into light when the run ends, by the method of Mentari (Triani, Croton &
+Sinha 2020; Triani et al. 2023): Bruzual & Charlot (2003) stars, Charlot & Fall (2000)
+dust from `ColdDust` (Lagos et al. 2019; Trayford et al. 2020), and its infrared
+emission (Dale et al. 2014; Safarzadeh et al. 2016). The magnitudes go to a new file
+beside each model file, `<FileNameGalaxies>_sed_<task>.hdf5`, for lightcone tools to
+pick up.
+
+| Parameter | Values | Effect |
+|-----------|--------|--------|
+| `MentariSEDOn` | 0/1 | Write the SED files (needs HDF5 output; writes the SFH and metal-history bins itself) |
+| `MentariOutput` | 0-2 | 0: absolute AB magnitudes with and without dust, `LIR`, dust depths; 1: also apparent magnitudes at each snapshot's redshift; 2: also rest-frame spectra |
+| `MentariBands` | string | Comma-separated filter names (default: GALEX, SDSS, 2MASS, WISE, PACS, SPIRE) |
+
+It runs in the first `python3` on the `PATH` with numpy, h5py and scipy, checked before
+any trees are read. Dust needs `DustySAGEMode` on. Details, and the corrections made to
+Mentari's code, are in [`docs/outputs.md`](docs/outputs.md).
 
 ### Mergers and ICS tracking
 
