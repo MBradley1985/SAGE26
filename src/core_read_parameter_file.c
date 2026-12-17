@@ -574,7 +574,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"SaveFullMH",             run_params->SaveFullMH,             0, 1},
             {"SaveFullICS",            run_params->SaveFullICS,            0, 1},
             {"CompressOutputOn",       run_params->CompressOutputOn,       0, 1},
-            {"MentariSEDOn",           run_params->MentariSEDOn,           0, 1},
+            {"MentariSEDOn",           run_params->MentariSEDOn,           0, 2},
             {"MentariOutput",          run_params->MentariOutput,          0, 2},
             {"RamPressureStrippingOn", run_params->RamPressureStrippingOn, 0, 1},
             {"UseM200c",               run_params->UseM200c,               0, 1},

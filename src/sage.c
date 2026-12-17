@@ -328,16 +328,18 @@ int32_t finalize_sage(void *params)
 // Local Functions //
 
 /*
- * mentari_options -- the options both Mentari calls share: the output level,
+ * mentari_options -- the options both Mentari calls share: the method
+ * (MentariSEDOn 1 or 2), the output level,
  * compression with CompressOutputOn, and, when set, the bands.
  */
 static void mentari_options(const struct params *run_params, char *buf, const size_t len)
 {
     const char *compress = run_params->CompressOutputOn ? " --compress" : "";
     if(run_params->MentariBands[0] != '\0') {
-        snprintf(buf, len, " --level %d%s --bands %s", run_params->MentariOutput, compress, run_params->MentariBands);
+        snprintf(buf, len, " --method %d --level %d%s --bands %s", run_params->MentariSEDOn, run_params->MentariOutput,
+                 compress, run_params->MentariBands);
     } else {
-        snprintf(buf, len, " --level %d%s", run_params->MentariOutput, compress);
+        snprintf(buf, len, " --method %d --level %d%s", run_params->MentariSEDOn, run_params->MentariOutput, compress);
     }
 }
 

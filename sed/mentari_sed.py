@@ -40,6 +40,16 @@ Where SAGE26 departs from Mentari's code:
   - The tables are packed once by make_mentari_tables.py (float32 BC03;
     the GALEX NUV, WFC3IR F110W and WFPC2 F300W filter rows corrected).
 
+Method 2 (MentariSEDOn = 2) changes one thing: the diffuse ISM's dust surface
+density is computed as Trayford et al. (2020, eq. 4) define it for the tau and eta
+relations Mentari takes from them, the dust within the stellar half-mass radius
+R_e over 2 pi R_e^2 (R_e = 1.68 R_d for an exponential disc, holding half its
+dust), seen at Mentari's random inclination.  Mentari puts all the dust within
+0.5 R_d (Triani et al. 2023), ~20 times Trayford's surface density.  Method 2
+also re-emits the absorbed light as a Dale et al. (2014) template over the whole
+infrared (Mentari's add_IR_Dale, its model 2), where method 1 switches to a
+Safarzadeh et al. (2016) template beyond 30 micron (its model 1).
+
 Run: python sed/mentari_sed.py output/millennium/model_0.hdf5
      [--level 0|1|2] [--bands Sdss_r,TwoMass_Ks] [--alist file]
 
@@ -100,6 +110,14 @@ ETA_ISM_DOWN = np.array([-2.12, -1.96, -1.71, -1.64, -1.5, -1.32, -1.16, -0.99,
 ETA_ISM_UP = np.array([-1.08, -1.049, -1.016, -0.96, -0.91, -0.803, -0.696,
                        -0.58, -0.508, -0.41, -0.37, -0.327, -0.237, -0.172,
                        -0.196])  # Mentari has 0.91 ... 0.196: lost minus signs
+
+# Where the diffuse ISM's dust sits: Mentari spreads all of it within 0.5 R_d (Triani et al. 2023,
+# r_0.5,dust = 0.16 x 3 R_d); method 2 takes Trayford et al.'s (2020) surface density, the dust
+# within the stellar half-mass radius R_e, which for an exponential disc is 1.68 R_d and holds
+# half of it.
+R_DUST_MENTARI = 0.5
+R_E_OVER_R_D = 1.68
+DUST_INSIDE_RE = 0.5
 
 # Each galaxy's draws, in Mentari's order: the birth clouds' inclination,
 # the ISM's inclination (for its depth), the depth, the inclination again
@@ -243,10 +261,11 @@ def _area(rad, u):
     return 2 * np.pi * rad * (np.sin(u * np.pi / 2) * (rad - edge) + edge)
 
 
-def attenuation(dust, gas, radius_mpc, keys):
+def attenuation(dust, gas, radius_mpc, keys, method=1):
     """Mentari's compute_attenuation_parameters, prescription 0:
     (tau_BC, eta_BC, tau_ISM, eta_ISM) of each galaxy, from its cold dust
-    and gas (Msun) and disc scale radius (Mpc).  No dust, no attenuation."""
+    and gas (Msun) and disc scale radius (Mpc).  No dust, no attenuation.
+    method 2: the ISM's dust surface density as Trayford et al. (2020) define it."""
     dust, gas, rad = (np.asarray(x, float) for x in (dust, gas, radius_mpc))
     n = len(dust)
     tau_bc, tau_ism, eta_ism = np.zeros(n), np.zeros(n), np.zeros(n)
@@ -260,10 +279,11 @@ def attenuation(dust, gas, radius_mpc, keys):
     sigma_gas = np.maximum(g / _area(0.5 * r * 1e6, u[:, 0]), SIGMA_MW)
     tau_bc[w] = (d / g) * sigma_gas / (FDUST_MW * Z_SUN * SIGMA_MW)
     # Diffuse ISM (kpc): depth and slope drawn within Trayford's ranges.
-    sig = np.log10(d / _area(0.5 * r * 1e3, u[:, 1]))
+    r_ism, d_ism = (R_E_OVER_R_D * r, DUST_INSIDE_RE * d) if method == 2 else (R_DUST_MENTARI * r, d)
+    sig = np.log10(d_ism / _area(r_ism * 1e3, u[:, 1]))
     lo, hi = np.interp(sig, SIGMA_TAU, TAU_DOWN), np.interp(sig, SIGMA_TAU, TAU_UP)
     tau_ism[w] = lo + (hi - lo) * u[:, 2]
-    sig = np.log10(d / _area(0.5 * r * 1e3, u[:, 3]))
+    sig = np.log10(d_ism / _area(r_ism * 1e3, u[:, 3]))
     up, dn = np.interp(sig, SIGMA_ETA, ETA_ISM_UP), np.interp(sig, SIGMA_ETA, ETA_ISM_DOWN)
     lo, hi = np.minimum(up, dn), np.maximum(up, dn)
     eta_ism[w] = lo + (hi - lo) * u[:, 4]
@@ -305,12 +325,13 @@ def _ir_grids(n_wave):
     return dale_wave, all_wave
 
 
-def infrared(wave, intrinsic, dusty, dust):
-    """Mentari's combine_Dale_SUNRISE: the dusty light with the absorbed
-    light re-emitted, on Mentari's UV to far-infrared grid:
-    (all_wave, spectra (n, len(all_wave)), L_IR)."""
+def infrared_dale(wave, intrinsic, dusty):
+    """Mentari's add_IR_Dale (its model 2; method 2 here): the dusty light with
+    the absorbed light re-emitted as the Dale et al. (2014) template the
+    Marcillac et al. (2006) relation picks, scaled to L_IR, over the whole
+    infrared: (dale_wave, spectra (n, len(dale_wave)), L_IR)."""
     t = tables()
-    dale_wave, all_wave = _ir_grids(len(wave))
+    dale_wave, _ = _ir_grids(len(wave))
     lir = l_ir(wave, intrinsic, dusty)
     # add_IR_Dale: the template the Marcillac et al. (2006) relation picks,
     # scaled to L_IR.
@@ -323,6 +344,16 @@ def infrared(wave, intrinsic, dusty, dust):
     uvir[:, wa] += _interp_many(dale_wave[wa], wave, dusty)
     we = dale_wave >= t.dale_lam[0]
     uvir[:, we] += _interp_many(dale_wave[we], t.dale_lam, ir)
+    return dale_wave, uvir, lir
+
+
+def infrared(wave, intrinsic, dusty, dust):
+    """Mentari's combine_Dale_SUNRISE (its model 1; method 1 here): the Dale
+    light below 30 micron, a Safarzadeh et al. (2016) template beyond, on
+    Mentari's UV to far-infrared grid: (all_wave, spectra (n, len(all_wave)), L_IR)."""
+    t = tables()
+    dale_wave, all_wave = _ir_grids(len(wave))
+    _, uvir, lir = infrared_dale(wave, intrinsic, dusty)
     # find_template_SUNRISE: the template nearest in (L_IR, M_dust), else
     # nearest in L_IR / M_dust, else none.
     dust = np.asarray(dust, float)
@@ -377,7 +408,7 @@ def ab_mags(wave, spec, band, z, h, om, ol):
 
 # -- One snapshot -------------------------------------------------------------
 
-def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0, tick=None):
+def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0, tick=None, method=1):
     """The light of galaxies at a snapshot, from SFH bins of mass formed and
     their metals (Msun, (n, >= snap + 1)), and with dust = (ColdDust,
     ColdGas (Msun), DiskRadius (Mpc), GalaxyIndex) Mentari's dust.  A dict
@@ -400,8 +431,12 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
         intrinsic = young + old
         if dust is not None:
             d = [np.asarray(x)[rows] for x in dust]
-            tb, eb, ti, ei = attenuation(*d)
-            wave, spec, lir = infrared(wave_bc, intrinsic, dimmed(wave_bc, young, old, tb, eb, ti, ei), d[0])
+            tb, eb, ti, ei = attenuation(*d, method=method)
+            seen = dimmed(wave_bc, young, old, tb, eb, ti, ei)
+            if method == 2:
+                wave, spec, lir = infrared_dale(wave_bc, intrinsic, seen)
+            else:
+                wave, spec, lir = infrared(wave_bc, intrinsic, seen, d[0])
             out["LIR"][rows], out["TauV_ISM"][rows], out["TauV_BC"][rows], out["EtaISM"][rows] = lir, ti, tb, ei
         else:
             wave, spec = wave_bc, intrinsic
@@ -420,7 +455,7 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
         if tick is not None:
             tick(len(rows))
     if level >= 2 and "Spectrum" not in out:
-        out.update(_empty_spectra(n, wave_bc if dust is None else _ir_grids(len(wave_bc))[1]))
+        out.update(_empty_spectra(n, wave_bc if dust is None else _ir_grids(len(wave_bc))[0 if method == 2 else 1]))
     return out
 
 
@@ -523,7 +558,7 @@ class Progress:
         print(("\r" + line) if self.tty else line, end="" if self.tty and pct < 100 else "\n", flush=True)
 
 
-def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False, progress=False):
+def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False, progress=False, method=1):
     """Write the light of every galaxy in a SAGE26 model file to a new file
     beside it, gzip compressed with compress (CompressOutputOn); returns its
     path.  Prints a line as it starts and ends, and with progress a bar."""
@@ -541,7 +576,7 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
         hd = o.create_group("Header")
         hd.attrs.update({
             "Description": "Galaxy light by Mentari's method (Triani et al. 2020, 2023); see sed/mentari_sed.py",
-            "ModelFile": path.name, "MentariOutput": level, "Bands": ",".join(bands),
+            "ModelFile": path.name, "MentariSEDOn": method, "MentariOutput": level, "Bands": ",".join(bands),
             "RecycleFraction": recycle, "hubble_h": h, "omega_matter": om, "omega_lambda": ol,
             "Compressed": int(compress),
             "DustFrom": "ColdDust" if any("ColdDust" in f[s] for s in f if s.startswith("Snap_")) else "none",
@@ -565,7 +600,7 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
                 dust = (g["ColdDust"][:] * mfac, g["ColdGas"][:] * mfac,
                         g["DiskRadius"][:].astype(float) / h, g["GalaxyIndex"][:])
             z = float(g.attrs["redshift"])
-            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level, tick)
+            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level, tick, method)
             og = o.create_group(name)
             og.attrs.update(redshift=z, num_gals=len(sfh))
             _write(og, "GalaxyIndex", g["GalaxyIndex"][:], compress)
@@ -583,6 +618,8 @@ def main(argv=None):
     ap.add_argument("model", nargs="*", type=Path, help="SAGE26 HDF5 model file(s), e.g. model_0.hdf5")
     ap.add_argument("--check", action="store_true",
                     help="only check the tables and bands (SAGE26 runs this before a run starts)")
+    ap.add_argument("--method", type=int, default=1, choices=(1, 2),
+                    help="1: Mentari's method; 2: the ISM's dust surface density as Trayford et al. (2020) define it")
     ap.add_argument("--level", type=int, default=0, choices=(0, 1, 2),
                     help="0: absolute mags, L_IR, dust; 1: also apparent mags; 2: also spectra")
     ap.add_argument("--bands", default=",".join(DEFAULT_BANDS), help="comma-separated filter names")
@@ -600,7 +637,8 @@ def main(argv=None):
         return 0
     for m in args.model:
         start = time.time()
-        out = process_file(m, args.level, bands, args.alist, compress=args.compress, progress=args.progress)
+        out = process_file(m, args.level, bands, args.alist, compress=args.compress, progress=args.progress,
+                           method=args.method)
         print(f"Mentari SED: {out} written in {time.time() - start:.1f} s", flush=True)
     return 0
 
