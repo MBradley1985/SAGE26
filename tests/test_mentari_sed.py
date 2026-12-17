@@ -349,3 +349,27 @@ def test_magnitudes_match_compute_mab(z):
         want = np.array([mtr.compute_mab(w, s, bands, z, **kw) for s in spec])
     got = np.array([ms.ab_mags(w, spec, b, z, H, OM, OL) for b in bands]).T
     np.testing.assert_allclose(got, want, atol=1e-5)
+
+
+# -- The start-up check SAGE26 runs ------------------------------------------
+
+def test_check_accepts_good_bands_and_refuses_unknown_ones(capsys):
+    assert ms.main(["--check", "--bands", "Sdss_r,GALEX_NUV"]) == 0
+    assert ms.main(["--check"]) == 0                      # the default bands
+    assert ms.main(["--check", "--bands", "Sdss_r,NoSuchBand"]) != 0
+    assert "NoSuchBand" in capsys.readouterr().err
+
+
+def test_compressed_sed_file_holds_the_same_values(tmp_path):
+    """--compress (CompressOutputOn): gzip + shuffle, as SAGE26's own output."""
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    plain = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "plain.hdf5")
+    packed = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "packed.hdf5", compress=True)
+    with h5py.File(plain, "r") as a, h5py.File(packed, "r") as b:
+        assert b["Header"].attrs["Compressed"] == 1
+        for snap in ("Snap_63", "Snap_32"):
+            for k in a[snap]:
+                ds = b[snap][k]
+                assert ds.compression == "gzip" and ds.compression_opts == ms.GZIP_LEVEL and ds.shuffle, k
+                np.testing.assert_array_equal(ds[:], a[snap][k][:])

@@ -6,7 +6,9 @@
  * file, memory/timing reports).  The file-private sage_per_forest() handles
  * one forest: loads halos, calls construct_galaxies(), and saves galaxies.
  * The file-private convert_trees_to_lhalo() is a utility path that converts
- * any supported tree format to LHaloTree binary.
+ * any supported tree format to LHaloTree binary.  With MentariSEDOn,
+ * mentari_prepare() finds the Python for the SED post-processing before the
+ * run and mentari_run() has each task write its galaxies' light afterwards.
  *
  * SAGE26 -- released under MIT (see LICENSE).
  */
@@ -46,6 +48,19 @@ static int32_t sage_per_forest(const int64_t forestnr, struct save_info *save_in
                         struct forest_info *forest_info, struct params *run_params);
 /* convert any supported tree format to the lhalo-binary format */
 static int convert_trees_to_lhalo(const int ThisTask, const int NTasks, struct params *run_params, struct forest_info *forest_info);
+/* MentariSEDOn: the SED post-processing (sed/mentari_sed.py) */
+static int32_t mentari_prepare(struct params *run_params);
+static int32_t mentari_run(const struct params *run_params);
+
+/* The post-processing script, in the folder SAGE26 was built in. */
+#define MENTARI_SCRIPT ROOT_DIR "/sed/mentari_sed.py"
+/* Room for a command line: the Python, the script, a model file and the options. */
+#define MENTARI_CMD_LEN (8 * MAX_STRING_LEN)
+/* The first Python on the PATH with the packages the script needs. */
+static const char MENTARI_FIND_PYTHON[] =
+    "for py in $(which -a python3 python 2>/dev/null); do "
+    "\"$py\" -c 'import numpy, h5py, scipy' >/dev/null 2>&1 && { echo \"$py\"; exit 0; }; "
+    "done; exit 1";
 
 
 /*
@@ -73,6 +88,14 @@ int run_sage(const int ThisTask, const int NTasks, const char *param_file, void 
     int32_t status = read_parameter_file(param_file, run_params);
     if(status != EXIT_SUCCESS) {
         return status;
+    }
+
+    /* Before any trees: a missing Python or an unknown band stops the run now, not at its end. */
+    if(run_params->MentariSEDOn) {
+        status = mentari_prepare(run_params);
+        if(status != EXIT_SUCCESS) {
+            return status;
+        }
     }
 
     /* Now start the model */
@@ -292,12 +315,94 @@ int32_t finalize_sage(void *params)
 //     report_sf_clamp_counts();
 // #endif
 
+    /* Each task's model file is closed by now: write its galaxies' light beside it. */
+    if(status == EXIT_SUCCESS && run_params->MentariSEDOn) {
+        status = mentari_run(run_params);
+    }
+
     free(run_params);
 
     return status;
 }
 
 // Local Functions //
+
+/*
+ * mentari_options -- the options both Mentari calls share: the output level,
+ * compression with CompressOutputOn, and, when set, the bands.
+ */
+static void mentari_options(const struct params *run_params, char *buf, const size_t len)
+{
+    const char *compress = run_params->CompressOutputOn ? " --compress" : "";
+    if(run_params->MentariBands[0] != '\0') {
+        snprintf(buf, len, " --level %d%s --bands %s", run_params->MentariOutput, compress, run_params->MentariBands);
+    } else {
+        snprintf(buf, len, " --level %d%s", run_params->MentariOutput, compress);
+    }
+}
+
+
+/*
+ * mentari_prepare -- find the Python for MentariSEDOn and check the script.
+ *
+ * Takes the first python3 or python on the PATH that imports numpy, h5py and
+ * scipy, keeps its path in run_params->MentariPython, then runs the script's
+ * --check, which loads Mentari's tables and refuses unknown bands.  Runs on
+ * every task before the trees are read.  Returns EXIT_SUCCESS or
+ * INVALID_OPTION_IN_PARAMS with the fix on stderr.
+ */
+static int32_t mentari_prepare(struct params *run_params)
+{
+    FILE *pipe = popen(MENTARI_FIND_PYTHON, "r");
+    if(pipe == NULL || fgets(run_params->MentariPython, MAX_STRING_LEN, pipe) == NULL) {
+        run_params->MentariPython[0] = '\0';
+    }
+    if(pipe != NULL) {
+        pclose(pipe);
+    }
+    run_params->MentariPython[strcspn(run_params->MentariPython, "\r\n")] = '\0';
+    if(run_params->MentariPython[0] == '\0') {
+        fprintf(stderr, "Error: MentariSEDOn = 1 needs a Python with numpy, h5py and scipy on the PATH; "
+                        "none was found.  Install them with\n  python3 -m pip install -r %s/requirements.txt\n",
+                ROOT_DIR);
+        return INVALID_OPTION_IN_PARAMS;
+    }
+
+    char options[3 * MAX_STRING_LEN], cmd[MENTARI_CMD_LEN];
+    mentari_options(run_params, options, sizeof(options));
+    snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\" --check%s", run_params->MentariPython, MENTARI_SCRIPT, options);
+    if(system(cmd) != 0) {
+        fprintf(stderr, "Error: MentariSEDOn = 1, but the SED post-processing check failed:\n  %s\n", cmd);
+        return INVALID_OPTION_IN_PARAMS;
+    }
+    if(run_params->ThisTask == 0) {
+        fprintf(stdout, "MentariSEDOn: the SED post-processing will run in %s\n", run_params->MentariPython);
+    }
+    return EXIT_SUCCESS;
+}
+
+
+/*
+ * mentari_run -- write this task's galaxies' light (MentariSEDOn).
+ *
+ * Runs sed/mentari_sed.py on <OutputDir>/<FileNameGalaxies>_<task>.hdf5, which
+ * writes <FileNameGalaxies>_sed_<task>.hdf5 beside it, so the work is shared
+ * out as the run was.  Returns EXIT_SUCCESS or FILE_NOT_FOUND if the script
+ * fails (the model file itself is complete either way).
+ */
+static int32_t mentari_run(const struct params *run_params)
+{
+    char options[3 * MAX_STRING_LEN], cmd[MENTARI_CMD_LEN];
+    mentari_options(run_params, options, sizeof(options));
+    snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\" \"%s/%s_%d.hdf5\" --alist \"%s\"%s",
+             run_params->MentariPython, MENTARI_SCRIPT, run_params->OutputDir, run_params->FileNameGalaxies,
+             run_params->ThisTask, run_params->FileWithSnapList, options);
+    if(system(cmd) != 0) {
+        fprintf(stderr, "Error: the SED post-processing failed on task %d:\n  %s\n", run_params->ThisTask, cmd);
+        return FILE_NOT_FOUND;
+    }
+    return EXIT_SUCCESS;
+}
 
 /*
  * sage_per_forest -- load and process one forest.

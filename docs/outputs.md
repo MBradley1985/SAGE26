@@ -407,6 +407,80 @@ written in the same bins:
 This option roughly doubles the per-galaxy footprint of the output
 file, so leave it off unless you need the full SFH.
 
+## SED post-processing (`MentariSEDOn = 1`)
+
+With `MentariSEDOn = 1`, each task runs `sed/mentari_sed.py` on its own
+`<FileNameGalaxies>_<task>.hdf5` when the run ends and writes
+`<FileNameGalaxies>_sed_<task>.hdf5` beside it: the same `Snap_N` groups, the
+galaxies in the same rows (`GalaxyIndex` is copied to check against).
+Galaxies without stars have `NaN` magnitudes, as do bands a galaxy has no
+light in.
+
+| Dataset | Units | Description |
+|---------|-------|-------------|
+| `Mag_<band>` | AB mag | Absolute magnitude (10 pc, rest frame), through the dust with its emission. |
+| `MagNoDust_<band>` | AB mag | Absolute magnitude of the stars alone. |
+| `MagApp_<band>`, `MagAppNoDust_<band>` | AB mag | Apparent magnitudes at the snapshot's redshift, in the run's cosmology (`MentariOutput >= 1`; `NaN` at z = 0). |
+| `LIR` | L_sun | The starlight the dust absorbed (longward of 912 A), re-emitted in the infrared. |
+| `TauV_ISM`, `TauV_BC` | -- | V-band optical depths of the diffuse ISM and of the birth clouds. |
+| `EtaISM` | -- | Slope of the ISM's attenuation curve, tau ~ lambda^eta. |
+| `Spectrum`, `Wavelength` | L_sun / A, A | Rest-frame spectrum through the dust with its emission (`MentariOutput = 2`). |
+
+`Header` records the bands, `MentariOutput`, the cosmology and
+`RecycleFraction` used, and where the dust came from. With
+`CompressOutputOn = 1` the SED files are gzip + shuffle compressed like the
+model files (the spectra always are).
+
+**How the light is built.** The method is Mentari's (Triani, Croton & Sinha
+2020; Triani et al. 2023), taken from its code:
+
+- *Stars.* Bruzual & Charlot (2003) populations (Chabrier IMF) at the nearest
+  of their six metallicities, from each galaxy's cumulative mass formed and
+  metallicity interpolated onto their 221 ages. The histories are SAGE26's own
+  SFH and metal-history bins (`SaveFullSFH`, `SaveFullMH`, which
+  `MentariSEDOn` writes), turned from the mass that survives recycling back
+  into mass formed (/ (1 - `RecycleFraction`)).
+- *Dust* (`DustySAGEMode >= 1`; none otherwise). Charlot & Fall (2000): stars
+  younger than 10 Myr behind their birth clouds (Lagos et al. 2019) and all
+  stars behind the diffuse ISM, its depth and slope drawn from the ranges of
+  Trayford et al. (2020) for the galaxy's dust surface density (`ColdDust`
+  over half its `DiskRadius`, at a random inclination). Each galaxy's random
+  draws come from its `GalaxyIndex`, so they don't depend on how a run is
+  split between tasks.
+- *Dust emission.* The absorbed light re-emitted as a Dale et al. (2014)
+  template (chosen by the Marcillac et al. 2006 relation) and, beyond 30
+  micron, a Safarzadeh et al. (2016) template for the galaxy's L_IR and dust
+  mass.
+- *Magnitudes.* Photon-counting AB magnitudes through Mentari's filter curves.
+
+**Where SAGE26 departs from Mentari's code**, each a correction:
+the run's own ages and cosmology (Mentari assumes 13.6098 Gyr and counts ages
+from z = 0); stars formed before the first snapshot are kept; apparent
+magnitudes include the 1/(1 + z) of the redshifted flux; the upper range of
+the ISM slope has its minus signs (Mentari's has 0.91 for -0.91, so a third
+of galaxies had dust that reddened backwards); the Dale templates, which are
+lambda L_lambda, are divided by lambda before use (as Mentari already does for
+the Safarzadeh ones; it gives star-forming galaxies the observed
+L_IR / nu L_nu(8 micron) ~ 5 of Elbaz et al. 2011, where Mentari's gives
+20-55); and the GALEX NUV, WFC3 F110W and WFPC2 F300W filters are taken from
+their own rows of Mentari's filter file.
+
+**Mini-Millennium, z = 0** (`DustySAGEMode 1`): the g, r, i, z and K
+luminosity functions follow GAMA (Driver et al. 2012), and the 250 micron one
+H-ATLAS (Dye et al. 2010). The UV is dimmed too much: at 10^10 Msun the median
+A_FUV is ~3 mag, where ~1-2 is observed, most of it in the diffuse ISM, as
+SAGE26's dust-to-gas ratios are high. `MagNoDust_*` gives the stars alone.
+
+**The tables.** `sed/data/mentari_tables.hdf5` (29 MB) holds Mentari's tables
+(BC03, every filter curve, the Dale and Safarzadeh templates), packed once from
+a copy of Mentari by `sed/make_mentari_tables.py`.
+
+**By hand**, e.g. on an older run (it needs `SFHMass*` and `MHMetals*`):
+
+```bash
+python sed/mentari_sed.py output/millennium/model_0.hdf5 --level 1 --bands Sdss_r,TwoMass_Ks
+```
+
 ## Binary vs HDF5 name differences
 
 A handful of fields use different names between the two writers.

@@ -110,6 +110,10 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->SaveFullMH                 = 0;
     run_params->SaveFullICS                = 0;
     run_params->CompressOutputOn           = 0;
+    run_params->MentariSEDOn               = 0;
+    run_params->MentariOutput              = 0;
+    run_params->MentariBands[0]            = '\0'; /* empty: the default bands of sed/mentari_sed.py */
+    run_params->MentariPython[0]           = '\0';
     run_params->RamPressureStrippingOn     = 1;
     run_params->UseM200c                   = 0;   /* tree's own halo mass */
     run_params->StarburstColdGasOn         = 1;
@@ -199,6 +203,9 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("SaveFullMH",            &(run_params->SaveFullMH),           INT, 0);
     REG("SaveFullICS",           &(run_params->SaveFullICS),          INT, 0);
     REG("CompressOutputOn",      &(run_params->CompressOutputOn),     INT, 0);
+    REG("MentariSEDOn",          &(run_params->MentariSEDOn),         INT, 0);
+    REG("MentariOutput",         &(run_params->MentariOutput),        INT, 0);
+    REG("MentariBands",          run_params->MentariBands,            STRING, 0);
     REG("RamPressureStrippingOn", &(run_params->RamPressureStrippingOn), INT, 0);
     REG("UseM200c",              &(run_params->UseM200c),             INT, 0);
     REG("StarburstColdGasOn",    &(run_params->StarburstColdGasOn),   INT, 0);
@@ -565,6 +572,8 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"SaveFullMH",             run_params->SaveFullMH,             0, 1},
             {"SaveFullICS",            run_params->SaveFullICS,            0, 1},
             {"CompressOutputOn",       run_params->CompressOutputOn,       0, 1},
+            {"MentariSEDOn",           run_params->MentariSEDOn,           0, 1},
+            {"MentariOutput",          run_params->MentariOutput,          0, 2},
             {"RamPressureStrippingOn", run_params->RamPressureStrippingOn, 0, 1},
             {"UseM200c",               run_params->UseM200c,               0, 1},
             {"StarburstColdGasOn",     run_params->StarburstColdGasOn,     0, 1},
@@ -590,6 +599,29 @@ int read_parameter_file(const char *fname, struct params *run_params)
     if(!(run_params->DustGrowthMaxDtoZ > 0.0 && run_params->DustGrowthMaxDtoZ <= 1.0)) {
         fprintf(stderr, "Error: DustGrowthMaxDtoZ = %g is not valid; it must be in (0, 1].\n", run_params->DustGrowthMaxDtoZ);
         ABORT(EXIT_FAILURE);
+    }
+
+    /* Mentari builds each galaxy's light from its star-formation and metal histories.  Every
+       galaxy carries them; MentariSEDOn writes them (SaveFullSFH, SaveFullMH) so the
+       post-processing can read them, which only the HDF5 output can.  The band list goes on a
+       shell command line, so only filter-name characters are allowed in it. */
+    if(run_params->MentariSEDOn) {
+        if(run_params->OutputFormat != sage_hdf5) {
+            fprintf(stderr, "Error: MentariSEDOn = 1 needs OutputFormat sage_hdf5.\n");
+            ABORT(EXIT_FAILURE);
+        }
+        if((!run_params->SaveFullSFH || !run_params->SaveFullMH) && run_params->ThisTask == 0) {
+            fprintf(stdout, "MentariSEDOn: writing the SFH and metal-history bins (SaveFullSFH, SaveFullMH) "
+                            "for the SED post-processing.\n");
+        }
+        run_params->SaveFullSFH = 1;
+        run_params->SaveFullMH = 1;
+        if(strspn(run_params->MentariBands, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_,")
+           != strlen(run_params->MentariBands)) {
+            fprintf(stderr, "Error: MentariBands = '%s' must be filter names separated by commas, without spaces.\n",
+                    run_params->MentariBands);
+            ABORT(EXIT_FAILURE);
+        }
     }
 
     /* The metal histories only give a metallicity when divided by the SFH mass bins. */

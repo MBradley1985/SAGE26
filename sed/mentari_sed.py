@@ -65,6 +65,11 @@ C_ANG = 2.9979e18      # A/s, Mentari's
 PC_CM = 3.0856e18      # cm, Mentari's
 GYR_H = 9.7779222      # Gyr: 1/H0 for H0 = 100 km/s/Mpc
 CHUNK = 1000           # galaxies at a time: bounds the (n, 7000) spectra
+# Apple's BLAS raises divide/overflow/invalid flags in matrix products of
+# finite numbers whose results are finite (and equal einsum's); the products
+# below are done without those warnings.
+QUIET = dict(divide="ignore", over="ignore", invalid="ignore")
+GZIP_LEVEL = 4         # as SAGE26's own output with CompressOutputOn
 
 DEFAULT_BANDS = (
     "GALEX_FUV", "GALEX_NUV",
@@ -169,7 +174,8 @@ def histories(sfh, mh, a_list, snap, h, om, ol):
 def _interp_rows(x, xp, fp):
     """np.interp(x, xp, row) for every row of fp (n, len(xp))."""
     a = np.array([np.interp(x, xp, e) for e in np.eye(len(xp))])
-    return fp @ a
+    with np.errstate(**QUIET):
+        return fp @ a
 
 
 def metal_bins(z, half):
@@ -204,8 +210,9 @@ def stellar(lookback, mass, metal):
     for j in range(t.lum.shape[0]):
         w = np.where(zb == j, dm, 0.0)
         if w.any():
-            out[0] += w[:, young] @ t.lum[j][:-1][young]
-            out[1] += w[:, ~young] @ t.lum[j][:-1][~young]
+            with np.errstate(**QUIET):
+                out[0] += w[:, young] @ t.lum[j][:-1][young]
+                out[1] += w[:, ~young] @ t.lum[j][:-1][~young]
     return out[0], out[1]
 
 
@@ -359,7 +366,7 @@ def ab_mags(wave, spec, band, z, h, om, ol):
         d_cm = 10 * PC_CM
     scale = L_SUN / (4 * np.pi * d_cm**2) / (1 + z)
     tr = np.interp(w, fw, fr)
-    with np.errstate(divide="ignore", invalid="ignore"):
+    with np.errstate(**QUIET):
         fnu = (spec @ (tr * w * _trapz_weights(w))) * scale / np.trapezoid(tr / w, w) / C_ANG
         m = -2.5 * np.log10(fnu) - 48.6
     return np.where(np.isfinite(m), m, np.nan)
@@ -450,9 +457,17 @@ def out_path(path):
     return path.with_name(name + path.suffix)
 
 
-def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None):
+def _write(group, name, data, compress):
+    """A dataset, gzip + shuffle compressed when asked (spectra always)."""
+    pack = (compress or name == "Spectrum") and np.size(data) > 0
+    kw = dict(compression="gzip", compression_opts=GZIP_LEVEL, shuffle=True) if pack else {}
+    return group.create_dataset(name, data=data, **kw)
+
+
+def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False):
     """Write the light of every galaxy in a SAGE26 model file to a new file
-    beside it; returns its path."""
+    beside it, gzip compressed with compress (CompressOutputOn); returns its
+    path."""
     path = Path(path)
     out = Path(out) if out else out_path(path)
     a_list = _snap_list(path, alist)
@@ -469,6 +484,7 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None):
             "Description": "Galaxy light by Mentari's method (Triani et al. 2020, 2023); see sed/mentari_sed.py",
             "ModelFile": path.name, "MentariOutput": level, "Bands": ",".join(bands),
             "RecycleFraction": recycle, "hubble_h": h, "omega_matter": om, "omega_lambda": ol,
+            "Compressed": int(compress),
             "DustFrom": "ColdDust" if any("ColdDust" in f[s] for s in f if s.startswith("Snap_")) else "none",
         })
         with h5py.File(TABLES, "r") as t:
@@ -488,10 +504,9 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None):
             res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level)
             og = o.create_group(name)
             og.attrs.update(redshift=z, num_gals=len(sfh))
-            og.create_dataset("GalaxyIndex", data=g["GalaxyIndex"][:])
+            _write(og, "GalaxyIndex", g["GalaxyIndex"][:], compress)
             for k, v in res.items():
-                ds = og.create_dataset(k, data=np.asarray(v, np.float32) if k != "Wavelength" else v,
-                                       **({"compression": "gzip", "shuffle": True} if k == "Spectrum" else {}))
+                ds = _write(og, k, np.asarray(v, np.float32) if k != "Wavelength" else v, compress)
                 kind = k.split("_")[0] if k.startswith("Mag") else k
                 ds.attrs["Units"] = UNITS.get(k, "AB mag")
                 ds.attrs["Description"] = DESCRIPTIONS[kind]
@@ -501,15 +516,25 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="SAGE26 SED post-processing by Mentari's method")
-    ap.add_argument("model", nargs="+", type=Path, help="SAGE26 HDF5 model file(s), e.g. model_0.hdf5")
+    ap.add_argument("model", nargs="*", type=Path, help="SAGE26 HDF5 model file(s), e.g. model_0.hdf5")
+    ap.add_argument("--check", action="store_true",
+                    help="only check the tables and bands (SAGE26 runs this before a run starts)")
     ap.add_argument("--level", type=int, default=0, choices=(0, 1, 2),
                     help="0: absolute mags, L_IR, dust; 1: also apparent mags; 2: also spectra")
     ap.add_argument("--bands", default=",".join(DEFAULT_BANDS), help="comma-separated filter names")
     ap.add_argument("--alist", help="the run's snapshot scale-factor list")
+    ap.add_argument("--compress", action="store_true", help="gzip + shuffle every dataset (CompressOutputOn)")
     args = ap.parse_args(argv)
     bands = tuple(b.strip() for b in args.bands.split(",") if b.strip())
+    bad = [b for b in bands if b not in tables().filters]
+    if bad or not bands:
+        print(f"Mentari SED: unknown bands {bad}; the filters are the groups of {TABLES}",
+              file=sys.stderr)
+        return 1
+    if args.check:
+        return 0
     for m in args.model:
-        print(f"Mentari SED: {m} -> {process_file(m, args.level, bands, args.alist)}", flush=True)
+        print(f"Mentari SED: {m} -> {process_file(m, args.level, bands, args.alist, compress=args.compress)}", flush=True)
     return 0
 
 

@@ -10,8 +10,22 @@ it says otherwise. See
 
 ## Unreleased
 
-Build provenance only; model and galaxy output unchanged (mini-Millennium
-regression baseline bit-identical, 660 datasets).
+Build provenance and an optional SED post-processing; the model and its
+default galaxy output are unchanged (mini-Millennium regression baseline
+bit-identical, 660 datasets).
+
+- New `MentariSEDOn` (default 0): after the run, each task writes the light
+  of its galaxies to `<FileNameGalaxies>_sed_<task>.hdf5` (absolute AB
+  magnitudes with and without dust, `LIR`, dust depths), by the method of
+  Mentari (Triani et al. 2020, 2023) ported into `sed/mentari_sed.py`, with
+  its tables packed in `sed/data/mentari_tables.hdf5`. `MentariOutput` 1
+  adds apparent magnitudes at each snapshot's redshift, 2 rest-frame spectra;
+  `MentariBands` picks the filters. It needs HDF5 output, switches
+  `SaveFullSFH` and `SaveFullMH` on itself, follows `CompressOutputOn`, and
+  checks for a Python with numpy, h5py and scipy before reading any trees.
+  Corrections to Mentari's code are listed in
+  [docs/outputs.md](docs/outputs.md#sed-post-processing-mentarisedon--1).
+  `Header/Runtime` records `MentariSEDOn`, `MentariOutput` and `MentariBands`.
 
 - `Header/Misc/git_SHA_reference` is now `git rev-parse HEAD`, with `-dirty`
   appended when `src/` or the `Makefile` differ from that commit. Previously
