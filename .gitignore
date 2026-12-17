@@ -38,6 +38,7 @@ codecov
 xx*
 yy*
 *.hdf5
+!sed/data/mentari_tables.hdf5
 *.csv
 *.par
 *.tex

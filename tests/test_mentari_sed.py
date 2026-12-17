@@ -1,0 +1,351 @@
+"""
+test_mentari_sed.py -- tests for SAGE26's SED post-processing (sed/mentari_sed.py).
+
+Validates: the packed tables; mass formed is conserved from SFH bins onto
+BC03's ages; light scales with mass; dust only dims, and its draws are each
+galaxy's own; ISM slopes are negative; AB magnitudes against the analytic
+flat-f_nu answer; a whole model file end to end.  Where Mentari itself is
+here (MENTARI_DIR, default ~/Documents/PhD/mentari), the port against
+Mentari's own generate_SED, compute_attenuation_parameters,
+combine_Dale_SUNRISE and compute_mab.
+
+Run: from the SAGE26 folder, `python -m pytest tests/test_mentari_sed.py`.
+
+SAGE26 -- released under MIT (see LICENSE).
+"""
+
+import contextlib
+import importlib.util
+import io
+import os
+import sys
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "sed"))
+import mentari_sed as ms  # noqa: E402
+
+MENTARI = Path(os.environ.get("MENTARI_DIR", Path.home() / "Documents" / "PhD" / "mentari"))
+HAVE_MENTARI = (MENTARI / "mentari_v2.py").is_file()
+needs_mentari = pytest.mark.skipif(not HAVE_MENTARI, reason="Mentari source not here")
+
+RTOL_FLOAT32 = 1e-6     # the packed BC03 tables are float32
+MAG_TOL = 1e-6          # mag
+MENTARI_TIME_BC = 10**7  # yr: Mentari's save_spectra
+H, OM, OL = 0.73, 0.25, 0.75
+
+
+def millennium_alist():
+    return np.loadtxt(ROOT / "input" / "millennium" / "trees" / "millennium.a_list")
+
+
+def histories(n=8, seed=3):
+    """Cumulative mass formed (Msun) and metallicity at ages of the
+    universe (Gyr, ascending), as Mentari takes them."""
+    rng = np.random.default_rng(seed)
+    age = np.r_[0.001, np.linspace(0.3, 13.6098, 40)]  # to today: young stars too
+    rate = rng.uniform(0, 1, (n, len(age))) * rng.uniform(1e8, 1e10, (n, 1))
+    rate[:, -3:] *= rng.uniform(0, 3, (n, 1))
+    mass = np.cumsum(rate, 1)
+    metal = np.cumsum(rate * rng.uniform(0.0001, 0.04, (n, len(age))), 1) / mass
+    return age, mass, metal
+
+
+@contextlib.contextmanager
+def in_mentari():
+    """Mentari's functions read their files relative to its folder."""
+    here = os.getcwd()
+    os.chdir(MENTARI)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            yield
+    finally:
+        os.chdir(here)
+
+
+def mentari():
+    spec = importlib.util.spec_from_file_location("mentari_v2", MENTARI / "mentari_v2.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# -- Tables -----------------------------------------------------------------
+
+def test_tables_hold_bc03_and_every_default_band():
+    t = ms.tables()
+    assert t.lum.shape == (6, 221, 6900)
+    assert t.lum.min() >= 0
+    for band in ms.DEFAULT_BANDS:
+        w, r = t.filters[band]
+        if band != "TwoMass_J":  # one reversed point, as FSPS publishes it
+            assert np.all(np.diff(w) > 0), band
+        assert r.max() > 0, band
+    assert t.filters["GALEX_NUV"][0][0] == 1680.0  # not FUV's first row
+
+
+# -- Stars ------------------------------------------------------------------
+
+def test_mass_formed_is_conserved_onto_bc03_ages():
+    """Every solar mass formed in the SFH bins, the first bin included,
+    lands on one of BC03's ages."""
+    a = millennium_alist()
+    rng = np.random.default_rng(1)
+    snap = 50
+    sfh = rng.uniform(0, 1, (5, snap + 1)) * 1e9
+    sfh[:, 0] = 1e9  # stars in the very first bin
+    mh = sfh * 0.01
+    lookback, mass, metal = ms.histories(sfh, mh, a, snap, H, OM, OL)
+    dm, _ = ms.bc03_steps(lookback, mass, metal)
+    np.testing.assert_allclose(dm.sum(1), sfh.sum(1), rtol=1e-10)
+
+
+def test_light_scales_with_mass_formed():
+    a = millennium_alist()
+    sfh = np.outer([1.0, 2.0], np.linspace(1, 2, 64)) * 1e8
+    out = ms.light(sfh, sfh * 0.02, a, 63, H, OM, OL, bands=("Sdss_r", "TwoMass_Ks"))
+    for band in ("Sdss_r", "TwoMass_Ks"):
+        m = out["MagNoDust_" + band]
+        assert m[1] - m[0] == pytest.approx(-2.5 * np.log10(2.0), abs=MAG_TOL)
+
+
+# -- Dust -------------------------------------------------------------------
+
+def dusty_sample(n=200, seed=7):
+    rng = np.random.default_rng(seed)
+    dust = 10 ** rng.uniform(4, 9, n)
+    gas = dust / 10 ** rng.uniform(-4, -1.5, n)
+    rad = 10 ** rng.uniform(-3.5, -2, n)  # Mpc
+    keys = rng.integers(0, 2**62, n).astype(np.uint64)
+    return dust, gas, rad, keys
+
+
+def test_dust_draws_are_each_galaxys_own():
+    dust, gas, rad, keys = dusty_sample()
+    full = ms.attenuation(dust, gas, rad, keys)
+    pick = np.arange(len(dust))[::-3]
+    part = ms.attenuation(dust[pick], gas[pick], rad[pick], keys[pick])
+    for a_full, a_part in zip(full, part):
+        np.testing.assert_array_equal(np.asarray(a_full)[pick], a_part)
+
+
+def test_no_dust_means_no_attenuation():
+    dust, gas, rad, keys = dusty_sample(n=10)
+    dust[:4] = 0.0
+    tau_bc, _, tau_ism, eta_ism = ms.attenuation(dust, gas, rad, keys)
+    assert np.all(tau_bc[:4] == 0) and np.all(tau_ism[:4] == 0)
+    assert np.all(tau_bc[4:] > 0) and np.all(tau_ism[4:] > 0)
+
+
+def test_ism_slopes_are_negative():
+    """Trayford et al. (2020): the diffuse ISM always dims blue light more."""
+    dust, gas, rad, keys = dusty_sample(n=2000)
+    _, _, _, eta_ism = ms.attenuation(dust, gas, rad, keys)
+    assert np.all(eta_ism < 0)
+
+
+def test_dust_glow_has_the_observed_ir8():
+    """Star-forming galaxies have IR8 = L_IR / nu L_nu(8 micron) ~ 4.9 with
+    ~0.2 dex scatter (Elbaz et al. 2011).  The Dale et al. (2014) columns are
+    lambda L_lambda; used as L_lambda (as Mentari does) IR8 comes out 20-55."""
+    age, mass, metal = histories(n=8, seed=5)
+    young, old = ms.stellar((13.6098 - age) * 1e9, mass, metal)
+    w = ms.tables().wave
+    n = len(mass)
+    rng = np.random.default_rng(2)
+    dusty = ms.dimmed(w, young, old, rng.uniform(0.5, 2, n), np.full(n, -1.3),
+                      rng.uniform(0.3, 1, n), rng.uniform(-1.2, -0.5, n))
+    wave, spec, lir = ms.infrared(w, young + old, dusty, 10 ** rng.uniform(6, 8, n))
+    i8 = np.argmin(np.abs(wave - 8e4))
+    ir8 = lir / (wave[i8] * spec[:, i8])
+    assert np.all((ir8 > 2) & (ir8 < 15)), ir8
+
+
+def test_dust_only_dims_starlight():
+    """Below 1 micron dust only absorbs; from ~2 micron the Dale templates'
+    hot dust and PAH emission (0.5% of the peak at 2.2 micron) can add more
+    than a nearly dust-free galaxy absorbs, so the test stops at z."""
+    a = millennium_alist()
+    rng = np.random.default_rng(2)
+    sfh = rng.uniform(0, 1, (20, 64)) * 1e8
+    dust, gas, rad, keys = dusty_sample(n=20)
+    bands = ("GALEX_FUV", "Sdss_u", "Sdss_r", "Sdss_z")
+    out = ms.light(sfh, sfh * 0.02, a, 63, H, OM, OL, bands=bands,
+                   dust=(dust, gas, rad, keys))
+    for band in bands:
+        assert np.all(out["Mag_" + band] >= out["MagNoDust_" + band] - MAG_TOL), band
+    assert np.all(out["LIR"] > 0)
+
+
+# -- Magnitudes ---------------------------------------------------------------
+
+@pytest.mark.parametrize("z", [0.0, 1.0, 2.5])
+def test_flat_fnu_source_has_the_analytic_ab_magnitude(z):
+    """A flat-f_nu source: m = -2.5 log10[(1+z) L_nu / (4 pi D_L^2)] - 48.6
+    (D_L = 10 pc for absolute magnitudes)."""
+    wave = np.logspace(2.5, 7.0, 40000)
+    l_nu = 1e-5  # L_sun / Hz
+    spec = (l_nu * ms.C_ANG / wave**2)[None, :]
+    d_cm = 10 * ms.PC_CM if z == 0 else ms.luminosity_distance_pc(z, H, OM, OL) * ms.PC_CM
+    want = -2.5 * np.log10((1 + z) * l_nu * ms.L_SUN / (4 * np.pi * d_cm**2)) - 48.6
+    for band in ("GALEX_NUV", "Sdss_r", "WISE_W2"):
+        got = ms.ab_mags(wave, spec, band, z, H, OM, OL)[0]
+        assert got == pytest.approx(want, abs=1e-4), band
+
+
+# -- A model file, end to end -----------------------------------------------
+
+def write_model(path, n_snapmax=64, snaps=(63, 32), dusty=True):
+    rng = np.random.default_rng(4)
+    with h5py.File(path, "w") as f:
+        sim = f.create_group("Header/Simulation")
+        sim.attrs.update(hubble_h=H, omega_matter=OM, omega_lambda=OL,
+                         FileWithSnapList=np.bytes_(str(ROOT / "input/millennium/trees/millennium.a_list")))
+        f.create_group("Header/Runtime").attrs["RecycleFraction"] = 0.43
+        for s in snaps:
+            n = 5
+            g = f.create_group(f"Snap_{s}")
+            g.attrs["redshift"] = np.float32(1 / millennium_alist()[s] - 1)
+            sfh = np.zeros((n, n_snapmax), np.float32)
+            sfh[:, : s + 1] = rng.uniform(0, 1e-3, (n, s + 1))
+            sfh[0] = 0  # a galaxy without stars
+            g["SFHMassDisk"] = sfh * 0.7
+            g["SFHMassBulge"] = sfh * 0.3
+            g["MHMetalsDisk"] = sfh * 0.7 * 0.02
+            g["MHMetalsBulge"] = sfh * 0.3 * 0.02
+            g["StellarMass"] = sfh.sum(1)
+            g["GalaxyIndex"] = np.arange(n, dtype=np.uint64) + 1000 * s
+            g["ColdGas"] = np.float32([0, 0.1, 0.2, 0.0, 0.3])
+            if dusty:
+                g["ColdDust"] = np.float32([0, 1e-3, 2e-3, 0.0, 0.0])
+            g["DiskRadius"] = np.float32([0, 3e-3, 4e-3, 2e-3, 5e-3])
+
+
+@pytest.mark.parametrize("level", [0, 1, 2])
+def test_model_file_end_to_end(tmp_path, level):
+    model = tmp_path / "model_3.hdf5"
+    write_model(model)
+    out = ms.process_file(model, level=level, bands=("Sdss_r", "SPIRE_250um"))
+    assert out == tmp_path / "model_sed_3.hdf5"
+    with h5py.File(model, "r") as m, h5py.File(out, "r") as f:
+        assert f["Header"].attrs["MentariOutput"] == level
+        for snap in ("Snap_63", "Snap_32"):
+            g = f[snap]
+            np.testing.assert_array_equal(g["GalaxyIndex"][:], m[snap]["GalaxyIndex"][:])
+            assert np.isnan(g["Mag_Sdss_r"][0])            # no stars, no light
+            assert np.all(np.isfinite(g["Mag_Sdss_r"][1:]))
+            assert g["LIR"][1] > 0 and g["LIR"][3] == 0     # dust / no dust
+            assert ("MagApp_Sdss_r" in g) == (level >= 1)
+            assert ("Spectrum" in g) == (level >= 2)
+            if snap == "Snap_63":                          # z = 0: no apparent magnitude
+                if level >= 1:
+                    assert np.all(np.isnan(g["MagApp_Sdss_r"][:]))
+
+
+def test_model_file_without_dust(tmp_path):
+    model = tmp_path / "model_0.hdf5"
+    write_model(model, dusty=False)
+    out = ms.process_file(model, bands=("Sdss_r",))
+    with h5py.File(out, "r") as f:
+        g = f["Snap_32"]
+        np.testing.assert_array_equal(g["Mag_Sdss_r"][1:], g["MagNoDust_Sdss_r"][1:])
+        assert np.all(g["LIR"][:] == 0)
+
+
+# -- Against Mentari's own functions -----------------------------------------
+
+@needs_mentari
+def test_stars_and_dust_screens_match_generate_SED():
+    mtr = mentari()
+    age, mass, metal = histories()
+    n = len(mass)
+    rng = np.random.default_rng(1)
+    tb, ti = rng.uniform(0, 2, n), rng.uniform(0, 1, n)
+    eb, ei = np.full(n, -1.3), rng.uniform(-1.4, -0.3, n)
+    with in_mentari():
+        w, intr, dusty = mtr.generate_SED(0, age, mass, metal, tb, ti, eb, ei, MENTARI_TIME_BC)
+    lookback = (13.6098 - age) * 1e9  # Mentari's age_to_lookback
+    young, old = ms.stellar(lookback, mass, metal)
+    np.testing.assert_allclose(w, ms.tables().wave)
+    np.testing.assert_allclose(young + old, intr, rtol=RTOL_FLOAT32, atol=1e-30)
+    np.testing.assert_allclose(ms.dimmed(w, young, old, tb, eb, ti, ei), dusty,
+                               rtol=RTOL_FLOAT32, atol=1e-30)
+
+
+class _Draws:
+    """Stands in for Mentari's generator, handing out the draws in the
+    order Mentari makes them (see ms.attenuation)."""
+
+    def __init__(self, u):
+        self.u, self.col, self.k = u, 0, 0
+
+    def uniform(self, low, high, size=None):
+        if size is not None:
+            v = low + (high - low) * self.u[:, self.col]
+            self.col += 1
+            return v
+        v = low + (high - low) * self.u[self.k, self.col]
+        self.k += 1
+        if self.k == len(self.u):
+            self.k, self.col = 0, self.col + 1
+        return v
+
+
+@needs_mentari
+def test_dust_matches_compute_attenuation_parameters(monkeypatch):
+    """Mentari's dust from the same draws.  Mentari's eta_ISM_up has lost
+    its minus signs (0.91 for -0.91, ...); the port restores them, so this
+    compares with Mentari's table put back."""
+    mtr = mentari()
+    dust, gas, rad, keys = dusty_sample()
+    monkeypatch.setattr(ms, "ETA_ISM_UP", np.array([-1.08, -1.049, -1.016, -0.96, 0.91, 0.803, 0.696,
+                                                    0.58, 0.508, 0.41, 0.37, 0.327, 0.237, 0.172, 0.196]))
+    want = ms.attenuation(dust, gas, rad, keys)
+    mtr._rng = _Draws(ms.uniforms(keys, ms.N_DRAWS))
+    got = mtr.compute_attenuation_parameters(0, dust, gas, rad)[:4]
+    for a_port, a_mentari in zip(want, got):
+        np.testing.assert_allclose(a_port, np.asarray(a_mentari, float), rtol=1e-12)
+
+
+@needs_mentari
+def test_dust_glow_matches_combine_Dale_SUNRISE(monkeypatch):
+    """Mentari's dust glow.  Mentari uses the Dale et al. (2014) templates
+    (lambda L_lambda) as L_lambda; the port divides them by lambda, so this
+    compares with Mentari's reading put back."""
+    mtr = mentari()
+    t = ms.tables()
+    monkeypatch.setattr(t, "dale_llambda", t.dale_llambda * t.dale_lam)
+    age, mass, metal = histories(seed=5)
+    n = len(mass)
+    rng = np.random.default_rng(2)
+    young, old = ms.stellar((13.6098 - age) * 1e9, mass, metal)
+    w = ms.tables().wave
+    dusty = ms.dimmed(w, young, old, rng.uniform(0, 2, n), np.full(n, -1.3),
+                      rng.uniform(0, 1, n), rng.uniform(-1.4, -0.3, n))
+    dust = np.r_[0.0, 10 ** rng.uniform(5, 9, n - 1)]
+    with in_mentari():
+        want_w, want = mtr.combine_Dale_SUNRISE(dust, w, young + old, dusty)
+    got_w, got, lir = ms.infrared(w, young + old, dusty, dust)
+    np.testing.assert_allclose(got_w, want_w)
+    np.testing.assert_allclose(got, want, rtol=RTOL_FLOAT32, atol=1e-30)
+
+
+@needs_mentari
+@pytest.mark.parametrize("z", [0.0, 1.5])
+def test_magnitudes_match_compute_mab(z):
+    mtr = mentari()
+    if z > 0 and "h0" not in mtr.compute_mab.__code__.co_varnames:
+        pytest.skip("this Mentari has no (1 + z) / cosmology fix in compute_mab")
+    age, mass, metal = histories(n=3, seed=9)
+    young, old = ms.stellar((13.6098 - age) * 1e9, mass, metal)
+    w, spec = ms.tables().wave, young + old
+    bands = list(ms.DEFAULT_BANDS[:13])  # UV to near-IR: BC03 covers them
+    with in_mentari():
+        kw = dict(h0=100 * H, omega_m=OM, omega_l=OL) if z > 0 else {}
+        want = np.array([mtr.compute_mab(w, s, bands, z, **kw) for s in spec])
+    got = np.array([ms.ab_mags(w, spec, b, z, H, OM, OL) for b in bands]).T
+    np.testing.assert_allclose(got, want, atol=1e-5)
