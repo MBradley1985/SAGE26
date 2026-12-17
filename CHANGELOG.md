@@ -26,7 +26,10 @@ bit-identical, 660 datasets).
   Corrections to Mentari's code are listed in
   [docs/outputs.md](docs/outputs.md#sed-post-processing-mentarisedon--1).
   `Header/Runtime` records `MentariSEDOn`, `MentariOutput` and `MentariBands`.
-
+- `MentariOutput 2` also writes `SpectrumYoung` and `SpectrumOld`: the light
+  of the stars younger and older than 10 Myr without dust, on the same grid
+  as `Spectrum`, so the dust can be redone (Charlot & Fall 2000, with
+  `TauV_BC`, `TauV_ISM` and `EtaISM`) or left out after the run.
 - `Header/Misc/git_SHA_reference` is now `git rev-parse HEAD`, with `-dirty`
   appended when `src/` or the `Makefile` differ from that commit. Previously
   it had no dirty flag, and because objects only rebuild when their source
