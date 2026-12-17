@@ -10,6 +10,27 @@ it says otherwise. See
 
 ## Unreleased
 
+- New `MentariSEDOn 2`: the SED post-processing with the diffuse ISM's dust
+  surface density as Trayford et al. (2020) define it for the relations
+  Mentari takes from them (dust within the stellar half-mass radius; Mentari
+  uses all the dust within 0.5 R_d, ~20 times denser) and Dale et al. (2014)
+  dust emission over the whole infrared (Mentari's own option). With the
+  default dust it brings the z = 0 r, K and FUV bright ends to GAMA and the
+  total infrared to IRAS; the 250 micron bright end stays 0.3-0.6 dex low.
+  `MentariSEDOn 1` is unchanged. The SED file's header records the method.
+
+- New `DustGrowthTimescale` (default 100 Myr): the grain-growth time at
+  Z = 0.02 of Asano et al. (2013) eq. 20, hard-coded at their 20 Myr until now.
+  With 20 Myr SAGE26's dust-to-metals ratio sits at the growth ceiling and the
+  z = 0 dust masses are ~0.6 dex above the observations Triani et al. (2020)
+  compare with; 100 Myr brings the dust masses, dust mass function and
+  dust-to-metal ratios to them. **Changes the dust of every DustySAGEMode >= 1
+  run**; the default mini-Millennium run (dust off) is unchanged (660 datasets
+  bit-identical). Listed in `input/millennium_all.par`. Known tension:
+  with the observed dust masses, Mentari's 250 micron luminosity function
+  falls short at the bright end, and `tests/test_mentari_sed.sh` fails that
+  check (~0.23 dex against 0.20).
+
 Build provenance and an optional SED post-processing; the model and its
 default galaxy output are unchanged (mini-Millennium regression baseline
 bit-identical, 660 datasets).
@@ -24,7 +45,7 @@ bit-identical, 660 datasets).
   `SaveFullSFH` and `SaveFullMH` on itself, follows `CompressOutputOn`, and
   checks for a Python with numpy, h5py and scipy before reading any trees.
   Corrections to Mentari's code are listed in
-  [docs/outputs.md](docs/outputs.md#sed-post-processing-mentarisedon--1).
+  [docs/outputs.md](docs/outputs.md#sed-post-processing-mentarisedon--1-2).
   `Header/Runtime` records `MentariSEDOn`, `MentariOutput` and `MentariBands`.
 - `MentariOutput 2` also writes `SpectrumYoung` and `SpectrumOld`: the light
   of the stars younger and older than 10 Myr without dust, on the same grid

@@ -9,8 +9,12 @@
 #     functions that agree with GAMA (Driver et al. 2012) where the box samples
 #     them well, the dust only dims the starlight from FUV to r, and the
 #     250 micron luminosity function agrees with HerMES (Vaccari et al. 2010).
-#     (With dust the bright end falls 0.4-0.8 dex below GAMA: Mentari's dust
-#     over-attenuates SAGE26's dusty galaxies, see docs/outputs.md.)
+#     (With dust the bright end falls below GAMA: Mentari's dust over-attenuates
+#     SAGE26's dusty galaxies, see docs/outputs.md.)
+#     KNOWN FAILURE: with DustGrowthTimescale 100 (the default), which gives the
+#     observed dust masses, the 250 micron check fails (median ~0.23 dex): less
+#     dust absorbs less starlight, so the bright far-infrared end falls short.
+#     The tolerance is left as it is until the far-infrared is resolved.
 # Outputs go to tests/test_output/mentari_sed and are deleted at the end
 # (KEEP_OUTPUT=1 keeps them).
 #

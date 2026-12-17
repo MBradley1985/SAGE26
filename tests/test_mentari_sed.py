@@ -430,3 +430,66 @@ def test_no_negative_light_from_rounding():
     assert dm.min() >= 0
     young, old = ms.stellar(lookback, mass, metal)
     assert young.min() >= 0 and old.min() >= 0
+
+
+# -- MentariSEDOn = 2: the diffuse ISM's dust surface density as Trayford et al. (2020) define it --
+
+def test_method_2_uses_trayfords_dust_surface_density():
+    """Trayford et al. (2020) eq. 4: Sigma_dust = M_dust(< R_e) / (2 pi R_e^2), R_e the stellar
+    half-mass radius (1.68 R_d for an exponential disc, holding half its dust).  Method 2's ISM
+    is Mentari's recipe fed that Sigma; its birth clouds are Mentari's own."""
+    dust, gas, rad, keys = dusty_sample()
+    tb1, eb1, ti1, ei1 = ms.attenuation(dust, gas, rad, keys, method=1)
+    tb2, eb2, ti2, ei2 = ms.attenuation(dust, gas, rad, keys, method=2)
+    _, _, ti_t, ei_t = ms.attenuation(ms.DUST_INSIDE_RE * dust, gas, rad * ms.R_E_OVER_R_D / 0.5, keys, method=1)
+    np.testing.assert_array_equal(tb2, tb1)          # birth clouds unchanged
+    np.testing.assert_allclose(ti2, ti_t, rtol=1e-12)
+    np.testing.assert_allclose(ei2, ei_t, rtol=1e-12)
+    assert np.all(ti2 <= ti1 + 1e-12) and np.mean(ti2 < ti1) > 0.5   # thinner ISM
+
+
+def test_method_recorded_in_the_sed_file(tmp_path):
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    for method in (1, 2):
+        out = ms.process_file(model, bands=("Sdss_r",), out=tmp_path / f"m{method}.hdf5", method=method)
+        with h5py.File(out, "r") as f:
+            assert f["Header"].attrs["MentariSEDOn"] == method
+    with h5py.File(tmp_path / "m1.hdf5", "r") as a, h5py.File(tmp_path / "m2.hdf5", "r") as b:
+        dusty = a["Snap_32"]["TauV_ISM"][:] > 0
+        assert np.all(b["Snap_32"]["Mag_Sdss_r"][:][dusty] <= a["Snap_32"]["Mag_Sdss_r"][:][dusty] + 1e-6)
+
+
+def test_method_2_dust_glow_is_dale_across_the_infrared():
+    """Method 2 re-emits the absorbed light as a Dale et al. (2014) template over the whole
+    infrared (Mentari's add_IR_Dale, its model 2): the template carries exactly L_IR."""
+    age, mass, metal = histories(n=6, seed=5)
+    young, old = ms.stellar((13.6098 - age) * 1e9, mass, metal)
+    w = ms.tables().wave
+    n = len(mass)
+    rng = np.random.default_rng(2)
+    dusty = ms.dimmed(w, young, old, rng.uniform(0.5, 2, n), np.full(n, -1.3),
+                      rng.uniform(0.3, 1, n), rng.uniform(-1.2, -0.5, n))
+    wave, spec, lir = ms.infrared_dale(w, young + old, dusty)
+    stars = np.array([np.interp(wave, w, d, right=0.0) for d in dusty])
+    np.testing.assert_allclose(np.trapezoid(spec - stars, wave, axis=1), lir, rtol=2e-3)
+
+
+@needs_mentari
+def test_method_2_dust_glow_matches_add_IR_Dale(monkeypatch):
+    """Mentari's add_IR_Dale, with Mentari's reading of the Dale templates (as L_lambda) put back."""
+    mtr = mentari()
+    t = ms.tables()
+    monkeypatch.setattr(t, "dale_llambda", t.dale_llambda * t.dale_lam)
+    age, mass, metal = histories(seed=5)
+    young, old = ms.stellar((13.6098 - age) * 1e9, mass, metal)
+    w = t.wave
+    n = len(mass)
+    rng = np.random.default_rng(2)
+    dusty = ms.dimmed(w, young, old, rng.uniform(0, 2, n), np.full(n, -1.3),
+                      rng.uniform(0, 1, n), rng.uniform(-1.4, -0.3, n))
+    with in_mentari():
+        want_w, want = mtr.add_IR_Dale(w, young + old, dusty)
+    got_w, got, _ = ms.infrared_dale(w, young + old, dusty)
+    np.testing.assert_allclose(got_w, want_w)
+    np.testing.assert_allclose(got, want, rtol=RTOL_FLOAT32, atol=1e-30)

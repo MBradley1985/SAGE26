@@ -84,6 +84,7 @@ static void setup(struct params *rp, struct GALAXY *g, const int mode)
     rp->Hubble_h = 0.73;
     rp->DustySAGEMode = mode;
     rp->DustGrowthMaxDtoZ = 0.5;   /* the parameter file's default */
+    rp->DustGrowthTimescale = 100.0;   /* Myr, the parameter file's default */
     for(int i = 0; i < ABSOLUTEMAXSNAPS; i++) rp->DustTime[i] = 100.0 * i;
     memset(g, 0, sizeof(*g));
     g->SnapNum = 50;
@@ -167,6 +168,32 @@ void test_dust_growth_past_half(void) {
     dust_evolve(0, 0, 1.0 * SEC_PER_MEGAYEAR / 3.08568e19, g, &rp);
     ASSERT_GREATER_THAN(g[0].ColdDust, 0.01, "Dust grows past the gas-phase metals");
     ASSERT_CLOSE(before, g[0].MetalsColdGas + g[0].ColdDust, DUST_RTOL, "Metals + dust conserved");
+}
+
+void test_dust_growth_timescale(void) {
+    BEGIN_TEST("dust_growth: the growth rate goes as 1 / DustGrowthTimescale");
+
+    /* Asano et al. (2013) eq. 20: dD/dt = (1 - D/(f Z)) f_H2 D / tau_acc, tau_acc = tau_0 x 0.02 / Z.
+     * Over one short step with no SN destruction the dust grown must scale as 1 / tau_0: five
+     * times as much with tau_0 = 20 Myr as with 100 Myr, in both modes. */
+    const double dt = 0.1 * SEC_PER_MEGAYEAR / 3.08568e19;
+    for(int mode = 1; mode <= 2; mode++) {
+        double grown[2];
+        const double tau0[2] = {20.0, 100.0};
+        for(int k = 0; k < 2; k++) {
+            struct params rp;
+            struct GALAXY g[1];
+            setup(&rp, g, mode);
+            rp.DustGrowthTimescale = tau0[k];
+            g[0].HotGas = 0.0f; g[0].HotDust = 0.0f; g[0].MetalsHotGas = 0.0f;
+            g[0].DustStarsStep = 0.0f;   /* no SN destruction */
+            const double before = g[0].ColdDust;
+            dust_evolve(0, 0, dt, g, &rp);
+            grown[k] = g[0].ColdDust - before;
+        }
+        ASSERT_GREATER_THAN(grown[1], 0.0, "Dust grows");
+        ASSERT_CLOSE(5.0, grown[0] / grown[1], 1e-3, mode == 1 ? "Mode 1: 20 Myr grows 5x what 100 Myr does" : "Mode 2: 20 Myr grows 5x what 100 Myr does");
+    }
 }
 
 void test_dust_growth_ceiling(void) {
@@ -435,6 +462,7 @@ int main(void) {
     test_dust_evolve_conserves();
     test_dust_time_physical();
     test_dust_growth_past_half();
+    test_dust_growth_timescale();
     test_dust_growth_ceiling();
     test_dust_sputters_satellites();
     test_dust_merger_keeps_sfh();

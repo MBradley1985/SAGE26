@@ -589,6 +589,7 @@ struct params
     int32_t    CompressOutputOn;          // 0 = uncompressed HDF5 output (default); 1 = every galaxy dataset gzip (level 4)
                                           // + shuffle compressed. Values are unchanged; h5py reads either transparently.
     int32_t    MentariSEDOn;              // 0 = off (default); 1 = after the run each task writes the light of its galaxies
+                                          // (2 = the same, the ISM's dust surface density as Trayford et al. 2020 define it)
                                           // to <FileNameGalaxies>_sed_<task>.hdf5 by Mentari's method (sed/mentari_sed.py;
                                           // needs HDF5 output, and switches on SaveFullSFH and SaveFullMH itself)
     int32_t    MentariOutput;             // 0 = absolute AB magnitudes, L_IR and dust depths (default); 1 = also apparent
@@ -656,6 +657,8 @@ struct params
     int32_t    DustSNIaYields;          // 0: Iwamoto et al. 1999; 1: Seitenzahl et al. 2013
     double     DustBinaryFraction;      // fraction of 3-16 Msun stars in SNIa binaries
     double     DustGrowthMaxDtoZ;       // grain growth stops at this dust-to-metals ratio (0.5: Dusty-SAGE source; 1: Asano et al. 2013)
+    double     DustGrowthTimescale;     // grain-growth time tau_acc,0 at Z = 0.02 [Myr] (Asano et al. 2013 eq. 20; Triani et al. 2020
+                                        // eq. 13): 100 by default, which matches the z = 0 dust observations; 20 is their value
     int32_t    DustCountAGB, DustCountSN;                              // stellar masses per yield table (computed)
     double     DustMassAGB[DUST_MAXYIELDS], DustMassSN[DUST_MAXYIELDS];  // their masses [Msun]
     double     DustQAGB[3][DUST_MAXYIELDS][DUST_METALGRID];  // AGB C, N, O yields [Msun per star]

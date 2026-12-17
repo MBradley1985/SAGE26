@@ -407,7 +407,7 @@ written in the same bins:
 This option roughly doubles the per-galaxy footprint of the output
 file, so leave it off unless you need the full SFH.
 
-## SED post-processing (`MentariSEDOn = 1`)
+## SED post-processing (`MentariSEDOn = 1, 2`)
 
 With `MentariSEDOn = 1`, each task runs `sed/mentari_sed.py` on its own
 `<FileNameGalaxies>_<task>.hdf5` when the run ends and writes
@@ -466,15 +466,42 @@ L_IR / nu L_nu(8 micron) ~ 5 of Elbaz et al. 2011, where Mentari's gives
 20-55); and the GALEX NUV, WFC3 F110W and WFPC2 F300W filters are taken from
 their own rows of Mentari's filter file.
 
+**Method 2** (`MentariSEDOn 2`) changes two things, both within the published
+pieces Mentari is built from:
+- *The diffuse ISM's dust surface density* is computed as Trayford et al.
+  (2020, eq. 4) define it for the tau and eta relations Mentari takes from
+  them: the dust within the projected stellar half-mass radius R_e over
+  2 pi R_e^2 (R_e = 1.68 R_d for an exponential disc, holding half its dust),
+  at Mentari's random inclination. Mentari puts all the dust within 0.5 R_d
+  (Triani et al. 2023), ~20 times Trayford's surface density. Their tau is an
+  effective optical depth (from radiative transfer), so the screen stays.
+  The birth clouds are Mentari's.
+- *The dust emission* is a Dale et al. (2014) template over the whole infrared
+  (Mentari's own option, `add_IR_Dale`), rather than switching to a
+  Safarzadeh et al. (2016) template beyond 30 micron.
+
 **Mini-Millennium, z = 0** (`DustySAGEMode 1`; `plotting/validate_seds.py`).
 The stars alone (`MagNoDust_*`) give g, r, i, z, J, H and K luminosity
 functions that follow GAMA (Driver et al. 2012), mostly within ~0.1 dex (K
 0.2-0.3 dex low at the very bright end), and the 250, 350 and 500 micron
 luminosity functions follow HerMES (Vaccari et al. 2010) within their errors.
-The dust dims too much: with it the bright end falls 0.4-0.8 dex below GAMA in
-the optical and near-infrared, and 1-2 mag in the FUV and NUV (at 10^10 Msun
-the median A_FUV is ~3 mag, where ~1-2 is observed), most of it in the diffuse
-ISM, as SAGE26's dust-to-gas ratios are high. In the u-r and g-r colour
+The dust dims too much: with the old 20 Myr grain-growth time
+(`DustGrowthTimescale 20`) the bright end falls 0.4-0.8 dex below GAMA in the
+optical and near-infrared, and 1-2 mag in the FUV and NUV (at 10^10 Msun the
+median A_FUV is ~3 mag, where ~1-2 is observed), most of it in the diffuse
+ISM, as the dust masses are ~0.6 dex too high. With the default 100 Myr the
+dust masses match the observations and the median A_r at 10^10 Msun falls
+from 1.3 to 0.8 mag, but the r-band bright end is still ~0.45 dex low: with
+realistic dust, method 1 still dims SAGE26's bright galaxies too much, as its
+dust surface density is ~20 times the one Trayford et al.'s relations were fitted
+with. Method 2 (default dust) brings the bright ends to GAMA (r -0.02 dex, K
+-0.28 of which -0.22 is already there without dust, FUV +0.16; median A_FUV
+1.3 mag at 10^10 Msun) and the bright end of the total infrared luminosity
+function to IRAS (Sanders et al. 2003, within 0.2 dex). Its 250 micron
+luminosity function is 0.3-0.6 dex low at the bright end (0.5-0.7 with
+Safarzadeh templates): the dust-rich galaxies absorb too little light per unit
+dust, and one screen per galaxy cannot let most optical light escape while
+still warming the diffuse dust that dominates the far-infrared. In the u-r and g-r colour
 distributions against SDSS (Blanton et al. 2005) the faint galaxies are too red
 with dust and the bright ones lose their blue cloud; without dust the bright
 ones are too blue.

@@ -113,18 +113,26 @@ mergers, disruption).
   1996 lifetimes; Karakas 2010, Woosley & Weaver 1995 or Nomoto et al. 2006,
   Iwamoto et al. 1999 or Seitenzahl et al. 2013 yields), with Popping et al.
   (2017) condensation. SNIa dust is off, as in Dusty-SAGE.
-- Grain growth in molecular gas (Asano et al. 2013 eq. 20), stopping at the
-  dust-to-metals ratio `DustGrowthMaxDtoZ` (0.5, where the source stops). It
-  needs H2, so it is off with `SFprescription` 0 or 2.
+- Grain growth in molecular gas (Asano et al. 2013 eq. 20) on the timescale
+  `DustGrowthTimescale` x 0.02 / Z (100 Myr by default; Asano et al. and the
+  source use 20 Myr), stopping at the dust-to-metals ratio `DustGrowthMaxDtoZ`
+  (0.5, where the source stops). It needs H2, so it is off with
+  `SFprescription` 0 or 2.
 - Destruction by SN shocks (Asano et al. 2013).
 - Thermal sputtering in the hot, CGM and ejected gas of centrals and
   satellites (Popping et al. 2017).
 
-**Known behaviour.** Above about Zsun, grain growth outpaces destruction and
-holds the dust-to-metals ratio near the ceiling: ~0.42 in mode 1 disc
-centrals of 10^10-10^11 Msun (dust-to-gas ~0.01). With `DustGrowthMaxDtoZ 1`
-(Asano as written) it reaches 0.8-0.9, the dust-to-gas doubles and the z = 0
-cold-dust density is ~0.3 dex higher.
+**Known behaviour.** With the 20 Myr growth time of Asano et al. (2013) and
+Triani et al. (2020), grain growth in SAGE26 is ~25 times faster than SN
+destruction and astration at 10^10 Msun (SAGE26's cold gas lasts ~16 Gyr per
+unit star formation, Dusty-SAGE's ~4 Gyr), so the dust-to-metals ratio sits at
+the ceiling, ~0.42 in mode 1, and the z = 0 dust masses are ~0.6 dex above the
+observations Triani et al. compare with. The default `DustGrowthTimescale 100`
+brings them back (mini-Millennium, 10^10-10^10.5 Msun: log M_dust 7.17 against
+7.05 from Remy-Ruyer et al. 2014 and 7.11 from Santini et al. 2014; dust mass
+function between Vlahakis et al. 2005 and Dunne et al. 2011; dust-to-metals
+~0.1, against ~0.2 from Remy-Ruyer et al. 2014). With `DustGrowthMaxDtoZ 1`
+(Asano as written) and 20 Myr the ratio reaches 0.8-0.9.
 
 **Modes.**
 - Mode 1, passive: SAGE26's metals are unchanged and the dust is part of

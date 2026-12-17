@@ -148,6 +148,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->DustSNIaYields             = 0;
     run_params->DustBinaryFraction         = 0.1;
     run_params->DustGrowthMaxDtoZ          = 0.5; /* where the Dusty-SAGE source's growth stops */
+    run_params->DustGrowthTimescale        = 100.0; /* Myr: matches the z = 0 dust observations (Asano et al. 2013 use 20) */
 
 
 /* Register a parameter: tag name, address, type, required (1) or optional with default (0) */
@@ -245,6 +246,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("DustSNIaYields",              &(run_params->DustSNIaYields),             INT, 0);
     REG("DustBinaryFraction",          &(run_params->DustBinaryFraction),         DOUBLE, 0);
     REG("DustGrowthMaxDtoZ",           &(run_params->DustGrowthMaxDtoZ),          DOUBLE, 0);
+    REG("DustGrowthTimescale",         &(run_params->DustGrowthTimescale),        DOUBLE, 0);
 
 #undef REG
 
@@ -572,7 +574,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"SaveFullMH",             run_params->SaveFullMH,             0, 1},
             {"SaveFullICS",            run_params->SaveFullICS,            0, 1},
             {"CompressOutputOn",       run_params->CompressOutputOn,       0, 1},
-            {"MentariSEDOn",           run_params->MentariSEDOn,           0, 1},
+            {"MentariSEDOn",           run_params->MentariSEDOn,           0, 2},
             {"MentariOutput",          run_params->MentariOutput,          0, 2},
             {"RamPressureStrippingOn", run_params->RamPressureStrippingOn, 0, 1},
             {"UseM200c",               run_params->UseM200c,               0, 1},
@@ -596,6 +598,10 @@ int read_parameter_file(const char *fname, struct params *run_params)
     }
 
     /* A dust-to-metals ceiling is a fraction of the metals. */
+    if(!(run_params->DustGrowthTimescale > 0.0)) {
+        fprintf(stderr, "Error: DustGrowthTimescale = %g Myr is not valid; it must be > 0.\n", run_params->DustGrowthTimescale);
+        ABORT(EXIT_FAILURE);
+    }
     if(!(run_params->DustGrowthMaxDtoZ > 0.0 && run_params->DustGrowthMaxDtoZ <= 1.0)) {
         fprintf(stderr, "Error: DustGrowthMaxDtoZ = %g is not valid; it must be in (0, 1].\n", run_params->DustGrowthMaxDtoZ);
         ABORT(EXIT_FAILURE);

@@ -262,6 +262,7 @@ Follows Dusty-SAGE (Triani et al. 2020), with its known source bugs fixed (liste
 | `DustSNIIYields` | 0/1 | SNII yields: 0 = Woosley & Weaver (1995); 1 = Nomoto et al. (2006) |
 | `DustSNIaYields` | 0/1 | SNIa yields: 0 = Iwamoto et al. (1999); 1 = Seitenzahl et al. (2013) |
 | `DustBinaryFraction` | double | Fraction of 3-16 Msun stars in SNIa binaries (default 0.1) |
+| `DustGrowthTimescale` | double | Grain-growth time at Z = 0.02 in Myr (default 100, which matches the z = 0 dust observations; Asano et al. 2013 use 20) |
 
 Grain growth needs H2, so it is off with `SFprescription` 0 or 2. With `DarkSAGEMode`
 on, the dust is carried by the annuli (`DiscDust`).
@@ -278,7 +279,7 @@ pick up.
 
 | Parameter | Values | Effect |
 |-----------|--------|--------|
-| `MentariSEDOn` | 0/1 | Write the SED files (needs HDF5 output; writes the SFH and metal-history bins itself) |
+| `MentariSEDOn` | 0-2 | Write the SED files (needs HDF5 output; writes the SFH and metal-history bins itself). 1: Mentari's method; 2: the ISM's dust surface density as Trayford et al. (2020) define it and Dale et al. (2014) dust emission over the whole infrared |
 | `MentariOutput` | 0-2 | 0: absolute AB magnitudes with and without dust, `LIR`, dust depths; 1: also apparent magnitudes at each snapshot's redshift; 2: also rest-frame spectra, with and without dust |
 | `MentariBands` | string | Comma-separated filter names (default: GALEX, SDSS, 2MASS, WISE, PACS, SPIRE) |
 

@@ -49,7 +49,6 @@ static const double SNIA_GAMMA = 2.0;     /* binary mass-ratio distribution expo
 static const double SNIA_MU_MAX = 0.5;    /* maximum secondary-to-binary mass ratio */
 enum { N_INTEG = 20 };                    /* points of the source's integration grids */
 /* Growth, destruction and sputtering constants (Asano et al. 2013; Popping et al. 2017; source values) */
-static const double DUST_TACC0_MYR = 20.0;        /* grain-growth time at Z = DUST_ZREF */
 static const double DUST_ZREF = 0.02;
 static const double DUST_SN_MLOW = 8.0;           /* lowest SN progenitor mass [Msun] */
 static const double DUST_MSWEPT_MSUN = 1535.0;    /* ISM swept clean per SN at Z = 0 */
@@ -380,7 +379,10 @@ static void dust_production(const int p, const int centralgal, const double dt, 
 }
 
 /* Grain growth in the ISM (Asano et al. 2013 eq. 20; Dusty-SAGE accrete_dust()):
- *   dD/dt = (1 - D / (f_max Z_metals)) f_H2 D / tau_acc,  tau_acc = 20 Myr x 0.02 / Z,
+ *   dD/dt = (1 - D / (f_max Z_metals)) f_H2 D / tau_acc,  tau_acc = tau_0 x 0.02 / Z,
+ * tau_0 = DustGrowthTimescale: 20 Myr in Asano et al. and Triani et al. (2020 eq. 13, for 0.1 um
+ * grains in clouds of 100 cm^-3 at 50 K); 100 Myr by default, which brings SAGE26's z = 0 dust
+ * masses and dust-to-metal ratios to the observations Triani et al. compare with,
  * f_max = DustGrowthMaxDtoZ, the most of the metals growth can lock in dust: 0.5 by default,
  * where the source's form (limited by the gas-phase metals) stops; 1 is Asano as written,
  * f_H2 = H2 / gas, Z = Z_metals / gas, Z_metals all the cold metals as in Asano:
@@ -394,7 +396,7 @@ static double growth_amount(const double gas, const double metals, const double 
     const double ceiling = run_params->DustGrowthMaxDtoZ * metals;
     if(gas <= 0.0 || dust <= 0.0 || gas_phase <= 0.0 || dust >= ceiling) return 0.0;
     const double Z = metals / gas;
-    const double tacc = DUST_TACC0_MYR * SEC_PER_MEGAYEAR * run_params->Hubble_h / run_params->UnitTime_in_s * DUST_ZREF / Z;
+    const double tacc = run_params->DustGrowthTimescale * SEC_PER_MEGAYEAR * run_params->Hubble_h / run_params->UnitTime_in_s * DUST_ZREF / Z;
     const double grow = (1.0 - dust / ceiling) * (h2 / gas) * dust / tacc * dt;
     if(grow <= 0.0) return 0.0;
     return (grow > gas_phase) ? gas_phase : grow;
