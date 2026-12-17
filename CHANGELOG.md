@@ -40,6 +40,10 @@ bit-identical, 660 datasets).
 - The docs' account of mini-Millennium is corrected: the stars alone follow
   GAMA, but Mentari's dust dims the bright end 0.4-0.8 dex in the optical and
   near-infrared, not only in the UV.
+- Fix: no negative light from rounding. Where a galaxy formed no stars
+  lately, the interpolation of its cumulative mass onto BC03's ages left
+  ~1e-16 of rounding, so `SpectrumYoung` could dip slightly below zero
+  (to -2e-5 against 2e8); mass formed per step is now clipped at zero.
 - `Header/Misc/git_SHA_reference` is now `git rev-parse HEAD`, with `-dirty`
   appended when `src/` or the `Makefile` differ from that commit. Previously
   it had no dirty flag, and because objects only rebuild when their source
