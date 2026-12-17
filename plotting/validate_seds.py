@@ -124,7 +124,9 @@ def _check_numeric_dataset(dataset, name, nrows, errors):
             return
         if name in {"LIR", "TauV_ISM", "TauV_BC", "Spectrum",
                     "SpectrumYoung", "SpectrumOld"} and np.any(values < 0):
-            errors.append(f"{name}: contains negative values")
+            rows = np.unique(np.nonzero(values < 0)[0]) + start
+            errors.append(f"{name}: negative values (min {values.min():.3g}, max {np.max(values):.3g}; "
+                          f"first at rows {rows[:3].tolist()})")
             return
         if name == "EtaISM" and np.any(values > 0):
             errors.append(f"{name}: contains positive slopes")
@@ -236,7 +238,9 @@ def validate_file(path, check_model=True):
                     if not isinstance(dataset, h5py.Dataset):
                         errors.append(f"{snap}/{name}: expected a dataset")
                         continue
-                    _check_numeric_dataset(dataset, name, nrows, errors)
+                    found = []
+                    _check_numeric_dataset(dataset, name, nrows, found)
+                    errors.extend(f"{snap}/{e}" for e in found)
 
                 if level >= 1 and float(group.attrs.get("redshift", 0.0)) == 0:
                     for band in bands:

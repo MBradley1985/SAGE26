@@ -198,7 +198,9 @@ def bc03_steps(lookback, mass, metal):
     xp = np.asarray(lookback, float)[order]
     m = _interp_rows(t.age, xp, np.asarray(mass, float)[:, order])
     z = _interp_rows(t.age, xp, np.asarray(metal, float)[:, order])
-    return m[:, :-1] - m[:, 1:], metal_bins(z[:, :-1], t.half)
+    # The cumulative mass never falls, so no step forms negative mass: where
+    # it is flat the matrix interpolation leaves ~1e-16 of rounding either way.
+    return np.maximum(m[:, :-1] - m[:, 1:], 0.0), metal_bins(z[:, :-1], t.half)
 
 
 def stellar(lookback, mass, metal):

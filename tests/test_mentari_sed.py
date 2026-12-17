@@ -415,3 +415,18 @@ def test_progress_is_reported(tmp_path, capsys):
     assert "model_sed_0.hdf5" in out and " s" in out.splitlines()[-1]
     assert ms.main([str(model), "--bands", "Sdss_r"]) == 0
     assert "%" not in capsys.readouterr().out            # no bar without --progress
+
+
+def test_no_negative_light_from_rounding():
+    """A galaxy that formed no stars lately has a flat cumulative history;
+    the mass formed in each BC03 step must come out >= 0 (not -1e-6 Msun of
+    rounding on 1e10), so no spectrum goes negative."""
+    a = millennium_alist()
+    rng = np.random.default_rng(11)
+    sfh = rng.uniform(0, 1, (300, 64)) * 10 ** rng.uniform(7, 10, (300, 1))
+    sfh[:, -6:] = 0.0  # nothing formed in the last six steps
+    lookback, mass, metal = ms.histories(sfh, sfh * 0.02, a, 63, H, OM, OL)
+    dm, _ = ms.bc03_steps(lookback, mass, metal)
+    assert dm.min() >= 0
+    young, old = ms.stellar(lookback, mass, metal)
+    assert young.min() >= 0 and old.min() >= 0
