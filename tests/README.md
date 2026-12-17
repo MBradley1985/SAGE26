@@ -87,6 +87,9 @@ that an unknown band is refused at start-up, that `plotting/validate_seds.py` pa
 file, that the stars alone give z = 0 r and K luminosity functions within 0.15 dex (median) of
 GAMA, that the dust only dims the light from FUV to r, and that the 250 micron luminosity function
 follows HerMES. Needs the mini-Millennium trees and a Python with numpy, h5py and scipy (~5 min).
+**Known failure:** with `DustGrowthTimescale 100` (the default, which gives the observed dust masses) the
+250 micron check fails (median ~0.23 dex against 0.20): less dust absorbs less starlight, so the bright
+far-infrared end falls short. The tolerance is kept until that is resolved.
 
 ## Test Suite Details
 

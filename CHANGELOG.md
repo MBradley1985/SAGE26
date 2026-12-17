@@ -10,6 +10,18 @@ it says otherwise. See
 
 ## Unreleased
 
+- New `DustGrowthTimescale` (default 100 Myr): the grain-growth time at
+  Z = 0.02 of Asano et al. (2013) eq. 20, hard-coded at their 20 Myr until now.
+  With 20 Myr SAGE26's dust-to-metals ratio sits at the growth ceiling and the
+  z = 0 dust masses are ~0.6 dex above the observations Triani et al. (2020)
+  compare with; 100 Myr brings the dust masses, dust mass function and
+  dust-to-metal ratios to them. **Changes the dust of every DustySAGEMode >= 1
+  run**; the default mini-Millennium run (dust off) is unchanged (660 datasets
+  bit-identical). Listed in `input/millennium_all.par`. Known tension:
+  with the observed dust masses, Mentari's 250 micron luminosity function
+  falls short at the bright end, and `tests/test_mentari_sed.sh` fails that
+  check (~0.23 dex against 0.20).
+
 Build provenance and an optional SED post-processing; the model and its
 default galaxy output are unchanged (mini-Millennium regression baseline
 bit-identical, 660 datasets).

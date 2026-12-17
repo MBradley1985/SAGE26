@@ -656,6 +656,8 @@ struct params
     int32_t    DustSNIaYields;          // 0: Iwamoto et al. 1999; 1: Seitenzahl et al. 2013
     double     DustBinaryFraction;      // fraction of 3-16 Msun stars in SNIa binaries
     double     DustGrowthMaxDtoZ;       // grain growth stops at this dust-to-metals ratio (0.5: Dusty-SAGE source; 1: Asano et al. 2013)
+    double     DustGrowthTimescale;     // grain-growth time tau_acc,0 at Z = 0.02 [Myr] (Asano et al. 2013 eq. 20; Triani et al. 2020
+                                        // eq. 13): 100 by default, which matches the z = 0 dust observations; 20 is their value
     int32_t    DustCountAGB, DustCountSN;                              // stellar masses per yield table (computed)
     double     DustMassAGB[DUST_MAXYIELDS], DustMassSN[DUST_MAXYIELDS];  // their masses [Msun]
     double     DustQAGB[3][DUST_MAXYIELDS][DUST_METALGRID];  // AGB C, N, O yields [Msun per star]

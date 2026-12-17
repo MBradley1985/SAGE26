@@ -471,10 +471,15 @@ The stars alone (`MagNoDust_*`) give g, r, i, z, J, H and K luminosity
 functions that follow GAMA (Driver et al. 2012), mostly within ~0.1 dex (K
 0.2-0.3 dex low at the very bright end), and the 250, 350 and 500 micron
 luminosity functions follow HerMES (Vaccari et al. 2010) within their errors.
-The dust dims too much: with it the bright end falls 0.4-0.8 dex below GAMA in
-the optical and near-infrared, and 1-2 mag in the FUV and NUV (at 10^10 Msun
-the median A_FUV is ~3 mag, where ~1-2 is observed), most of it in the diffuse
-ISM, as SAGE26's dust-to-gas ratios are high. In the u-r and g-r colour
+The dust dims too much: with the old 20 Myr grain-growth time
+(`DustGrowthTimescale 20`) the bright end falls 0.4-0.8 dex below GAMA in the
+optical and near-infrared, and 1-2 mag in the FUV and NUV (at 10^10 Msun the
+median A_FUV is ~3 mag, where ~1-2 is observed), most of it in the diffuse
+ISM, as the dust masses are ~0.6 dex too high. With the default 100 Myr the
+dust masses match the observations and the median A_r at 10^10 Msun falls
+from 1.3 to 0.8 mag, but the r-band bright end is still ~0.45 dex low: with
+realistic dust, Mentari's single screen, grey slopes and random inclinations
+still dim SAGE26's bright galaxies too much. In the u-r and g-r colour
 distributions against SDSS (Blanton et al. 2005) the faint galaxies are too red
 with dust and the bright ones lose their blue cloud; without dust the bright
 ones are too blue.

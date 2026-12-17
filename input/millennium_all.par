@@ -80,6 +80,7 @@ DustSNIIYields              0   %DustySAGEMode SNII yields: 0: Woosley & Weaver 
 DustSNIaYields              0   %DustySAGEMode SNIa yields: 0: Iwamoto et al. 1999; 1: Seitenzahl et al. 2013
 DustBinaryFraction          0.1 %DustySAGEMode: fraction of 3-16 Msun stars in SNIa binaries
 DustGrowthMaxDtoZ           0.5 %DustySAGEMode: grain growth stops at this dust-to-metals ratio, in (0, 1]; 0.5 as the Dusty-SAGE source, 1 is Asano et al. (2013)
+DustGrowthTimescale         100 %DustySAGEMode: grain-growth time at Z = 0.02 [Myr]; 20 is Asano et al. (2013), 100 matches the z = 0 dust observations
 
 %------------------------------------------
 %----- SAGE model parameters --------------

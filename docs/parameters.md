@@ -84,6 +84,7 @@ optional parameters take the listed default if omitted.
 | `DustSNIIYields` | 0/1 | no | `0` | DustySAGEMode SNII yields: 0 = Woosley & Weaver (1995); 1 = Nomoto et al. (2006). |
 | `DustSNIaYields` | 0/1 | no | `0` | DustySAGEMode SNIa yields: 0 = Iwamoto et al. (1999); 1 = Seitenzahl et al. (2013). |
 | `DustGrowthMaxDtoZ` | float | no | `0.5` | DustySAGEMode: grain growth stops at this dust-to-metals ratio, dD/dt = (1 - D / (f Z_metals)) f_H2 D / tau_acc. 0.5 is where the Dusty-SAGE source's growth stops (it limits growth by the gas-phase metals); 1 is Asano et al. (2013) as written, which takes the dust towards all the metals above ~Zsun (dust-to-metals 0.8-0.9). Must be in (0, 1]. |
+| `DustGrowthTimescale` | float | no | `100` | DustySAGEMode: the grain-growth time tau_0 [Myr] at Z = 0.02, tau_acc = tau_0 x 0.02 / Z (Asano et al. 2013 eq. 20; Triani et al. 2020 eq. 13). Asano et al. and Triani et al. use 20 Myr (0.1 micron grains in clouds of 100 cm^-3 at 50 K), which saturates SAGE26's dust-to-metals ratio at the ceiling; 100 brings the z = 0 dust masses, dust mass function and dust-to-metal ratios to the observations Triani et al. compare with (Remy-Ruyer et al. 2014; Santini et al. 2014; Nersesian et al. 2019; Vlahakis et al. 2005; Dunne et al. 2011). Must be > 0. |
 | `DustBinaryFraction` | float | no | `0.1` | DustySAGEMode: fraction of 3-16 Msun stars in binaries that end as SNIa (Dusty-SAGE). |
 
 ---
