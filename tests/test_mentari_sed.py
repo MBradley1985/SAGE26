@@ -399,3 +399,19 @@ def test_level_2_spectra_let_the_dust_be_redone(tmp_path):
         excess = dusty[lit][:, opt] / redone[lit][:, opt] - 1
         assert excess.min() > -1e-5 and excess.max() < 0.01
         assert np.all(young[:, w > ms.tables().wave[-1]] == 0)
+
+
+# -- What the terminal shows ---------------------------------------------------
+
+def test_progress_is_reported(tmp_path, capsys):
+    """A start line (file, snapshots, galaxies), a progress bar when asked
+    for (task 0 in a run), and a finish line with the time."""
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    assert ms.main([str(model), "--bands", "Sdss_r", "--progress"]) == 0
+    out = capsys.readouterr().out
+    assert "model_0.hdf5" in out and "2 snapshots" in out and "10 galaxies" in out
+    assert "100%" in out
+    assert "model_sed_0.hdf5" in out and " s" in out.splitlines()[-1]
+    assert ms.main([str(model), "--bands", "Sdss_r"]) == 0
+    assert "%" not in capsys.readouterr().out            # no bar without --progress

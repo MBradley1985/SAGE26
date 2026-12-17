@@ -49,6 +49,7 @@ SAGE26 -- released under MIT (see LICENSE).
 import argparse
 import functools
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -374,11 +375,12 @@ def ab_mags(wave, spec, band, z, h, om, ol):
 
 # -- One snapshot -------------------------------------------------------------
 
-def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0):
+def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0, tick=None):
     """The light of galaxies at a snapshot, from SFH bins of mass formed and
     their metals (Msun, (n, >= snap + 1)), and with dust = (ColdDust,
     ColdGas (Msun), DiskRadius (Mpc), GalaxyIndex) Mentari's dust.  A dict
-    of (n,) arrays; NaN where there is no light."""
+    of (n,) arrays; NaN where there is no light.  tick(k) is called as k
+    more galaxies are done."""
     n = len(sfh)
     lookback, mass, metal = histories(sfh, mh, a_list, snap, h, om, ol)
     out = {k: np.full(n, np.nan) for b in bands for k in (f"Mag_{b}", f"MagNoDust_{b}")}
@@ -388,6 +390,8 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
         out[k] = np.zeros(n)
     wave_bc = tables().wave
     lit = np.flatnonzero(mass[:, -1] > 0)
+    if tick is not None:
+        tick(n - len(lit))  # no stars, no light: nothing to do
     for start in range(0, len(lit), CHUNK):
         rows = lit[start:start + CHUNK]
         young, old = stellar(lookback, mass[rows], metal[rows])
@@ -411,6 +415,8 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
             out["Spectrum"][rows] = spec
             out["SpectrumYoung"][rows] = _on_grid(wave, wave_bc, young)
             out["SpectrumOld"][rows] = _on_grid(wave, wave_bc, old)
+        if tick is not None:
+            tick(len(rows))
     if level >= 2 and "Spectrum" not in out:
         out.update(_empty_spectra(n, wave_bc if dust is None else _ir_grids(len(wave_bc))[1]))
     return out
@@ -486,10 +492,39 @@ def _write(group, name, data, compress):
     return group.create_dataset(name, data=data, **kw)
 
 
-def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False):
+class Progress:
+    """A progress bar for the galaxies of a file, as SAGE26 draws its own:
+    redrawn in place on a terminal, a line every 10% otherwise."""
+
+    WIDTH = 40
+
+    def __init__(self, total, show):
+        self.total, self.show, self.done = max(total, 1), show, 0
+        self.start, self.shown = time.time(), -1
+        self.tty = sys.stdout.isatty()
+
+    def __call__(self, k):
+        self.done += k
+        if not self.show:
+            return
+        pct = int(100 * self.done / self.total)
+        if not self.tty and pct // 10 == self.shown // 10 and pct < 100:
+            return
+        if pct == self.shown:
+            return
+        self.shown = pct
+        pos = self.WIDTH * self.done // self.total
+        bar = "*" * pos + (">" if pos < self.WIDTH else "") + " " * (self.WIDTH - pos - 1)
+        left = (time.time() - self.start) * (self.total - self.done) / max(self.done, 1)
+        eta = time.strftime("%H:%M:%S", time.gmtime(left))
+        line = f"  Mentari SED [{bar[:self.WIDTH]}] {pct:3d}% | ETA: {eta}"
+        print(("\r" + line) if self.tty else line, end="" if self.tty and pct < 100 else "\n", flush=True)
+
+
+def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False, progress=False):
     """Write the light of every galaxy in a SAGE26 model file to a new file
     beside it, gzip compressed with compress (CompressOutputOn); returns its
-    path."""
+    path.  Prints a line as it starts and ends, and with progress a bar."""
     path = Path(path)
     out = Path(out) if out else out_path(path)
     a_list = _snap_list(path, alist)
@@ -511,7 +546,12 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
         })
         with h5py.File(TABLES, "r") as t:
             hd.attrs["MentariCommit"] = t.attrs["MentariCommit"]
-        for name in sorted((s for s in f if s.startswith("Snap_")), key=lambda s: int(s[5:])):
+        snaps = sorted((s for s in f if s.startswith("Snap_")), key=lambda s: int(s[5:]))
+        n_gal = sum(f[s]["SFHMassDisk"].shape[0] for s in snaps if "SFHMassDisk" in f[s])
+        print(f"Mentari SED: {path} -> {out.name}: {len(snaps)} snapshots, {n_gal} galaxies, "
+              f"{len(bands)} bands, MentariOutput {level}", flush=True)
+        tick = Progress(n_gal, progress)
+        for name in snaps:
             g, snap = f[name], int(name[5:])
             for need in ("SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge"):
                 if need not in g:
@@ -523,7 +563,7 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
                 dust = (g["ColdDust"][:] * mfac, g["ColdGas"][:] * mfac,
                         g["DiskRadius"][:].astype(float) / h, g["GalaxyIndex"][:])
             z = float(g.attrs["redshift"])
-            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level)
+            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level, tick)
             og = o.create_group(name)
             og.attrs.update(redshift=z, num_gals=len(sfh))
             _write(og, "GalaxyIndex", g["GalaxyIndex"][:], compress)
@@ -546,6 +586,7 @@ def main(argv=None):
     ap.add_argument("--bands", default=",".join(DEFAULT_BANDS), help="comma-separated filter names")
     ap.add_argument("--alist", help="the run's snapshot scale-factor list")
     ap.add_argument("--compress", action="store_true", help="gzip + shuffle every dataset (CompressOutputOn)")
+    ap.add_argument("--progress", action="store_true", help="draw a progress bar (SAGE26: task 0)")
     args = ap.parse_args(argv)
     bands = tuple(b.strip() for b in args.bands.split(",") if b.strip())
     bad = [b for b in bands if b not in tables().filters]
@@ -556,7 +597,9 @@ def main(argv=None):
     if args.check:
         return 0
     for m in args.model:
-        print(f"Mentari SED: {m} -> {process_file(m, args.level, bands, args.alist, compress=args.compress)}", flush=True)
+        start = time.time()
+        out = process_file(m, args.level, bands, args.alist, compress=args.compress, progress=args.progress)
+        print(f"Mentari SED: {out} written in {time.time() - start:.1f} s", flush=True)
     return 0
 
 

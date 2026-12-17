@@ -59,6 +59,9 @@ _doxygen/
 tests/baseline/microuchuu/
 
 plotting/
+!plotting/
+plotting/*
+!plotting/validate_seds.py
 
 # Build provenance stamp written by the Makefile
 src/.build_info
