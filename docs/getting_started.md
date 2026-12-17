@@ -64,6 +64,7 @@ python plotting/allresults-local.py                       # z=0 diagnostics
 python plotting/allresults-local.py path/to/output/       # specify output dir
 python plotting/allresults-history.py                     # multi-redshift diagnostics
 python plotting/allresults-compare.py                     # compare several runs (MODELS list at the top)
+python plotting/validate_seds.py                          # with MentariSEDOn: SED files, LFs and colours vs observations
 ```
 
 To reproduce the figures and quoted numbers of the SAGE26 papers (each script is

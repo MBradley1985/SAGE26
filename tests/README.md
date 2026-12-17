@@ -76,6 +76,18 @@ Tests are only built and run when all required source files are present.
 bash run_integration_tests.sh
 ```
 
+### SED post-processing test
+
+```bash
+tests/test_mentari_sed.sh            # from the SAGE26 folder; KEEP_OUTPUT=1 keeps the run
+```
+
+Runs mini-Millennium with `MentariSEDOn 1` (history toggles off, `DustySAGEMode 1`) and checks
+that an unknown band is refused at start-up, that `plotting/validate_seds.py` passes the SED
+file, that the stars alone give z = 0 r and K luminosity functions within 0.15 dex (median) of
+GAMA, that the dust only dims the light from FUV to r, and that the 250 micron luminosity function
+follows HerMES. Needs the mini-Millennium trees and a Python with numpy, h5py and scipy (~5 min).
+
 ## Test Suite Details
 
 ### 1. Conservation Laws (`test_conservation.c`) - 37 tests

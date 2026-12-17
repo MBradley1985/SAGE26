@@ -387,16 +387,18 @@ static int32_t mentari_prepare(struct params *run_params)
  *
  * Runs sed/mentari_sed.py on <OutputDir>/<FileNameGalaxies>_<task>.hdf5, which
  * writes <FileNameGalaxies>_sed_<task>.hdf5 beside it, so the work is shared
- * out as the run was.  Returns EXIT_SUCCESS or FILE_NOT_FOUND if the script
+ * out as the run was.  Every task prints its start and finish; task 0 also
+ * draws a progress bar, as SAGE26 does for the trees.  Returns EXIT_SUCCESS or FILE_NOT_FOUND if the script
  * fails (the model file itself is complete either way).
  */
 static int32_t mentari_run(const struct params *run_params)
 {
     char options[3 * MAX_STRING_LEN], cmd[MENTARI_CMD_LEN];
     mentari_options(run_params, options, sizeof(options));
-    snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\" \"%s/%s_%d.hdf5\" --alist \"%s\"%s",
+    snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\" \"%s/%s_%d.hdf5\" --alist \"%s\"%s%s",
              run_params->MentariPython, MENTARI_SCRIPT, run_params->OutputDir, run_params->FileNameGalaxies,
-             run_params->ThisTask, run_params->FileWithSnapList, options);
+             run_params->ThisTask, run_params->FileWithSnapList, options,
+             run_params->ThisTask == 0 ? " --progress" : "");
     if(system(cmd) != 0) {
         fprintf(stderr, "Error: the SED post-processing failed on task %d:\n  %s\n", run_params->ThisTask, cmd);
         return FILE_NOT_FOUND;

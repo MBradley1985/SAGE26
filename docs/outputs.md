@@ -466,11 +466,27 @@ L_IR / nu L_nu(8 micron) ~ 5 of Elbaz et al. 2011, where Mentari's gives
 20-55); and the GALEX NUV, WFC3 F110W and WFPC2 F300W filters are taken from
 their own rows of Mentari's filter file.
 
-**Mini-Millennium, z = 0** (`DustySAGEMode 1`): the g, r, i, z and K
-luminosity functions follow GAMA (Driver et al. 2012), and the 250 micron one
-H-ATLAS (Dye et al. 2010). The UV is dimmed too much: at 10^10 Msun the median
-A_FUV is ~3 mag, where ~1-2 is observed, most of it in the diffuse ISM, as
-SAGE26's dust-to-gas ratios are high. `MagNoDust_*` gives the stars alone.
+**Mini-Millennium, z = 0** (`DustySAGEMode 1`; `plotting/validate_seds.py`).
+The stars alone (`MagNoDust_*`) give g, r, i, z, J, H and K luminosity
+functions that follow GAMA (Driver et al. 2012), mostly within ~0.1 dex (K
+0.2-0.3 dex low at the very bright end), and the 250, 350 and 500 micron
+luminosity functions follow HerMES (Vaccari et al. 2010) within their errors.
+The dust dims too much: with it the bright end falls 0.4-0.8 dex below GAMA in
+the optical and near-infrared, and 1-2 mag in the FUV and NUV (at 10^10 Msun
+the median A_FUV is ~3 mag, where ~1-2 is observed), most of it in the diffuse
+ISM, as SAGE26's dust-to-gas ratios are high. In the u-r and g-r colour
+distributions against SDSS (Blanton et al. 2005) the faint galaxies are too red
+with dust and the bright ones lose their blue cloud; without dust the bright
+ones are too blue.
+
+**While it runs** each task prints a line as it starts (file, snapshots,
+galaxies, bands) and as it ends (time); task 0 also draws a progress bar.
+
+**Checking a run.** `python plotting/validate_seds.py <OutputDir>` checks each
+SED file (datasets, values, rows against the model file) and plots the
+comparisons above, the evolution of the magnitudes and L_IR, and, for
+`MentariOutput 2`, spectra. `tests/test_mentari_sed.sh` runs mini-Millennium
+with `MentariSEDOn` and checks the same at z = 0.
 
 **The tables.** `sed/data/mentari_tables.hdf5` (29 MB) holds Mentari's tables
 (BC03, every filter curve, the Dale and Safarzadeh templates), packed once from
