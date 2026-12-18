@@ -3178,9 +3178,20 @@ def plot_18_smf_redshift_grid():
     _bin18_smf = {}  # store per-bin SMF for comparison printout
     _alignment = {}  # bin -> [(model, snap, z)] for the alignment report
 
+    def _bracket18(model, z):
+        """The output snapshots either side of z, and the weight of the second, or None."""
+        zs = np.asarray(model['redshifts'])
+        sn = np.arange(model['first_snap'], model['last_snap'] + 1)
+        lo, hi = sn[zs[sn] <= z], sn[zs[sn] >= z]
+        if len(lo) == 0 or len(hi) == 0:
+            return None
+        s1, s2 = int(lo[np.argmax(zs[lo])]), int(hi[np.argmin(zs[hi])])
+        return s1, s2, 0.0 if s1 == s2 else (z - zs[s1]) / (zs[s2] - zs[s1])
+
     for i, (z_lo, z_hi) in enumerate(z_bins):
         ax = axes_flat[i]
         z_mid = 0.5 * (z_lo + z_hi)
+        _z_mill = None   # Millennium's redshift in this panel; miniUchuu is interpolated to it
 
         # The model that samples this bin most coarsely sets the epoch for the panel;
         # the rest are matched to the redshift it actually landed on, not to the bin
@@ -3193,27 +3204,53 @@ def plot_18_smf_redshift_grid():
                 z_lo, z_hi, z_ref=z_ref_panel)
             if snap_num is None:
                 continue
-            _alignment.setdefault(f'{z_lo:.1f}-{z_hi:.1f}', []).append(
-                (model['label'], snap_num, snap_z))
+            if model['label'] == 'SAGE26 (Millennium)':
+                _z_mill = snap_z
+            # The two simulations have different snapshot tables, and in some bins
+            # (6.5-7.5, 9.5-12) no pair of snapshots lies closer than dz ~ 0.25-0.4,
+            # which at these redshifts shifts the SMF by a few tenths of a dex. So
+            # miniUchuu's log phi (and bootstrap band) is interpolated linearly in z
+            # between its two snapshots bracketing Millennium's redshift. Where the
+            # snapshots already match (dz < 0.005) the snapshot is used directly.
+            interp = None
+            if (model['label'] == 'SAGE26 (miniUchuu)' and _z_mill is not None
+                    and abs(snap_z - _z_mill) > 0.005):
+                interp = _bracket18(model, _z_mill)
+            if interp is None:
+                _alignment.setdefault(f'{z_lo:.1f}-{z_hi:.1f}', []).append(
+                    (model['label'], snap_num, snap_z))
+            else:
+                _alignment.setdefault(f'{z_lo:.1f}-{z_hi:.1f}', []).append(
+                    (model['label'], f'{interp[0]}/{interp[1]} (interpolated)', _z_mill))
             snap_name = f'Snap_{snap_num}'
 
             try:
                 model_files = find_model_files(model['path'])
-                d = read_snap_from_files(model_files, snap_name,
-                                         ['StellarMass'],
-                                         mass_convert=model['mass_convert'])
-                if not d:
+
+                def _log_mstar(sn):
+                    d = read_snap_from_files(model_files, f'Snap_{sn}', ['StellarMass'],
+                                             mass_convert=model['mass_convert'])
+                    m = d['StellarMass'] if d else np.array([])
+                    return np.log10(m[m > 0])
+
+                log_m = _log_mstar(snap_num)
+                if len(log_m) == 0:
                     continue
-                m_stars = d['StellarMass']
-                w = m_stars > 0
-                if np.sum(w) == 0:
-                    continue
-                log_m = np.log10(m_stars[w])
 
                     # Use bootstrap for SAGE26 models
                 if model['label'].startswith('SAGE26') and model.get('band', True):
-                    x, phi, phi_lo, phi_hi, _ = mass_function_bootstrap(
-                        log_m, model['volume'], binwidth, n_boot=100)
+                    if interp is None:
+                        x, phi, phi_lo, phi_hi, _ = mass_function_bootstrap(
+                            log_m, model['volume'], binwidth, n_boot=100)
+                    else:
+                        s1, s2, t = interp
+                        # a fixed range so both snapshots share bins (edges as the default)
+                        a = mass_function_bootstrap(_log_mstar(s1), model['volume'], binwidth,
+                                                    mass_range=(4.0, 14.0), n_boot=100)
+                        b = mass_function_bootstrap(_log_mstar(s2), model['volume'], binwidth,
+                                                    mass_range=(4.0, 14.0), n_boot=100)
+                        x = a[0]
+                        phi, phi_lo, phi_hi = ((1 - t) * a[k] + t * b[k] for k in (1, 2, 3))
                     valid = np.isfinite(phi)
                     ax.plot(x[valid], phi[valid],
                             lw=model['lw'], color=model['color'],

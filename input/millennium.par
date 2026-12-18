@@ -59,13 +59,13 @@ SaveFullSFH                 0   %0: switch off
 SaveFullMH                  0   %0: switch off; 1: also save stellar metal mass per SFH bin (needs SaveFullSFH = 1)
 SaveFullICS                 0   %0: switch off; 1: also save ICS_disrupt/ICS_accrete and their histories per SFH bin, and metals with SaveFullMH (needs SaveFullSFH = 1)
 
-DarkSAGEMode                0   %0: switch off; 1: SAGE26 bulk recipes shared over 30 radial annuli, SAGE26's DiskScaleRadius (output identical to SAGE26); 2: as 1, DiskScaleRadius from the annuli; 3: as 2, SF law evaluated per annulus
-DustySAGEMode               0   %0: switch off; 1: passive dust within SAGE26's metals; 2: Dusty-SAGE delayed yields and dust
+DarkSAGEMode                1   %0: switch off; 1: SAGE26 bulk recipes shared over 30 radial annuli, SAGE26's DiskScaleRadius (output identical to SAGE26); 2: as 1, DiskScaleRadius from the annuli; 3: as 2, SF law evaluated per annulus
+DustySAGEMode               1   %0: switch off; 1: passive dust within SAGE26's metals; 2: Dusty-SAGE delayed yields and dust
 
-MentariSEDOn                0   %0: switch off; 1: after the run, each galaxy's light (Mentari: Triani+20,23) to <FileNameGalaxies>_sed_<task>.hdf5 (HDF5 output; writes the SFH/MH bins itself)
-MentariOutput               0   %0: absolute AB mags with/without dust, L_IR, dust depths; 1: also apparent mags at each snapshot's redshift; 2: also rest-frame spectra
+MentariSEDOn                2   %0: switch off; 1: after the run, each galaxy's light (Mentari: Triani+20,23) to <FileNameGalaxies>_sed_<task>.hdf5 (HDF5 output; writes the SFH/MH bins itself)
+MentariOutput               2   %0: absolute AB mags with/without dust, L_IR, dust depths; 1: also apparent mags at each snapshot's redshift; 2: also rest-frame spectra
 
-CompressOutputOn            0   %0: switch off; 1: gzip + shuffle compress the HDF5 galaxy datasets (lossless, ~10x smaller with full histories)
+CompressOutputOn            1   %0: switch off; 1: gzip + shuffle compress the HDF5 galaxy datasets (lossless, ~10x smaller with full histories)
 
 %------------------------------------------
 %----- SAGE model parameters --------------
