@@ -58,11 +58,15 @@ def _expand_master(filepath):
     Core_N groups are external links to those files. It carries no Snap_ groups of its
     own but does claim frac_volume_processed = 1.0, so feeding it in alongside the real
     files would double the summed volume and halve every mass function. Expand it to
-    what it points at; drop anything else that holds no snapshots.
+    what it points at; drop files without snapshots or simulation metadata.
     """
     try:
         with h5.File(filepath, 'r') as f:
             if any(key.startswith('Snap_') for key in f.keys()):
+                if 'Header/Simulation' not in f:
+                    print(f"  Warning: {filepath} has no Header/Simulation metadata; "
+                          "skipping it")
+                    return []
                 return [filepath]
             base = os.path.dirname(os.path.abspath(filepath))
             linked = []
