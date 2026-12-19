@@ -499,9 +499,12 @@ with. Method 2 (default dust) brings the bright ends to GAMA (r -0.02 dex, K
 1.3 mag at 10^10 Msun) and the bright end of the total infrared luminosity
 function to IRAS (Sanders et al. 2003, within 0.2 dex). Its 250 micron
 luminosity function is 0.3-0.6 dex low at the bright end (0.5-0.7 with
-Safarzadeh templates): the dust-rich galaxies absorb too little light per unit
-dust, and one screen per galaxy cannot let most optical light escape while
-still warming the diffuse dust that dominates the far-infrared. In the u-r and g-r colour
+Safarzadeh templates). The total infrared is right, so the glow of the dust-rich
+galaxies is too warm: their template is picked from L_IR alone, whatever their
+dust mass. Picking it from L_IR / M_dust instead (tried, not adopted) brings the
+brightest bin from 0.6 to 0.4 dex low, but lowers the fainter galaxies at
+160-500 micron, as the Dale et al. (2014) templates spread the dust over a wide
+range of starlight intensities. In the u-r and g-r colour
 distributions against SDSS (Blanton et al. 2005) the faint galaxies are too red
 with dust and the bright ones lose their blue cloud; without dust the bright
 ones are too blue.
