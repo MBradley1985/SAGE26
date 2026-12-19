@@ -90,6 +90,7 @@ void darksage_annulus_rates(const int p, double sfr_bin[N_BINS], double h2_bin[N
             case 5: f_H2 = fH2_kmt09(Sigma_gas, Z); break;
             case 6: f_H2 = calculate_H2_fraction_K13(Sigma_gas, Z, 5.0); break;
             case 7: f_H2 = calculate_H2_fraction_GD14(Sigma_gas, Z, rs_pc); break;
+            case 8: f_H2 = calculate_molecular_fraction_Leroy08(Sigma_gas, Sigma_star, rs_pc); break;
             default: f_H2 = 0.0; break;   /* 0, 2: no H2 tracking */
         }
         if(f_H2 < 0.0) f_H2 = 0.0;

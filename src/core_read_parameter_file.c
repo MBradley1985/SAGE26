@@ -548,8 +548,8 @@ int read_parameter_file(const char *fname, struct params *run_params)
 
     /* SF prescription must be one of the eight implemented recipes; the
        H2-tracking predicate (sf_prescription_tracks_h2) relies on this range. */
-    if(run_params->SFprescription < 0 || run_params->SFprescription > 7) {
-        fprintf(stderr,"Error: SFprescription = %d is not valid; it must be in [0, 7].\n", run_params->SFprescription);
+    if(run_params->SFprescription < 0 || run_params->SFprescription > 8) {
+        fprintf(stderr,"Error: SFprescription = %d is not valid; it must be in [0, 8].\n", run_params->SFprescription);
         fprintf(stderr,"Please change the value for the parameter 'SFprescription' in the parameter file (%s)\n", fname);
         ABORT(EXIT_FAILURE);
     }
@@ -652,13 +652,13 @@ int read_parameter_file(const char *fname, struct params *run_params)
        tracks H2; the surface-density-dependent depletion times (H2DepletionMode 2-4)
        are local laws evaluated annulus by annulus. */
     if(FG_TDEP(run_params) && !sf_prescription_tracks_h2(run_params->SFprescription)) {
-        fprintf(stderr, "Error: H2DepletionMode = %d needs an H2-tracking SFprescription (1, 3-7); SFprescription = %d does not track H2.\n",
+        fprintf(stderr, "Error: H2DepletionMode = %d needs an H2-tracking SFprescription (1, 3-8); SFprescription = %d does not track H2.\n",
                 run_params->H2DepletionMode, run_params->SFprescription);
         ABORT(EXIT_FAILURE);
     }
     /* The local laws (modes 2-4) need the radial integration, or in DarkSAGEMode 3 the disc
        annuli; DarkSAGEMode 1-2 run the bulk recipes and need the radial integration as mode 0
-       does.  Modes 1 and 5 are constant depletion times and need neither. */
+       does.  Modes 1, 5 and 6 are constant depletion times and need neither. */
     if(run_params->H2DepletionMode >= 2 && run_params->H2DepletionMode <= 4
        && run_params->DarkSAGEMode != 3 && !run_params->H2RadialIntegrationOn) {
         fprintf(stderr, "Error: H2DepletionMode = %d needs H2RadialIntegrationOn = 1.\n", run_params->H2DepletionMode);

@@ -30,7 +30,7 @@ of halo properties. Test trees for the
 | Two-regime CGM model with self-regulating precipitation | `CGMrecipeOn` | Dekel & Birnboim (2006), Voit (2015) |
 | FIRE stellar feedback | `FIREmodeOn` | Muratov et al. (2015) |
 | Feedback-free burst galaxies | `EnhancedStarFormationOn` | Li et al. (2024), Boylan-Kolchin (2025) |
-| 8 star formation prescriptions, 6 of them H2-based | `SFprescription` | BR06, S25, KD12, KMT09, K13, GD14 |
+| 9 star formation prescriptions, 7 of them H2-based | `SFprescription` | BR06, S25, KD12, KMT09, K13, GD14, Leroy+08 |
 | Separate merger/instability bulge tracking | `BulgeSizeOn` | Tonini et al. (2016) |
 | ICS assembly tracking (written with `SaveFullICS`) | always on | — |
 | Full star formation history arrays | `SaveFullSFH` | — |
@@ -140,6 +140,7 @@ Full descriptions, defaults, and the model-parameter (non-switch) list are in
 | 5 | Krumholz, McKee & Tumlinson (2009) |
 | 6 | Krumholz (2013) |
 | 7 | Gnedin & Draine (2014) |
+| 8 | Leroy et al. (2008) H2 |
 
 ### AGN feedback (`AGNrecipeOn`)
 
@@ -225,7 +226,7 @@ cap) rather than a fixed count.
 | `H2DiskAreaOption` | 0–2 | Disk area for H2 surface density: 0=π r_s²; 1=π (3 r_s)²; 2=2π r_s² |
 | `H2RadialIntegrationOn` | 0/1 | Radial ring integration for H2 fraction (slower, more accurate) |
 | `H2RadialNBins` | int | Number of radial bins for ring integration |
-| `H2DepletionMode` | 0-5 | 0 off; 1-5: SFR = M_mol / t_dep (no SfrEfficiency), with t_dep: 1 = 1 Gyr (Lagos+18); 2 KMT09 eq. 10; 3 Krumholz 2013 eqs. 15-16; 4 KDM12 eqs. 4, 8, 9; 5 DarkSage, 2.30 Gyr |
+| `H2DepletionMode` | 0-6 | 0 off; 1-6: SFR = M_mol / t_dep (no SfrEfficiency), with t_dep: 1 = 1 Gyr (Lagos+18); 2 KMT09 eq. 10; 3 Krumholz 2013 eqs. 15-16; 4 KDM12 eqs. 4, 8, 9; 5 DarkSage, 2.30 Gyr; 6 Leroy+08, 1.9 Gyr |
 
 ### Radially resolved discs (`DarkSAGEMode`)
 

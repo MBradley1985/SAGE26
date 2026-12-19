@@ -40,7 +40,7 @@ The function executes the following block once per galaxy per substep:
 
 ## Star formation prescriptions
 
-The `SFprescription` parameter selects one of eight recipes. All share the
+The `SFprescription` parameter selects one of nine recipes. All share the
 same effective star-forming radius `r_eff = 3.0 * DiskScaleRadius` (Milky
 Way calibration) and dynamical time `t_dyn = r_eff / V_vir`.
 
@@ -54,6 +54,7 @@ Way calibration) and dynamical time `t_dyn = r_eff / V_vir`.
 | 5 | Krumholz, McKee & Tumlinson 2009 (KMT09) | Photodissociation-balance H2; same form as KD12 |
 | 6 | Krumholz 2013 (K13) | Two-phase H2 model |
 | 7 | Gnedin & Draine 2014 (GD14) | UV-modulated H2; same form as KMT09 |
+| 8 | Leroy+2008 | H2 from the midplane pressure; same form as BR06 |
 
 The H2-tracking prescriptions compute `H2gas` and `H1gas` either via a
 single-slab calculation (cheaper) or a radial ring integration
@@ -68,6 +69,26 @@ selected by `H2DiskAreaOption`:
 
 The radial mode uses `H2RadialNBins` rings out to `H2RadialRMaxFactor *
 r_disk`.
+
+### Leroy et al. (2008) and how it differs from BR06
+
+Both set the H2-to-HI ratio from a power law in the midplane gas pressure,
+`R_mol = (P / P0)^alpha`, and form stars as `SfrEfficiency * H2gas / t_dyn`.
+What differs is:
+
+| | BR06 (`1`) | Leroy+08 (`8`) |
+|---|---|---|
+| Pressure | stars only, `Sigma_gas * sqrt(Sigma_star)` | eq. 9: stars plus the gas's own gravity |
+| Gas velocity dispersion | 8 km/s | 11 km/s |
+| Stellar scale height | BR06 eq. 9 | `l_star / 7.3` (eq. B3) |
+| `P0 / k_B` | 4.3e4 K cm^-3 | 1.7e4 K cm^-3 (eq. 34) |
+| `alpha` | 0.92 | 0.8 (eq. 34) |
+
+Eq. 34 is the fit to their spirals, which their section 6 recipe applies to
+dwarfs as well; their separate fit to dwarfs (Table 6) is not used. That
+recipe forms stars at a fixed rate, `M_mol / 1.9 Gyr` with `M_mol = H2gas /
+0.74` (helium included): set `H2DepletionMode 6` with `SFprescription 8` for
+the full recipe.
 
 ## Supernova feedback
 
@@ -303,8 +324,8 @@ function only consumes the `FFBRegime` flag.
 
 | Parameter | Effect |
 |-----------|--------|
-| `SFprescription` | Select SF recipe (0-7). |
-| `SfrEfficiency` | Efficiency factor in `epsilon * (Cold or H2) / t_dyn`. Used by SFprescription 0, 1, 4, 5, 7 always, and by 6 in slab mode only. Unused by 2 and 3 (Somerville+25) and by 6 in radial mode. |
+| `SFprescription` | Select SF recipe (0-8). |
+| `SfrEfficiency` | Efficiency factor in `epsilon * (Cold or H2) / t_dyn`. Used by SFprescription 0, 1, 4, 5, 7, 8 always, and by 6 in slab mode only. Unused by 2 and 3 (Somerville+25) and by 6 in radial mode. |
 | `SupernovaRecipeOn` | 0 disables SN feedback entirely. |
 | `FeedbackReheatingEpsilon` | Mass-loading scaling for the reheating term. |
 | `FeedbackEjectionEfficiency` | Fraction of SN energy that drives ejection. |
@@ -325,6 +346,8 @@ See [`parameters.md`](../parameters.md) for full descriptions and defaults.
   feedback recipes.
 - Kauffmann (1996), MNRAS 281, 487 -- cold-gas threshold.
 - Blitz & Rosolowsky (2006), ApJ 650, 933 -- pressure-based H2 fraction.
+- Leroy et al. (2008), AJ 136, 2782 -- pressure-based H2 fraction and fixed
+  H2 depletion time.
 - Krumholz, McKee & Tumlinson (2009), ApJ 693, 216 -- photodissociation
   H2 model.
 - Krumholz, Dekel & McKee (2011), ApJ 745, 69 -- metal-leaving-disk

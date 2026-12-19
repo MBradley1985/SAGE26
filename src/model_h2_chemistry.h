@@ -1,7 +1,7 @@
 /*
  * model_h2_chemistry.h -- public interface for the H2 fraction prescriptions.
  *
- * BR06 (Blitz & Rosolowsky 2006), KD12 (Krumholz & Dekel 2012), K13
+ * BR06 (Blitz & Rosolowsky 2006), Leroy et al. (2008), KD12 (Krumholz & Dekel 2012), K13
  * (Krumholz 2013) with its depletion time, GD14 (Gnedin & Draine 2014),
  * and the shared radial integration over the exponential disk.
  *
@@ -18,6 +18,7 @@ extern "C" {
 
     extern double h2_depletion_time_gyr(const double sigma_gas, const double r_pc, const double v_circ, const int mode);
     extern float calculate_molecular_fraction_BR06(float gas_surface_density_msun_pc2, float stellar_surface_density_msun_pc2, float disk_scale_length_pc);
+    extern double calculate_molecular_fraction_Leroy08(const double sigma_gas, const double sigma_star, const double l_star_pc);
     extern float calculate_molecular_fraction_radial_integration(const int gal, struct GALAXY *galaxies,
                                                       const struct params *run_params,
                                                       double *strdot_code_out);

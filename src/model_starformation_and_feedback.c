@@ -1,7 +1,7 @@
 /*
  * model_starformation_and_feedback.c -- Star formation and supernova feedback.
  *
- * Implements multiple star formation prescriptions (SFprescription 0-7),
+ * Implements multiple star formation prescriptions (SFprescription 0-8),
  * FIRE stellar feedback, and the feedback-free burst (FFB) mode. Updates cold
  * gas, stellar mass, metals, and reheated/ejected gas reservoirs each substep.
  *
@@ -738,11 +738,48 @@ static double sfr_gd14(const int p, struct GALAXY *galaxies, const struct params
 }
 
 /*
+ * SFprescription == 8 -- Leroy et al. (2008) H2 fraction from the midplane
+ * pressure; SF follows the molecular gas.  Their fixed H2 depletion time is
+ * H2DepletionMode 6.  Sets galaxies[p].H2gas.
+ *
+ * Returns the instantaneous SFR strdot [10^10 Msun/h / code time].
+ */
+static double sfr_leroy08(const int p, struct GALAXY *galaxies, const struct params *run_params)
+{
+    const double h = run_params->Hubble_h;
+    const double rs_pc = CODE_LENGTH_TO_PC(galaxies[p].DiskScaleRadius, h);
+
+    galaxies[p].H2gas = 0.0;
+    if(galaxies[p].Vvir <= 0.0 || rs_pc <= 0.0) {
+        return 0.0;
+    }
+
+    // H2 mass: radial integration or single-slab
+    if(run_params->H2RadialIntegrationOn) {
+        calculate_molecular_fraction_radial_integration(p, galaxies, run_params, NULL);
+    } else {
+        const double area_rs2 = (run_params->H2DiskAreaOption == 0) ? 1.0 : (run_params->H2DiskAreaOption == 1) ? 9.0 : 2.0;
+        const double disk_area_pc2 = area_rs2 * M_PI * rs_pc * rs_pc;
+        const double sigma_gas = CODE_MASS_TO_MSUN(galaxies[p].ColdGas, h) / disk_area_pc2;
+        const double sigma_star = CODE_MASS_TO_MSUN(galaxies[p].StellarMass - galaxies[p].BulgeMass, h) / disk_area_pc2;
+        galaxies[p].H2gas = calculate_molecular_fraction_Leroy08(sigma_gas, sigma_star, rs_pc)
+                            * galaxies[p].ColdGas * HYDROGEN_MASS_FRAC;
+    }
+    if(galaxies[p].H2gas > galaxies[p].ColdGas * HYDROGEN_MASS_FRAC) {
+        galaxies[p].H2gas = galaxies[p].ColdGas * HYDROGEN_MASS_FRAC;
+    }
+
+    // we take the typical star forming region as 3.0*r_s using the Milky Way as a guide
+    const double tdyn = SF_DISK_RADIUS_FRAC * galaxies[p].DiskScaleRadius / galaxies[p].Vvir;
+    return run_params->SfrEfficiency * galaxies[p].H2gas / tdyn;
+}
+
+/*
  * H2DepletionMode > 0 -- SFR = M_mol / t_dep for every H2 prescription, in place of its
  * efficiency x M_H2 / t_dyn law.  M_mol = H2gas / HYDROGEN_MASS_FRAC (helium included,
  * as in all the depletion-time laws).  t_dep follows H2DepletionMode (see
- * h2_depletion_time_gyr in model_h2_chemistry.c): modes 1 (1 Gyr) and 5 (DarkSage) are
- * constants, set here; modes 2-4 are local laws, integrated over the disk in
+ * h2_depletion_time_gyr in model_h2_chemistry.c): modes 1 (1 Gyr), 5 (DarkSage) and 6
+ * (Leroy+08) are constants, set here; modes 2-4 are local laws, integrated over the disk in
  * calculate_molecular_fraction_radial_integration, which stores the effective M_mol / SFR in
  * H2DepletionTime_Gyr.
  *
@@ -751,7 +788,7 @@ static double sfr_gd14(const int p, struct GALAXY *galaxies, const struct params
 static double sfr_fixing_gas_tdep(const int p, struct GALAXY *galaxies, const struct params *run_params)
 {
     const int mode = run_params->H2DepletionMode;
-    if(mode == 1 || mode == 5) {
+    if(mode == 1 || mode == 5 || mode == 6) {
         /* constant depletion times: no dependence on the disc */
         galaxies[p].H2DepletionTime_Gyr = (galaxies[p].H2gas > 0.0) ? (float)h2_depletion_time_gyr(0.0, 0.0, 0.0, mode) : -1.0f;
     }
@@ -1506,6 +1543,7 @@ static void starformation_and_feedback_darksage(const int p, const int centralga
  *   5 = Krumholz, McKee & Tumlinson 2009 (KMT09)
  *   6 = Krumholz 2013 (K13)
  *   7 = Gnedin & Draine 2014 (GD14), 2016 Erratum fit
+ *   8 = Leroy et al. 2008 H2 fraction
  *
  * SN feedback uses FIRE (Muratov+2015) when FIREmodeOn=1, otherwise fixed
  * reheating epsilon. Ejected mass set by energy budget. Calls
@@ -1563,6 +1601,7 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
         case 5: strdot = sfr_kmt09(p, galaxies, run_params); break;
         case 6: strdot = sfr_k13(p, galaxies, run_params); break;
         case 7: strdot = sfr_gd14(p, galaxies, run_params); break;
+        case 8: strdot = sfr_leroy08(p, galaxies, run_params); break;
         default:
             fprintf(stderr, "No star formation prescription selected!\n");
             ABORT(0);

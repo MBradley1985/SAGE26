@@ -10,6 +10,13 @@ it says otherwise. See
 
 ## Unreleased
 
+- New `SFprescription 8`: H2 from the midplane pressure relation of Leroy et
+  al. (2008; eqs. 9, 34 and B3), forming stars at `SfrEfficiency * H2 / t_dyn`
+  as the other H2 recipes. New `H2DepletionMode 6`: their fixed H2 star
+  formation efficiency, 5.25e-10 per yr (a 1.9 Gyr depletion time), for any H2
+  recipe; the two together are the paper's full recipe. Both work in every
+  `DarkSAGEMode`. The defaults are unchanged.
+
 - The docs say how far the SED light can be trusted beyond z = 0, from a
   comparison with 3D-HST at z = 1-3 (`docs/outputs.md`).
 

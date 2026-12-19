@@ -804,6 +804,11 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
                             galaxies[cgal].MetalsColdGas / galaxies[cgal].ColdGas : 0.0;
                         const double f_H2 = calculate_H2_fraction_GD14((double)Sigma_gas, met_abs, (double)rs_pc);
                         h2gas_fresh = f_H2 * (galaxies[cgal].ColdGas * HYDROGEN_MASS_FRAC);
+                    } else if(run_params->SFprescription == 8) {
+                        // Leroy+08
+                        const double Sigma_star = CODE_MASS_TO_MSUN(galaxies[cgal].StellarMass - galaxies[cgal].BulgeMass, h) / disk_area_pc2;
+                        h2gas_fresh = calculate_molecular_fraction_Leroy08(Sigma_gas, Sigma_star, rs_pc)
+                                      * (galaxies[cgal].ColdGas * HYDROGEN_MASS_FRAC);
                     }
                 }
             }

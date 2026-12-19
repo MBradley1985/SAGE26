@@ -6,6 +6,8 @@
  * - BR06 pressure-based f_H2 (bounds, limits, power-law index, stellar floor)
  * - KD12 / K13 / GD14 shielding-based f_H2 (bounds, metallicity guards)
  * - K13 depletion time (positivity, two-phase term)
+ * - Leroy+08 pressure-based f_H2 (eqs. 9, 34, B3), with the t_dyn law and with
+ *   their fixed depletion time (H2DepletionMode 6), bulk and annulus paths
  * - Radial integration over the exponential disk (hydrogen budget invariant)
  * - HI bookkeeping through starformation_and_feedback():
  *     H1 = (1 - f_ion) * (X_H * ColdGas - H2)  >= 0 by construction
@@ -27,6 +29,7 @@
 #include "../src/model_misc.h"
 #include "../src/model_starformation_and_feedback.h"
 #include "../src/model_h2_chemistry.h"
+#include "../src/model_darksage_sf.h"
 
 /* Tolerance for pinned float-precision reference values: tight enough to
  * catch any real change to the fits, loose enough for cross-platform libm. */
@@ -369,6 +372,94 @@ void test_tdep_darksage_without_radial_integration() {
                  "H2DepletionTime_Gyr output holds the DarkSage depletion time");
 }
 
+/* Leroy et al. (2008) f_H2 from their equations in cgs units, independent of the source's
+ * own unit factors: sigma_*,z (eq. B3), P_h (eq. 9), R_mol (eq. 34), f = R / (1 + R) (eq. 8). */
+static double leroy08_f_h2_cgs(const double sigma_gas, const double sigma_star, const double l_star_pc)
+{
+    const double G = 6.6743e-8, k_B = 1.380649e-16, pc = 3.085678e18, msun_pc2 = 1.98841e33 / (pc * pc);
+    const double sg = sigma_gas * msun_pc2, ss = sigma_star * msun_pc2;
+    const double sigma_z = sqrt(2.0 * M_PI * G * l_star_pc * pc / 7.3) * sqrt(ss);
+    const double stars = (ss > 0.0) ? 11.0e5 / sigma_z * ss : 0.0;
+    const double r_mol = pow(0.5 * M_PI * G * sg * (sg + stars) / k_B / 1.7e4, 0.8);
+    return r_mol / (1.0 + r_mol);
+}
+
+void test_leroy08_molecular_fraction() {
+    BEGIN_TEST("Leroy+08: f_H2 follows their eqs. 9, 34 and B3");
+
+    /* Gas-poor, balanced, and star-free points: the last keeps only the gas self-gravity
+     * term of eq. 9, which BR06 leaves out. */
+    ASSERT_CLOSE(leroy08_f_h2_cgs(10.0, 100.0, 3000.0), calculate_molecular_fraction_Leroy08(10.0, 100.0, 3000.0),
+                 1e-3, "f_H2(Sigma_gas=10, Sigma_*=100, l_*=3 kpc)");
+    ASSERT_CLOSE(leroy08_f_h2_cgs(3.0, 5.0, 8000.0), calculate_molecular_fraction_Leroy08(3.0, 5.0, 8000.0),
+                 1e-3, "f_H2(Sigma_gas=3, Sigma_*=5, l_*=8 kpc)");
+    ASSERT_CLOSE(leroy08_f_h2_cgs(50.0, 0.0, 1000.0), calculate_molecular_fraction_Leroy08(50.0, 0.0, 1000.0),
+                 1e-3, "f_H2 without stars");
+    ASSERT_EQUAL_FLOAT(calculate_molecular_fraction_Leroy08(0.0, 100.0, 3000.0), 0.0, "No gas gives f_H2 = 0");
+    ASSERT_EQUAL_FLOAT(calculate_molecular_fraction_Leroy08(10.0, 100.0, 0.0), 0.0, "No disk gives f_H2 = 0");
+}
+
+void test_leroy08_star_formation() {
+    BEGIN_TEST("Leroy+08: SFR = SfrEfficiency x H2 / t_dyn, or their fixed 1.9 Gyr with H2DepletionMode 6");
+
+    /* H2DepletionMode 0 uses the t_dyn law shared by the H2 recipes, t_dyn = 3 r_s / Vvir.
+     * Mode 6 is the paper's SFE(H2) = 5.25e-10 yr^-1 on the molecular gas, helium included:
+     * SFR = 0.525 Gyr^-1 * H2gas / X_H, whatever the disk size.  Checked for a small and a
+     * large disk, with the radial integration and the single slab. */
+    struct params rp;
+    setup_br06_radial_params(&rp);
+    rp.SFprescription = 8;
+    rp.H2DiskAreaOption = 1;
+    rp.UnitTime_in_s = 3.08568e19;   /* (Mpc)/(km/s) */
+    const double gyr_to_code = SEC_PER_GIGAYEAR * rp.Hubble_h / rp.UnitTime_in_s;
+    const double rs_vals[2] = {0.002, 0.008};
+    for(int radial = 0; radial < 2; radial++) {
+        rp.H2RadialIntegrationOn = radial;
+        for(int k = 0; k < 2; k++) {
+            struct GALAXY gal[2];
+            rp.H2DepletionMode = 0;
+            run_sf_driver(gal, &rp, 1.0, rs_vals[k], 2.0);
+            ASSERT_GREATER_THAN(gal[0].H2gas, 0.0, "Disk forms H2");
+            ASSERT_CLOSE(rp.SfrEfficiency * gal[0].H2gas * 200.0 / (3.0 * rs_vals[k]), gal[0].SfrDisk[0], SFR_RATIO_RTOL,
+                         "Mode 0: SFR = SfrEfficiency * H2 / t_dyn");
+            rp.H2DepletionMode = 6;
+            run_sf_driver(gal, &rp, 1.0, rs_vals[k], 2.0);
+            ASSERT_CLOSE(0.525 / gyr_to_code * gal[0].H2gas / HYDROGEN_MASS_FRAC, gal[0].SfrDisk[0], SFR_RATIO_RTOL,
+                         "Mode 6: SFR = SFE(H2) * M_mol");
+            ASSERT_CLOSE(1.0 / 0.525, gal[0].H2DepletionTime_Gyr, FLOAT_RTOL, "Mode 6: depletion time is 1.9 Gyr");
+        }
+    }
+}
+
+void test_leroy08_annulus() {
+    BEGIN_TEST("Leroy+08: a disc annulus follows the same law as the bulk disk");
+
+    struct params rp;
+    setup_br06_radial_params(&rp);
+    rp.SFprescription = 8;
+    rp.UnitTime_in_s = 3.08568e19;
+    const double gyr_to_code = SEC_PER_GIGAYEAR * rp.Hubble_h / rp.UnitTime_in_s;
+    struct GALAXY gal[1];
+    memset(gal, 0, sizeof(gal));
+    gal[0].Vvir = 200.0;
+    gal[0].DiskScaleRadius = 0.003;
+    gal[0].DiscGas[0] = 0.1;
+    gal[0].DiscStars[0] = 0.5;
+    gal[0].DiscRadii[1] = 0.003;
+    double sfr[N_BINS], h2[N_BINS];
+    darksage_annulus_rates(0, sfr, h2, gal, &rp);
+
+    const double r_pc = CODE_LENGTH_TO_PC(0.003, rp.Hubble_h);
+    const double area = M_PI * r_pc * r_pc;
+    const double f = calculate_molecular_fraction_Leroy08(CODE_MASS_TO_MSUN(0.1, rp.Hubble_h) / area,
+                                                          CODE_MASS_TO_MSUN(0.5, rp.Hubble_h) / area, r_pc);
+    ASSERT_CLOSE(f * 0.1 * HYDROGEN_MASS_FRAC, h2[0], FLOAT_RTOL, "Annulus H2 = f_H2 * hydrogen");
+    ASSERT_CLOSE(rp.SfrEfficiency * h2[0] * 200.0 / (3.0 * 0.003), sfr[0], FLOAT_RTOL, "Mode 0: annulus SFR = SfrEfficiency * H2 / t_dyn");
+    rp.H2DepletionMode = 6;
+    darksage_annulus_rates(0, sfr, h2, gal, &rp);
+    ASSERT_CLOSE(0.525 / gyr_to_code * h2[0] / HYDROGEN_MASS_FRAC, sfr[0], FLOAT_RTOL, "Mode 6: annulus SFR = SFE(H2) * M_mol");
+}
+
 int main() {
     BEGIN_TEST_SUITE("H2 Chemistry and Gas-Phase Partition");
 
@@ -387,6 +478,9 @@ int main() {
     test_hi_partition_fully_ionized_dwarf();
     test_tdep_darksage_constant();
     test_tdep_darksage_without_radial_integration();
+    test_leroy08_molecular_fraction();
+    test_leroy08_star_formation();
+    test_leroy08_annulus();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

@@ -521,11 +521,11 @@ struct save_info {
 };
 
 
-/* H2DepletionMode (see docs/parameters.md): 0 off; 1-5 every H2 recipe forms stars at
+/* H2DepletionMode (see docs/parameters.md): 0 off; 1-6 every H2 recipe forms stars at
  * SFR = M_mol / t_dep instead of eff M_H2 / t_dyn, with t_dep from
  *   1  nu_SF = 1/Gyr (Lagos+18); 2 KMT09 eq. 10; 3 Krumholz 2013 eqs. 15-16; 4 KDM12 eqs. 4, 8, 9;
- *   5  DarkSage eps_H2 (Stevens+24 eq. 63) */
-#define H2DEPLETIONMODE_MAX 5
+ *   5  DarkSage eps_H2 (Stevens+24 eq. 63); 6 Leroy+08 SFE(H2) */
+#define H2DEPLETIONMODE_MAX 6
 #define FG_TDEP(p)         ((p)->H2DepletionMode > 0)
 
 struct params
@@ -599,7 +599,7 @@ struct params
     int32_t    UseM200c;                  // 0: Mvir is the tree's own halo mass (default); 1: the Consistent-Trees readers
                                           // take M200c instead of Rockstar's Bryan & Norman Mvir (other readers already give M200c)
     int32_t    StarburstColdGasOn;        // 0: starbursts use H2 (follows SFprescription); 1: all non-FFB starbursts use cold gas
-    int32_t    H2DepletionMode;           // 0 off (default); SFR = M_mol / t_dep with 1 nu_SF = 1/Gyr (Lagos+18); 2 KMT09 eq. 10; 3 Krumholz 2013 eqs. 15-16; 4 KDM12 eqs. 4, 8, 9; 5 DarkSage
+    int32_t    H2DepletionMode;           // 0 off (default); SFR = M_mol / t_dep with 1 nu_SF = 1/Gyr (Lagos+18); 2 KMT09 eq. 10; 3 Krumholz 2013 eqs. 15-16; 4 KDM12 eqs. 4, 8, 9; 5 DarkSage; 6 Leroy+08
 
     /* baryonic physics calibration parameters */
     double RecycleFraction;       /* fraction of stellar mass returned to cold gas by SN */

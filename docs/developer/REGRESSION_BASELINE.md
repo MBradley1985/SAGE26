@@ -53,7 +53,7 @@ compared dataset by dataset.
 
 ## Option-combination coverage
 
-The physics option matrix (8 SF prescriptions x FIRE x FFB x CGM x AGN x
+The physics option matrix (9 SF prescriptions x FIRE x FFB x CGM x AGN x
 H2 options x ...) is still larger than what any baseline can cover, though
 the pre-release toggle removals have shrunk it considerably.
 Out-of-range flag values and physically meaningless combinations are

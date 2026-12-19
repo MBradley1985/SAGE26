@@ -1,7 +1,7 @@
 /*
  * model_h2_chemistry.c -- Molecular gas fraction prescriptions.
  *
- * BR06 (Blitz & Rosolowsky 2006) pressure-based H2, KD12 (Krumholz &
+ * BR06 (Blitz & Rosolowsky 2006) and Leroy et al. (2008) pressure-based H2, KD12 (Krumholz &
  * Dekel 2012), K13 (Krumholz 2013), KMT09-style two-phase fits, GD14
  * (Gnedin & Draine 2014), the K13 depletion time, and the shared radial
  * integration over the exponential disk.  Surface densities in Msun/pc^2,
@@ -148,6 +148,8 @@ float calculate_molecular_fraction_BR06(float gas_surface_density_msun_pc2, floa
  *      model_starformation_and_feedback.c; the paper quotes (2.35 Gyr)^-1),
  *      after Bigiel et al. (2011).  It acts on M_H2, not M_mol, so the
  *      returned t_dep is (1 / eps_H2) / HYDROGEN_MASS_FRAC.
+ *   6  Leroy et al. (2008, AJ 136, 2782) sec. 6: SFE(H2) = 5.25e-10 yr^-1, t_dep = 1.9 Gyr.
+ *      Their Sigma_H2 includes helium, so it acts on M_mol.
  */
 static const double KMT09_TDEP_GYR     = 2.6;
 static const double KRUMHOLZ_SIGMA_GMC = 85.0;     /* Msun/pc^2 */
@@ -159,6 +161,7 @@ static const double KDM12_Q            = 1.0;
 static const double KDM12_BETA         = 0.0;
 static const double KDM12_PHI_P        = 3.0;
 static const double DARKSAGE_EPS_H2_PER_GYR = 0.435;  /* 4.35e-4 Myr^-1 */
+static const double LEROY08_SFE_H2_PER_GYR  = 0.525;  /* 5.25e-10 yr^-1 */
 
 double h2_depletion_time_gyr(const double sigma_gas, const double r_pc, const double v_circ, const int mode)
 {
@@ -167,6 +170,9 @@ double h2_depletion_time_gyr(const double sigma_gas, const double r_pc, const do
     }
     if(mode == 5) {
         return 1.0 / (DARKSAGE_EPS_H2_PER_GYR * HYDROGEN_MASS_FRAC);
+    }
+    if(mode == 6) {
+        return 1.0 / LEROY08_SFE_H2_PER_GYR;
     }
     if(sigma_gas <= 0.0) {
         return 0.0;
@@ -192,7 +198,43 @@ double h2_depletion_time_gyr(const double sigma_gas, const double r_pc, const do
 }
 
 /*
- * Radially integrated molecular fraction and SFR (used by SF prescriptions 2-6).
+ * H2 molecular fraction from the midplane pressure relation of Leroy et al.
+ * (2008, AJ 136, 2782).
+ *
+ *   P_h = (pi/2) G Sigma_gas (Sigma_gas + (sigma_g / sigma_*,z) Sigma_*)   (eq. 9)
+ *   sigma_*,z = sqrt(2 pi G l_* / 7.3) Sigma_*^0.5                         (eq. B3)
+ *   R_mol = Sigma_H2 / Sigma_HI = (P_h / (1.7e4 K cm^-3 k_B))^0.8          (eq. 34)
+ *   f_H2 = R_mol / (R_mol + 1)                                             (eq. 8)
+ *
+ * with sigma_g = 11 km/s (their appendix B).  Eq. 34 is the fit to their
+ * spirals; their sec. 6 recipe applies it to spirals and dwarfs alike.  The
+ * fixed H2 depletion time of that recipe is H2DepletionMode 6.
+ *
+ * sigma_gas  : total gas surface density, helium included [Msun/pc^2]
+ * sigma_star : stellar disk surface density [Msun/pc^2]
+ * l_star_pc  : stellar disk scale length [pc]
+ */
+static const double LEROY08_SIGMA_G    = 11.0;     /* km/s */
+static const double LEROY08_FLATTENING = 7.3;      /* l_* / h_* */
+static const double LEROY08_P0         = 1.7e4;    /* K cm^-3 */
+static const double LEROY08_ALPHA      = 0.8;
+static const double MSUN_PC3_KMS2_TO_K_CM3 = 4902.0;  /* 1 Msun pc^-3 (km/s)^2 / k_B in K cm^-3 */
+
+double calculate_molecular_fraction_Leroy08(const double sigma_gas, const double sigma_star, const double l_star_pc)
+{
+    if(sigma_gas <= 0.0 || l_star_pc <= 0.0) {
+        return 0.0;
+    }
+    /* Sigma_* / sigma_*,z = Sigma_*^0.5 / sqrt(2 pi G l_* / 7.3), finite without stars */
+    const double star_term = (sigma_star > 0.0)
+        ? LEROY08_SIGMA_G * sqrt(sigma_star / (2.0 * M_PI * G_PC_KMS2_MSUN * l_star_pc / LEROY08_FLATTENING)) : 0.0;
+    const double pressure = 0.5 * M_PI * G_PC_KMS2_MSUN * sigma_gas * (sigma_gas + star_term) * MSUN_PC3_KMS2_TO_K_CM3;
+    const double r_mol = pow(pressure / LEROY08_P0, LEROY08_ALPHA);
+    return r_mol / (1.0 + r_mol);
+}
+
+/*
+ * Radially integrated molecular fraction and SFR (used by every H2 prescription).
  *
  * Integrates f_H2(r) * Sigma_gas(r) over the exponential disk, using the
  * selected molecular fraction prescription per annulus. Optionally returns the
@@ -321,6 +363,10 @@ float calculate_molecular_fraction_radial_integration(const int gal, struct GALA
                        ? powf(sigma_gas_r / Sigma_R1_7, alpha7) : 0.0f;
             f_mol_r = q7 / (1.0f + q7);
             if(f_mol_r > 1.0f) f_mol_r = 1.0f;
+
+        } else if(sfpres == 8) {
+            // Leroy+08
+            f_mol_r = (float)calculate_molecular_fraction_Leroy08(sigma_gas_r, sigma_star_r, rs_pc);
 
         } else {
             f_mol_r = 0.0f;
