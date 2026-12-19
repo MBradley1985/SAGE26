@@ -509,6 +509,23 @@ distributions against SDSS (Blanton et al. 2005) the faint galaxies are too red
 with dust and the bright ones lose their blue cloud; without dust the bright
 ones are too blue.
 
+**Higher redshift.** The light is validated at z = 0 and is approximate beyond
+it. Mentari's authors say the same: their galaxy model is calibrated on local
+galaxies only, and their far-UV is too faint at z = 2 and 3 (Triani et al.
+2023). Against the median 3D-HST galaxy of the same stellar mass (Skelton et al.
+2014; F606W to F160W, mini-Millennium, default dust):
+- *Method 1* is within ~0.15 dex at 10^10-10^10.5 Msun over z = 1-3. At
+  10^9.5-10^10 Msun it is 0.1-0.5 dex too faint, and at 10^10.5-10^11.2 Msun
+  0.2-0.8 dex too bright at z = 2-3.
+- *Method 2*, the better one at z = 0, dims too little: above 10^10 Msun it is
+  0.1-0.4 dex too bright at z = 1 and 0.4-1.4 dex at z = 2-3, most in the
+  rest-frame UV. Its median A_V there is 0.2-0.4 mag, where the 3D-HST fits have
+  0.6-1.1.
+
+Don't rely on the UV and optical light of galaxies above 10^10.5 Msun at z >= 2
+with either method, and don't switch methods between redshifts: it puts a step
+in any evolution.
+
 **While it runs** each task prints a line as it starts (file, snapshots,
 galaxies, bands) and as it ends (time); task 0 also draws a progress bar.
 

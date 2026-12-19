@@ -10,6 +10,9 @@ it says otherwise. See
 
 ## Unreleased
 
+- The docs say how far the SED light can be trusted beyond z = 0, from a
+  comparison with 3D-HST at z = 1-3 (`docs/outputs.md`).
+
 - The SED figures are part of the plotting scripts, drawn when a run has SED
   files: `allresults-local.py` (luminosity functions, colours, spectra),
   `allresults-history.py` (evolution) and `allresults-compare.py` (both, for
