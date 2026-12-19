@@ -144,6 +144,8 @@ def _expand_master(filepath):
     files would double the summed volume and halve every mass function. Expand it to
     what it points at; drop files without snapshots or simulation metadata.
     """
+    if re.search(r'_sed(_\d+)?\.hdf5$', filepath):
+        return []    # a run's SED file, found from its model file (find_sed_files)
     try:
         with h5.File(filepath, 'r') as f:
             if any(key.startswith('Snap_') for key in f.keys()):
@@ -223,6 +225,106 @@ def read_simulation_params(filepath):
     return params
 
 
+# ========================== SED FILES (MentariSEDOn) ==========================
+
+# Driver et al. (2012) GAMA z = 0 LFs: M_AB - 5 log10 h, phi per (Mpc/h)^3 per 0.5 mag
+SED_DRIVER = {
+    'GALEX_FUV': ('FUV', 'lf1500_z0_driver12.data'), 'GALEX_NUV': ('NUV', 'lf2300_z0_driver12.data'),
+    'Sdss_u': ('u', 'lfu_z0_driver12.data'), 'Sdss_g': ('g', 'lfg_z0_driver12.data'),
+    'Sdss_r': ('r', 'lfr_z0_driver12.data'), 'Sdss_i': ('i', 'lfi_z0_driver12.data'),
+    'Sdss_z': ('z', 'lfz_z0_driver12.data'), 'TwoMass_J': ('J', 'lfj_z0_driver12.data'),
+    'TwoMass_H': ('H', 'lfh_z0_driver12.data'), 'TwoMass_Ks': ('K', 'lfk_z0_driver12.data'),
+}
+# Vaccari et al. (2010) HerMES z < 0.2 LFs: log nu L_nu [Lsun], log phi per Mpc^3 per dex;
+# dataset, wavelength [micron], column of phi
+SED_VACCARI = (('LIR', None, 7), ('Mag_SPIRE_250um', 250.0, 1), ('Mag_SPIRE_350um', 350.0, 3),
+               ('Mag_SPIRE_500um', 500.0, 5))
+# SDSS (Blanton et al. 2005) colour distributions in bins of M_r - 5 log10 h: blue band, red
+# band, label, file, colour bin
+SED_COLOURS = (('Sdss_u', 'Sdss_r', 'u-r', 'ur_colours_SDSS.data', 0.09),
+               ('Sdss_g', 'Sdss_r', 'g-r', 'gr_colours_SDSS.data', 0.05))
+SED_MR_HALF_WIDTH = 0.375
+SED_Z0 = 0.1                # the observations are drawn below this redshift
+
+
+def find_sed_files(model_files, snapshot):
+    """
+    The SED file beside every model file (model_sed_N.hdf5 for model_N.hdf5, written with
+    MentariSEDOn), in the same order; [] unless all are there and hold the model files'
+    galaxies, row for row, at that snapshot.
+    """
+    sed_files = []
+    for path in model_files:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        name, _, task = stem.rpartition('_')
+        name = f'{name}_sed_{task}' if name and task.isdigit() else f'{stem}_sed'
+        sed = os.path.join(os.path.dirname(path), name + '.hdf5')
+        if not os.path.isfile(sed):
+            if sed_files:
+                print(f'  Warning: {sed} is missing; leaving out the SED figures')
+            return []
+        try:
+            with h5.File(path, 'r') as model, h5.File(sed, 'r') as light:
+                if not np.array_equal(model[snapshot]['GalaxyIndex'][:], light[snapshot]['GalaxyIndex'][:]):
+                    print(f'  Warning: {sed} holds other galaxies than {path}; leaving out the SED figures')
+                    return []
+        except (OSError, KeyError) as exc:
+            print(f'  Warning: could not match {sed} to its model file ({exc}); leaving out the SED figures')
+            return []
+        sed_files.append(sed)
+    return sed_files
+
+
+def sed_log_luminosity(values, wavelength):
+    """log10 L_IR [Lsun] (wavelength None), or log10 nu L_nu [Lsun] from absolute AB magnitudes
+    at a wavelength in micron; the galaxies with none are dropped."""
+    values = np.asarray(values, dtype=float)    # single precision overflows below
+    if wavelength is not None:
+        l_nu = 4 * np.pi * (10 * 3.0856e18)**2 * 10**(-0.4 * (values + 48.6))   # erg/s/Hz, 10 pc
+        values = l_nu * 2.99792458e14 / wavelength / 3.828e33
+    return np.log10(values[np.isfinite(values) & (values > 0)])
+
+
+def sed_plot_phi(ax, values, edges, volume, **kwargs):
+    """log10 of the number density per unit of values, where there are galaxies."""
+    counts, _ = np.histogram(values, edges)
+    w = counts > 0
+    ax.plot(0.5 * (edges[1:] + edges[:-1])[w], np.log10(counts[w] / volume / np.diff(edges)[w]), **kwargs)
+
+
+def sed_plot_driver(ax, band, scale, **kwargs):
+    """GAMA points times scale (Driver et al. 2012); returns their magnitudes."""
+    mag, phi, err = np.loadtxt(os.path.join(DataDir, 'lf2', SED_DRIVER[band][1]))[:, :3].T
+    w = phi > 0
+    mag, phi, err = mag[w], phi[w] * scale, err[w] * scale
+    # Error bars larger than phi reach down to the bottom of the panel
+    low = np.log10(phi) - np.log10(np.maximum(phi - err, phi * 1e-2))
+    ax.errorbar(mag, np.log10(phi), yerr=[low, np.log10(1 + err / phi)], ls='none', label='Driver+12 (GAMA)', **kwargs)
+    return mag
+
+
+def sed_plot_vaccari(ax, column, **kwargs):
+    """HerMES points (Vaccari et al. 2010); 0 marks no data, the errors are log10 too."""
+    obs = np.loadtxt(os.path.join(DataDir, 'lf2', 'lfs_SPIRE_z0_vaccari10.data'))
+    obs = obs[obs[:, column] != 0]
+    ratio = 10**(obs[:, column + 1] - obs[:, column])
+    ax.errorbar(obs[:, 0], obs[:, column], yerr=[-np.log10(np.maximum(1 - ratio, 1e-2)), np.log10(1 + ratio)],
+                ls='none', label='Vaccari+10 (HerMES)', **kwargs)
+
+
+def sed_sdss_colours(filename):
+    """{M_r - 5 log10 h: (colour, probability density)} from an SDSS file."""
+    blocks, current = {}, None
+    with open(os.path.join(DataDir, 'Colours', filename)) as f:
+        for line in f:
+            if 'Mr_Pet=' in line:
+                current = float(line.split('Mr_Pet=')[1].split(')')[0])
+                blocks[current] = []
+            elif not line.startswith('#') and line.strip() and current is not None:
+                blocks[current].append([float(x) for x in line.split()[:2]])
+    return {k: np.array(v) for k, v in blocks.items()}
+
+
 def model_colors(n):
     """One colour per model, from MODEL_COLORS or sampled from MODEL_CMAP (COLOR_MODE)."""
     if COLOR_MODE == 'cmap':
@@ -292,6 +394,11 @@ class Model:
 
         with h5.File(self.files[0], 'r') as f:
             self.fields = set(f[f'Snap_{max(self.available_snapshots)}'].keys())
+        self.sed_files = find_sed_files(self.files, f'Snap_{self.local_snap}')
+        self.sed_fields = set()
+        if self.sed_files:
+            with h5.File(self.sed_files[0], 'r') as f:
+                self.sed_fields = set(f[f'Snap_{self.local_snap}'].keys())
 
         self._cache = {}
         self._masks = {}
@@ -342,6 +449,40 @@ class Model:
                     data = data * self.UnitMass_Msun / self.Hubble_h
                 self._cache[key] = data
         return self._cache[key]
+
+    def get_sed(self, snap, field):
+        """As get, from the SED files (one value per galaxy), in their stored units."""
+        if field not in self.sed_fields:
+            raise MissingField(self, field)
+        key = (snap, 'SED', field)
+        if key not in self._cache:
+            data = []
+            for filepath in self.sed_files:
+                with h5.File(filepath, 'r') as f:
+                    if f'Snap_{snap}' in f:
+                        data.append(f[f'Snap_{snap}'][field][:].astype(float))
+            data = np.concatenate(data) if data else np.array([])
+            self._cache[key] = data[self.mask(snap)] if data.size else data
+        return self._cache[key]
+
+    def get_spectra(self, snap, w):
+        """Wavelengths, and the spectra with and without dust of the galaxies w (indices as in get)."""
+        for field in ('Wavelength', 'Spectrum', 'SpectrumYoung', 'SpectrumOld'):
+            if field not in self.sed_fields:
+                raise MissingField(self, field)
+        rows = np.sort(np.flatnonzero(self.mask(snap))[w])
+        start, dusty, stars = 0, [], []
+        for filepath in self.sed_files:
+            with h5.File(filepath, 'r') as f:
+                group = f[f'Snap_{snap}']
+                n = len(group['GalaxyIndex'])
+                here = rows[(rows >= start) & (rows < start + n)] - start
+                start += n
+                wave = group['Wavelength'][:]
+                if len(here) > 0:
+                    dusty.append(group['Spectrum'][here])
+                    stars.append(group['SpectrumYoung'][here] + group['SpectrumOld'][here])
+        return wave, np.concatenate(dusty), np.concatenate(stars)
 
     def thin(self, snap, w, n):
         """
@@ -2079,6 +2220,245 @@ def local_half_mass_radius_vs_stellar_mass(models):
     save_figure('half_mass_radius_vs_stellar_mass', fig, dpi=150)
 
 
+def local_h2_fraction_vs_stellar_mass(models):
+    print('Plotting H2 fraction vs stellar mass')
+
+    plt.figure()
+    ax = plt.subplot(111)
+
+    # f_H2 = H2 / (HI + H2), the fraction the observations give: ColdGas also holds
+    # helium and ionised gas.
+    plotted = False
+    for m in models:
+        snap = m.local_snap
+        H2Gas = m.get(snap, 'H2gas')
+        HIGas = m.get(snap, 'H1gas')
+        StellarMass = m.get(snap, 'StellarMass')
+
+        w = np.where((StellarMass > 1.0e8) & (H2Gas + HIGas > 0.0))[0]
+        if len(w) == 0 or not np.any(H2Gas[w] > 0.0):
+            print(f'  {m.label}: no galaxies with M* > 1e8 and H2.')
+            continue
+        log_mass = np.log10(StellarMass[w])
+        H2Fraction = H2Gas[w] / (H2Gas[w] + HIGas[w])
+
+        # Median and 16th-84th percentiles of all galaxies, in bins of at least 10
+        bin_edges = np.arange(8.0, 12.01, 0.2)
+        bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+        percentiles = np.full((3, len(bin_centers)), np.nan)
+        for i in range(len(bin_centers)):
+            in_bin = (log_mass >= bin_edges[i]) & (log_mass < bin_edges[i + 1])
+            if np.sum(in_bin) >= 10:
+                percentiles[:, i] = np.percentile(H2Fraction[in_bin], [16, 50, 84])
+        ax.fill_between(bin_centers, percentiles[0], percentiles[2], color=m.color, alpha=0.2, lw=0)
+        ax.plot(bin_centers, percentiles[1], color=m.color, ls=m.ls, lw=2.5, label=f'{m.label}: median ± 1σ')
+        plotted = True
+
+    if not plotted:
+        print('  Skipping H2_fraction_vs_stellar_mass: no galaxies with M* > 1e8 and H2.\n')
+        plt.close()
+        return
+
+    # The observations are median log(MH2/M*) and log(MHI/M*), so f_H2 = r / (1 + r)
+    # with r their ratio. Bars: the 1-sigma scatters of the two in quadrature, as if
+    # independent. Greys, as the colours are the models'.
+    def plot_observed_fraction(mass, h2, h2_down, h2_up, hi, hi_down, hi_up, **kwargs):
+        fraction = lambda log_r: 1.0 / (1.0 + 10.0 ** -log_r)
+        log_r = h2 - hi
+        mid = fraction(log_r)
+        yerr = [mid - fraction(log_r - np.hypot(h2_down, hi_up)),
+                fraction(log_r + np.hypot(h2_up, hi_down)) - mid]
+        _, _, bars = ax.errorbar(mass + imf_shift('chabrier'), mid, yerr=yerr, ms=7, elinewidth=1.2,
+                                 ls='none', zorder=5, **kwargs)
+        bars[0].set_alpha(0.4)
+
+    # xGASS (Catinella+18) and xCOLD GASS (Saintonge+17), non-detections at their upper
+    # limits. Columns 3 and 4 are offsets from the median. The last bin is left out:
+    # its medians are non-detections.
+    try:
+        h2 = np.loadtxt(os.path.join(DataDir, 'Gas', 'MolecularGasRatio_NonDetEQUpperLimits.dat'))[:-1]
+        hi = np.loadtxt(os.path.join(DataDir, 'Gas', 'HIGasRatio_NonDetEQUpperLimits.dat'))[:-1]
+        plot_observed_fraction(h2[:, 0], *h2[:, 1:].T, *hi[:, 1:].T, fmt='s', color='0.35',
+                               label='xGASS + xCOLD GASS')
+    except Exception as e:
+        print(f"Warning: Could not load the xGASS gas ratios: {e}")
+
+    # Calette+18, by type. Columns 3 and 4 are the 1-sigma bounds. HI is interpolated
+    # to the masses of the H2 points.
+    for kind, name, marker in (('LTGs', 'late types', 'o'), ('ETGs', 'early types', 'D')):
+        try:
+            h2 = np.loadtxt(os.path.join(DataDir, 'Gas', f'RH2-Mstars_Callette18-{kind}.dat'))
+            hi = np.loadtxt(os.path.join(DataDir, 'Gas', f'RHI-Mstars_Callette18-{kind}.dat'))
+            hi = np.array([np.interp(h2[:, 0], hi[:, 0], hi[:, k]) for k in (1, 2, 3)])
+            plot_observed_fraction(h2[:, 0], h2[:, 1], h2[:, 1] - h2[:, 2], h2[:, 3] - h2[:, 1],
+                                   hi[0], hi[0] - hi[1], hi[2] - hi[0], fmt=marker, color='0.5',
+                                   mfc='white', label=f'Calette+18 {name}')
+        except Exception as e:
+            print(f"Warning: Could not load the Calette+18 {kind} gas ratios: {e}")
+
+    ax.set_xlabel(r'$\log_{10} M_{\rm stars}\ (M_{\odot})$')
+    ax.set_ylabel(r'$f_{\rm H_2} = M_{\rm H_2} / (M_{\rm HI} + M_{\rm H_2})$')
+    ax.set_xlim(8.0, 12.0)
+    ax.set_ylim(0.0, 1.0)
+    ax.legend(loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=2, frameon=False, fontsize=10)
+
+    save_figure('H2_fraction_vs_stellar_mass', dpi=150, bbox_inches='tight')
+
+
+# The galaxy light (SED files, MentariSEDOn): models without them are left out.
+
+def sed_models(models, name, fields):
+    """The models whose SED files hold any of the fields."""
+    use = []
+    for m in models:
+        if any(f in m.sed_fields for f in fields):
+            use.append(m)
+        else:
+            print(f"  Leaving {m.label!r} out of {name}: "
+                  + ('its SED files lack what it needs' if m.sed_files else 'no SED files (MentariSEDOn)'))
+    if not use:
+        print(f'  Skipping {name}: no model has the SED files it needs\n')
+    return use
+
+
+def sed_at_z0(m):
+    return m.redshift(m.local_snap) < SED_Z0
+
+
+def local_sed_luminosity_functions(models):
+    print('Plotting the UV to near-infrared luminosity functions (SED files)')
+    models = sed_models(models, 'sed_luminosity_functions', [f'Mag_{b}' for b in SED_DRIVER])
+    if not models:
+        return
+
+    bands = [b for b in SED_DRIVER if any(f'Mag_{b}' in m.sed_fields for m in models)]
+    ncol = min(len(bands), 5)
+    nrow = -(-len(bands) // ncol)
+    fig, axes = plt.subplots(nrow, ncol, figsize=(4.2 * ncol, 4.2 * nrow), sharey=True, squeeze=False)
+    for ax in axes.flat[len(bands):]:
+        ax.set_visible(False)
+    for ax, band in zip(axes.flat, bands):
+        lo, hi = -25.0, -13.0
+        if any(sed_at_z0(m) for m in models):
+            mag = sed_plot_driver(ax, band, 2.0, fmt='o', ms=3, color='0.45', capsize=2)  # per (Mpc/h)^3 per mag
+            lo, hi = mag.min() - 1.0, mag.max() + 1.0
+        for m in models:
+            if f'Mag_{band}' not in m.sed_fields:
+                continue
+            h = m.Hubble_h      # in h units, so that models with different h compare
+            for name, style in (('Mag', dict(lw=2)), ('MagNoDust', dict(lw=1.3, ls='--'))):
+                mags = m.get_sed(m.local_snap, f'{name}_{band}')
+                sed_plot_phi(ax, mags[np.isfinite(mags)] - 5 * np.log10(h), np.arange(lo, hi + 0.25, 0.5),
+                             m.volume * h**3, color=m.color, **style)
+        ax.set_title(SED_DRIVER[band][0])
+        ax.set_xlabel(r'$M_{\rm AB} - 5\log_{10}h$', fontsize=12)
+        ax.set_xlim(hi, lo)
+        ax.set_ylim(-6, -0.5)
+    for ax in axes[:, 0]:
+        ax.set_ylabel(r'$\log_{10}\phi\ (h^3\,\mathrm{Mpc}^{-3}\ \mathrm{mag}^{-1})$', fontsize=12)
+    handles = axes[0, 0].get_legend_handles_labels()[0] + model_legend_handles(models) \
+        + [Line2D([], [], color='grey', ls='--', lw=1.3, label='no dust')]
+    axes[0, 0].legend(handles=handles, frameon=False, fontsize=9)
+
+    fig.tight_layout()
+    save_figure('sed_luminosity_functions', fig, dpi=150)
+
+
+def local_sed_infrared_luminosity_functions(models):
+    print('Plotting the infrared luminosity functions (SED files)')
+    models = sed_models(models, 'sed_infrared_luminosity_functions', ['LIR'])
+    for m in list(models):
+        if not np.any(m.get_sed(m.local_snap, 'LIR') > 0):
+            print(f'  Leaving {m.label!r} out: no dust in its SED files')
+            models.remove(m)
+    if not models:
+        return
+
+    panels = [p for p in SED_VACCARI if any(p[0] in m.sed_fields for m in models)]
+    fig, axes = plt.subplots(1, len(panels), figsize=(4.2 * len(panels), 4.4), sharey=True, squeeze=False)
+    for ax, (field, wavelength, column) in zip(axes[0], panels):
+        if any(sed_at_z0(m) for m in models):
+            sed_plot_vaccari(ax, column, fmt='o', ms=3, color='0.45', capsize=2)
+        for m in models:
+            if field in m.sed_fields:
+                sed_plot_phi(ax, sed_log_luminosity(m.get_sed(m.local_snap, field), wavelength),
+                             np.arange(6.0, 13.1, 0.25), m.volume, color=m.color, ls=m.ls, lw=2, label=m.label)
+        ax.set_title('Total infrared' if wavelength is None else f'{wavelength:.0f} micron')
+        ax.set_xlabel(r'$\log_{10}(L_{\rm IR}/L_\odot)$' if wavelength is None
+                      else r'$\log_{10}(\nu L_\nu/L_\odot)$', fontsize=12)
+        ax.set_xlim(7, 12)
+        ax.set_ylim(-6, -1)
+    axes[0, 0].legend(frameon=False, fontsize=9)
+    axes[0, 0].set_ylabel(r'$\log_{10}\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$', fontsize=12)
+
+    fig.tight_layout()
+    save_figure('sed_infrared_luminosity_functions', fig, dpi=150)
+
+
+def local_sed_colours(models):
+    print('Plotting the u-r and g-r colours (SED files)')
+    needed = {b for c in SED_COLOURS for b in c[:2]}
+    models = [m for m in sed_models(models, 'sed_colours', ['Mag_Sdss_r'])
+              if sed_at_z0(m) and all(f'Mag_{b}' in m.sed_fields for b in needed)]
+    if not models:
+        print('  Skipping sed_colours: needs z = 0 and the Sdss_u, Sdss_g and Sdss_r bands\n')
+        return
+
+    # Petrosian colours in SDSS, total in the models
+    fig, axes = plt.subplots(len(SED_COLOURS), 6, figsize=(20, 7), sharey='row')
+    for row, (blue, red, label, filename, width) in enumerate(SED_COLOURS):
+        sdss = sed_sdss_colours(filename)
+        for ax, mr in zip(axes[row], sorted(sdss, reverse=True)):
+            obs = sdss[mr]
+            ax.fill_between(obs[:, 0], obs[:, 1], color='0.8', lw=0)
+            edges = np.r_[obs[:, 0] - width / 2, obs[-1, 0] + width / 2]
+            for m in models:
+                for name, style in (('Mag', dict(lw=2)), ('MagNoDust', dict(lw=1.2, ls='--'))):
+                    m_r = m.get_sed(m.local_snap, f'{name}_{red}')
+                    colour = m.get_sed(m.local_snap, f'{name}_{blue}') - m_r
+                    w = np.isfinite(colour) & (np.abs(m_r - 5 * np.log10(m.Hubble_h) - mr) <= SED_MR_HALF_WIDTH)
+                    if np.any(w):
+                        density, _ = np.histogram(colour[w], edges, density=True)
+                        ax.plot(obs[:, 0], density, color=m.color, **style)
+            ax.set_title(rf'$M_r - 5\log h = {mr:+.2f}$', fontsize=10)
+            ax.set_xlabel(label, fontsize=12)
+        axes[row, 0].set_ylabel('Probability density', fontsize=12)
+    axes[0, 0].legend(handles=[Patch(facecolor='0.8', label='SDSS (Blanton+05)')] + model_legend_handles(models)
+                      + [Line2D([], [], color='grey', ls='--', lw=1.2, label='no dust')], frameon=False, fontsize=8)
+
+    fig.tight_layout()
+    save_figure('sed_colours', fig, dpi=150)
+
+
+def local_sed_spectra(models):
+    print('Plotting the median spectra in bins of stellar mass (SED files)')
+    models = sed_models(models, 'sed_spectra', ['Spectrum'])
+    if not models:
+        return
+
+    mass_bins = ((9.0, 9.5), (10.0, 10.5), (11.0, 11.5))
+    fig, axes = plt.subplots(1, len(mass_bins), figsize=(5.2 * len(mass_bins), 4.8), sharey=True)
+    for ax, (lo, hi) in zip(axes, mass_bins):
+        for m in models:
+            snap = m.local_snap
+            mass = m.get(snap, 'StellarMass')
+            w = m.thin(snap, np.where((mass >= 10**lo) & (mass < 10**hi))[0], 50)   # at most 50 galaxies
+            if len(w) < 5:
+                continue
+            wave, dusty, stars = m.get_spectra(snap, w)
+            ax.plot(wave, wave * np.median(dusty, axis=0), color=m.color, lw=1.5)
+            ax.plot(wave, wave * np.median(stars, axis=0), color=m.color, lw=1.0, ls=':')
+        ax.set(xscale='log', yscale='log', xlim=(3e2, 1e7), ylim=(1e5, 1e12))
+        ax.set_title(rf'${lo:.1f} < \log_{{10}} M_* < {hi:.1f}$')
+        ax.set_xlabel(r'Rest-frame wavelength ($\AA$)', fontsize=12)
+    axes[0].set_ylabel(r'Median $\lambda L_\lambda\ (L_\odot)$', fontsize=12)
+    axes[0].legend(handles=model_legend_handles(models) + [Line2D([], [], color='grey', ls=':', label='no dust')],
+                   loc='upper right', frameon=False, fontsize=9)
+
+    fig.tight_layout()
+    save_figure('sed_spectra', fig, dpi=150)
+
+
 LOCAL_PLOTS_B = [
     local_baryon_fraction,
     local_mass_reservoir_scatter,
@@ -2095,6 +2475,11 @@ LOCAL_PLOTS_B = [
     local_ejection_efficiency_vs_vvir,
     local_disk_radius_vs_stellar_mass,
     local_half_mass_radius_vs_stellar_mass,
+    local_h2_fraction_vs_stellar_mass,
+    local_sed_luminosity_functions,
+    local_sed_infrared_luminosity_functions,
+    local_sed_colours,
+    local_sed_spectra,
 ]
 
 # HISTORY PLOTS (redshift evolution)
@@ -3542,6 +3927,46 @@ def history_quenched_central_satellite_counts(models):
     save_figure('QuenchedCentralSatelliteCounts', fig, dpi=300, bbox_inches='tight')
 
 
+def history_sed_evolution(models):
+    print('Plotting the evolution of magnitude and infrared luminosity (SED files)')
+    models = sed_models(models, 'SEDEvolution', ['LIR'])
+    if not models:
+        return
+
+    # The r band, or the first band every model has
+    common = sorted(set.intersection(*[{f for f in m.sed_fields if f.startswith('Mag_')} for m in models]))
+    mag_field = 'Mag_Sdss_r' if 'Mag_Sdss_r' in common else (common[0] if common else None)
+
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6))
+    for ax, field in zip(axes, (mag_field, 'LIR')):
+        if field is None:
+            ax.text(0.5, 0.5, 'No band in common', ha='center', transform=ax.transAxes)
+            continue
+        for m in models:
+            z, percentiles = [], []
+            for snap in m.history_snaps:
+                values = m.get_sed(snap, field)
+                if field == 'LIR':
+                    values = np.log10(values[values > 0])
+                values = values[np.isfinite(values)]
+                if len(values) > 0:
+                    z.append(m.redshift(snap))
+                    percentiles.append(np.percentile(values, [16, 50, 84]))
+            if z:
+                low, median, high = np.transpose(percentiles)
+                ax.fill_between(z, low, high, color=m.color, alpha=0.2, lw=0)
+                ax.plot(z, median, color=m.color, lw=2, ls=m.ls, label=f'{m.label}: median, 16th-84th')
+        ax.set_xlabel(r'Redshift $z$', fontsize=14)
+        ax.legend(loc='best', fontsize=10, frameon=False)
+    if mag_field is not None:
+        axes[0].set_ylabel(f'Absolute AB magnitude ({mag_field[4:]})', fontsize=14)
+        axes[0].invert_yaxis()    # brighter up
+    axes[1].set_ylabel(r'$\log_{10} (L_{\rm IR} / L_\odot)$', fontsize=14)
+
+    plt.tight_layout()
+    save_figure('SEDEvolution', fig, dpi=300, bbox_inches='tight')
+
+
 HISTORY_PLOTS_B = [
     history_quenched_fraction_evolution,
     history_halo_mass_function_evolution,
@@ -3553,6 +3978,7 @@ HISTORY_PLOTS_B = [
     history_central_satellite_fraction,
     history_central_satellite_fraction_massive_quiescent,
     history_quenched_central_satellite_counts,
+    history_sed_evolution,
 ]
 
 

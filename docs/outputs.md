@@ -480,7 +480,7 @@ pieces Mentari is built from:
   (Mentari's own option, `add_IR_Dale`), rather than switching to a
   Safarzadeh et al. (2016) template beyond 30 micron.
 
-**Mini-Millennium, z = 0** (`DustySAGEMode 1`; `plotting/validate_seds.py`).
+**Mini-Millennium, z = 0** (`DustySAGEMode 1`).
 The stars alone (`MagNoDust_*`) give g, r, i, z, J, H and K luminosity
 functions that follow GAMA (Driver et al. 2012), mostly within ~0.1 dex (K
 0.2-0.3 dex low at the very bright end), and the 250, 350 and 500 micron
@@ -512,11 +512,15 @@ ones are too blue.
 **While it runs** each task prints a line as it starts (file, snapshots,
 galaxies, bands) and as it ends (time); task 0 also draws a progress bar.
 
-**Checking a run.** `python plotting/validate_seds.py <OutputDir>` checks each
-SED file (datasets, values, rows against the model file) and plots the
-comparisons above, the evolution of the magnitudes and L_IR, and, for
-`MentariOutput 2`, spectra. `tests/test_mentari_sed.sh` runs mini-Millennium
-with `MentariSEDOn` and checks the same at z = 0.
+**Figures.** When a run has SED files, `plotting/allresults-local.py` plots the
+comparisons above and, for `MentariOutput 2`, spectra, and
+`plotting/allresults-history.py` the evolution of the magnitudes and L_IR;
+`plotting/allresults-compare.py` does both for several runs.
+
+**Checking a run.** `python tests/check_sed_files.py <OutputDir>` checks each
+SED file (datasets, values, rows against the model file).
+`tests/test_mentari_sed.sh` runs mini-Millennium with `MentariSEDOn`, checks its
+files the same way and its z = 0 luminosity functions against observations.
 
 **The tables.** `sed/data/mentari_tables.hdf5` (29 MB) holds Mentari's tables
 (BC03, every filter curve, the Dale and Safarzadeh templates), packed once from

@@ -10,6 +10,15 @@ it says otherwise. See
 
 ## Unreleased
 
+- The SED figures are part of the plotting scripts, drawn when a run has SED
+  files: `allresults-local.py` (luminosity functions, colours, spectra),
+  `allresults-history.py` (evolution) and `allresults-compare.py` (both, for
+  several runs). The total infrared luminosity function is new. They replace
+  `plotting/validate_seds.py`, whose file checks moved to
+  `tests/check_sed_files.py`. Both local and compare also plot the H2 fraction,
+  H2 / (HI + H2), against stellar mass with xGASS, xCOLD GASS and Calette et
+  al. (2018).
+
 - New `MentariSEDOn 2`: the SED post-processing with the diffuse ISM's dust
   surface density as Trayford et al. (2020) define it for the relations
   Mentari takes from them (dust within the stellar half-mass radius; Mentari
@@ -53,11 +62,11 @@ bit-identical, 660 datasets).
   `TauV_BC`, `TauV_ISM` and `EtaISM`) or left out after the run.
 - The SED post-processing reports as it runs: each task prints a line as it
   starts and ends, and task 0 draws a progress bar.
-- `plotting/validate_seds.py` checks the SED files and compares the z = 0
-  luminosity functions (FUV to K with GAMA, 250-500 micron with HerMES) and
-  the u-r and g-r colour distributions (SDSS) with observations;
-  `tests/test_mentari_sed.sh` runs it on mini-Millennium. Observations in
-  `data/lf2/` and `data/Colours/`.
+- `tests/check_sed_files.py` checks the SED files, and the plotting scripts
+  (see above) compare the z = 0 luminosity functions (FUV to K with GAMA,
+  250-500 micron with HerMES) and the u-r and g-r colour distributions (SDSS)
+  with observations; `tests/test_mentari_sed.sh` runs the check on
+  mini-Millennium. Observations in `data/lf2/` and `data/Colours/`.
 - The docs' account of mini-Millennium is corrected: the stars alone follow
   GAMA, but Mentari's dust dims the bright end 0.4-0.8 dex in the optical and
   near-infrared, not only in the UV.

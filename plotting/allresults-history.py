@@ -60,6 +60,8 @@ def _expand_master(filepath):
     files would double the summed volume and halve every mass function. Expand it to
     what it points at; drop files without snapshots or simulation metadata.
     """
+    if re.search(r'_sed(_\d+)?\.hdf5$', filepath):
+        return []    # a run's SED file, found from its model file (find_sed_files)
     try:
         with h5.File(filepath, 'r') as f:
             if any(key.startswith('Snap_') for key in f.keys()):
@@ -218,6 +220,34 @@ Examples:
                         help='Directory containing observational data (default: <script_dir>/../data/)')
 
     return parser.parse_args()
+
+
+def find_sed_files(model_files, snapshot):
+    """
+    The SED file beside every model file (model_sed_N.hdf5 for model_N.hdf5, written with
+    MentariSEDOn), in the same order; [] unless all are there and hold the model files'
+    galaxies, row for row, at that snapshot.
+    """
+    sed_files = []
+    for path in model_files:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        name, _, task = stem.rpartition('_')
+        name = f'{name}_sed_{task}' if name and task.isdigit() else f'{stem}_sed'
+        sed = os.path.join(os.path.dirname(path), name + '.hdf5')
+        if not os.path.isfile(sed):
+            if sed_files:
+                print(f'  Warning: {sed} is missing; leaving out the SED figures')
+            return []
+        try:
+            with h5.File(path, 'r') as model, h5.File(sed, 'r') as light:
+                if not np.array_equal(model[snapshot]['GalaxyIndex'][:], light[snapshot]['GalaxyIndex'][:]):
+                    print(f'  Warning: {sed} holds other galaxies than {path}; leaving out the SED figures')
+                    return []
+        except (OSError, KeyError) as exc:
+            print(f'  Warning: could not match {sed} to its model file ({exc}); leaving out the SED figures')
+            return []
+        sed_files.append(sed)
+    return sed_files
 
 
 # ==================================================================
@@ -2009,3 +2039,46 @@ if __name__ == '__main__':
     plt.savefig(outputFile, dpi=300, bbox_inches='tight')
     print('Saved file to', outputFile, '\n')
     plt.close()
+
+    # --------------------------------------------------------
+
+    # Galaxy light, if the run wrote it (MentariSEDOn)
+
+    SedFiles = find_sed_files(file_list, f'Snap_{LastSnap}')
+    if not SedFiles:
+        print('No SED files for this run (MentariSEDOn): no SED figures')
+    else:
+        print('Plotting the evolution of magnitude and infrared luminosity (SED files)')
+
+        with h5.File(SedFiles[0], 'r') as f:
+            mag_fields = [k for k in f[f'Snap_{LastSnap}'] if k.startswith('Mag_')]
+        mag_field = 'Mag_Sdss_r' if 'Mag_Sdss_r' in mag_fields else mag_fields[0]
+
+        fig, axes = plt.subplots(1, 2, figsize=(14, 6))
+        for ax, field, label in ((axes[0], mag_field, f'Absolute AB magnitude ({mag_field[4:]})'),
+                                 (axes[1], 'LIR', r'$\log_{10} (L_{\rm IR} / L_\odot)$')):
+            z, percentiles = [], []
+            for snap in range(FirstSnap, LastSnap + 1):
+                values = read_hdf(SedFiles, f'Snap_{snap}', field)
+                if field == 'LIR':
+                    values = np.log10(values[values > 0])
+                values = values[np.isfinite(values)]
+                if len(values) > 0:
+                    z.append(redshifts[snap])
+                    percentiles.append(np.percentile(values, [16, 50, 84]))
+            if z:
+                low, median, high = np.transpose(percentiles)
+                ax.fill_between(z, low, high, color='steelblue', alpha=0.3, lw=0, label='16th-84th percentiles')
+                ax.plot(z, median, color='steelblue', lw=2, marker='o', ms=4, label='Median, all galaxies')
+                ax.legend(loc='best', fontsize=12, frameon=False)
+            else:
+                ax.text(0.5, 0.5, 'No dust in the SED files', ha='center', transform=ax.transAxes)
+            ax.set_xlabel(r'Redshift $z$', fontsize=14)
+            ax.set_ylabel(label, fontsize=14)
+        axes[0].invert_yaxis()    # brighter up
+
+        plt.tight_layout()
+        outputFile = OutputDir + 'SEDEvolution' + OutputFormat
+        plt.savefig(outputFile, dpi=300, bbox_inches='tight')
+        print('Saved file to', outputFile, '\n')
+        plt.close()

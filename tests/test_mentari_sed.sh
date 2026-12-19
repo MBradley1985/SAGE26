@@ -3,7 +3,7 @@
 # (MentariOutput 1, DustySAGEMode 1, the history toggles off so MentariSEDOn has
 # to switch them on itself) and checks that
 #   - an unknown band in MentariBands stops SAGE26 before any trees are read,
-#   - the run writes model_sed_0.hdf5 and plotting/validate_seds.py passes it
+#   - the run writes model_sed_0.hdf5 and check_sed_files.py passes it
 #     (datasets, values, rows matching the model file),
 #   - at z = 0 the stars alone (MagNoDust) give r- and K-band luminosity
 #     functions that agree with GAMA (Driver et al. 2012) where the box samples
@@ -76,11 +76,11 @@ grep -q "writing the SFH and metal-history bins" "$WORK/on.log" \
     || { echo "FAIL: MentariSEDOn did not switch the history bins on"; fail=1; }
 [ -f "$WORK/run/model_sed_0.hdf5" ] || { echo "FAIL: no model_sed_0.hdf5"; exit 1; }
 
-# 3. The file's datasets, values and rows (plotting/validate_seds.py).
-if "$PY" plotting/validate_seds.py "$WORK/run" --no-plots > "$WORK/validate.log" 2>&1; then
-    echo "PASS: validate_seds.py"
+# 3. The file's datasets, values and rows (check_sed_files.py).
+if "$PY" tests/check_sed_files.py "$WORK/run" > "$WORK/validate.log" 2>&1; then
+    echo "PASS: check_sed_files.py"
 else
-    echo "FAIL: validate_seds.py (see $WORK/validate.log)"; fail=1
+    echo "FAIL: check_sed_files.py (see $WORK/validate.log)"; fail=1
 fi
 
 # 4. z = 0: the stars against GAMA, the dust only dims, 250 micron against HerMES.
