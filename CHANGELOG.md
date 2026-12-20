@@ -10,6 +10,13 @@ it says otherwise. See
 
 ## Unreleased
 
+- `plotting/spectra.py`: spectra of chosen galaxies (`--galaxy`), or of a type
+  and stellar-mass range (`--select`, `--mstar`), at chosen redshifts (`--z`),
+  one by one or as the median of the selection (`--stack`). It builds them from
+  the history bins (`SaveFullSFH 1`, `SaveFullMH 1`) by Mentari's method, with
+  the run's dust and `MentariSEDOn` method, and reads them instead when the SED
+  files hold them (`MentariOutput 2`); the two are identical.
+
 - New `MentariICSOn` (needs `MentariSEDOn`): the SED files also hold the light
   of the intracluster stars, `MagICS_<band>` (and `MagAppICS_<band>` with
   `MentariOutput >= 1`), from their own history bins and without dust; `NaN`
