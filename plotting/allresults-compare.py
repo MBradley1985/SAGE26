@@ -428,8 +428,12 @@ class Model:
     def mask(self, snap):
         """Boolean mask of the galaxies at snap that pass the particle-length and Mvir cuts."""
         if snap not in self._masks:
-            mvir = self._read_raw(snap, 'Mvir') * self.UnitMass_Msun / self.Hubble_h
-            keep = mvir >= MVIR_CUT
+            # GalaxyIndex is always written; the cuts use Len and Mvir when the output has them
+            keep = np.ones(len(self._read_raw(snap, 'GalaxyIndex')), dtype=bool)
+            if MVIR_CUT > 0:
+                if 'Mvir' not in self.fields:
+                    raise MissingField(self, 'Mvir')
+                keep &= self._read_raw(snap, 'Mvir') * self.UnitMass_Msun / self.Hubble_h >= MVIR_CUT
             if 'Len' in self.fields:
                 keep &= self._read_raw(snap, 'Len') >= PARTICLE_LEN_CUT
             self._masks[snap] = keep
@@ -494,10 +498,13 @@ class Model:
         if len(w) <= n:
             return w
         if snap not in self._thin_rank:
+            # those of these fields the output has (OutputFields can leave some out)
             keys = [self.get(snap, f) for f in
-                    ('ColdGas', 'HotGas', 'BulgeMass', 'BlackHoleMass', 'Mvir', 'StellarMass')]
-            rank = np.empty(len(keys[-1]), dtype=np.int64)
-            rank[np.lexsort(keys)] = np.arange(len(keys[-1]))
+                    ('ColdGas', 'HotGas', 'BulgeMass', 'BlackHoleMass', 'Mvir', 'StellarMass')
+                    if f in self.fields]
+            ngal = int(self.mask(snap).sum())
+            rank = np.empty(ngal, dtype=np.int64)
+            rank[np.lexsort(keys) if keys else np.arange(ngal)] = np.arange(ngal)
             self._thin_rank[snap] = rank
         w = w[np.argsort(self._thin_rank[snap][w], kind='stable')]
         return np.random.default_rng(2222).choice(w, n, replace=False)

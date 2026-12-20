@@ -226,6 +226,11 @@ def get_snapshot_redshift(params, snap_num):
     return None
 
 
+# Fields the output does not carry (OutputFields): read_hdf gives NaN for them, so the
+# plots that need them come out empty, and they are listed at the end.
+MISSING_FIELDS = set()
+
+
 def read_hdf(filepaths, snap_num, param):
     """Read and concatenate a parameter from multiple HDF5 files for a given snapshot"""
     data_list = []
@@ -236,11 +241,20 @@ def read_hdf(filepaths, snap_num, param):
                 # Only append if the array has data
                 if data.size > 0:
                     data_list.append(data)
-    
+            elif snap_num in f and 'GalaxyIndex' in f[snap_num] and len(f[snap_num]['GalaxyIndex']) > 0:
+                MISSING_FIELDS.add(param)
+                data_list.append(np.full(len(f[snap_num]['GalaxyIndex']), np.nan))
+
     if not data_list:
         return np.array([])
-    
+
     return np.concatenate(data_list)
+
+
+def report_missing_fields():
+    if MISSING_FIELDS:
+        print(f"\nNot in the output (OutputFields), so the plots that need them are empty: "
+              f"{', '.join(sorted(MISSING_FIELDS))}")
 
 def read_obs_data(obs_dir, filename):
     """Read observational data files"""
@@ -1566,7 +1580,7 @@ if __name__ == '__main__':
             
             # Vectorized calculation for each halo
             for idx, halo_idx in enumerate(w1):
-                halo_galaxies = np.array(halo_to_galaxies[CentralGalaxyIndex[halo_idx]])
+                halo_galaxies = np.array(halo_to_galaxies[CentralGalaxyIndex[halo_idx]], dtype=int)
                 halo_mvir = Mvir[halo_idx]
                 
                 # Use advanced indexing for faster summing
@@ -2106,38 +2120,42 @@ if __name__ == '__main__':
     fig, (ax_cen, ax_sat) = plt.subplots(1, 2, figsize=(16, 7), sharey=True)
 
     base = np.where((Concentration > 0) & (Mvir > 0) & (StellarMass > 1.0e8))[0]
-    w_cen = np.intersect1d(base, np.where(Type == 0)[0])
-    w_sat = np.intersect1d(base, np.where(Type > 0)[0])
+    if len(base) == 0:
+        print('  Skipping concentration_vs_mvir: no galaxies with Concentration > 0 and M* > 1e8.\n')
+        plt.close()
+    else:
+        w_cen = np.intersect1d(base, np.where(Type == 0)[0])
+        w_sat = np.intersect1d(base, np.where(Type > 0)[0])
 
-    # Shared color limits
-    vmin = np.log10(StellarMass[base]).min()
-    vmax = np.log10(StellarMass[base]).max()
+        # Shared color limits
+        vmin = np.log10(StellarMass[base]).min()
+        vmax = np.log10(StellarMass[base]).max()
 
-    for ax, w, title in [(ax_cen, w_cen, 'Centrals'), (ax_sat, w_sat, 'Satellites')]:
-        if len(w) > dilute:
-            sel = sorted(thin(w, dilute))
-        else:
-            sel = w
+        for ax, w, title in [(ax_cen, w_cen, 'Centrals'), (ax_sat, w_sat, 'Satellites')]:
+            if len(w) > dilute:
+                sel = sorted(thin(w, dilute))
+            else:
+                sel = w
 
-        sc = ax.scatter(np.log10(Mvir[sel]), Concentration[sel],
-                        c=np.log10(StellarMass[sel]), s=3, alpha=0.4,
-                        cmap='viridis', vmin=vmin, vmax=vmax, rasterized=True)
-        ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ [M_{\odot}]$', fontsize=14)
-        ax.set_title(f'{title} — z = {redshift:.2f}', fontsize=14)
-        ax.set_xlim(9.5, 15.0)
-        ax.set_ylim(0, 40)
+            sc = ax.scatter(np.log10(Mvir[sel]), Concentration[sel],
+                            c=np.log10(StellarMass[sel]), s=3, alpha=0.4,
+                            cmap='viridis', vmin=vmin, vmax=vmax, rasterized=True)
+            ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ [M_{\odot}]$', fontsize=14)
+            ax.set_title(f'{title} — z = {redshift:.2f}', fontsize=14)
+            ax.set_xlim(9.5, 15.0)
+            ax.set_ylim(0, 40)
 
-    ax_cen.set_ylabel(r'Concentration $c$', fontsize=14)
+        ax_cen.set_ylabel(r'Concentration $c$', fontsize=14)
 
-    cbar = fig.colorbar(sc, ax=ax_sat, pad=0.02)
-    cbar.set_label(r'$\log_{10} M_{\star}\ [M_{\odot}]$', fontsize=14)
-    cbar.solids.set_alpha(1.0)
+        cbar = fig.colorbar(sc, ax=ax_sat, pad=0.02)
+        cbar.set_label(r'$\log_{10} M_{\star}\ [M_{\odot}]$', fontsize=14)
+        cbar.solids.set_alpha(1.0)
 
-    plt.tight_layout()
-    outputFile = OutputDir + 'concentration_vs_mvir' + OutputFormat
-    plt.savefig(outputFile, dpi=150)
-    print('Saved file to', outputFile, '\n')
-    plt.close()
+        plt.tight_layout()
+        outputFile = OutputDir + 'concentration_vs_mvir' + OutputFormat
+        plt.savefig(outputFile, dpi=150)
+        print('Saved file to', outputFile, '\n')
+        plt.close()
 
 # --------------------------------------------------------
 
@@ -2405,49 +2423,49 @@ if __name__ == '__main__':
     else:
         if(len(w) > dilute): w = thin(w, dilute)
 
-    # log_stellar_mass = np.log10(StellarMass[w])
-    # log_disk_radius = np.log10(DiskRadius[w])
-    # log_rvir = np.log10(Rvir[w])
+        # log_stellar_mass = np.log10(StellarMass[w])
+        # log_disk_radius = np.log10(DiskRadius[w])
+        # log_rvir = np.log10(Rvir[w])
 
-    plt.scatter(Rvir[w], DiskRadius[w], s=2, alpha=0.5, rasterized=True)
+        plt.scatter(Rvir[w], DiskRadius[w], s=2, alpha=0.5, rasterized=True)
 
-    # Median line and 1-sigma shading
-    bin_edges = np.logspace(np.log10(Rvir[w].min()), np.log10(Rvir[w].max()), 50)
-    bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-    digitized = np.digitize(Rvir[w], bin_edges)
-    medians = [np.median(DiskRadius[w][digitized == i]) for i in range(1, len(bin_edges))]
-    stds = [np.std(DiskRadius[w][digitized == i]) for i in range(1, len(bin_edges))]
+        # Median line and 1-sigma shading
+        bin_edges = np.logspace(np.log10(Rvir[w].min()), np.log10(Rvir[w].max()), 50)
+        bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+        digitized = np.digitize(Rvir[w], bin_edges)
+        medians = [np.median(DiskRadius[w][digitized == i]) for i in range(1, len(bin_edges))]
+        stds = [np.std(DiskRadius[w][digitized == i]) for i in range(1, len(bin_edges))]
 
-    ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
-    ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ (matching Somerville+18 selection)')
+        ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
+        ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ (matching Somerville+18 selection)')
 
-    # Somerville et al. (2018), GAMA at z=0.1: the stellar-to-halo size ratio
-    # SRHR = r_e / Rvir, tabulated in eight stellar mass bins from log(M*)=9.25 to 11.34.
-    # Taken as published -- the model has already been converted to r_e above.
-    # Both radii are kpc/h here, so the ratio carries no h and needs no correction.
-    try:
-        srhr = np.loadtxt(os.path.join(DataDir, 'SizesAndAM', 'RSRHSomerville.dat'))
-        re_over_rvir = srhr[:, 1]
-        rvir_ref = np.array([Rvir[w].min(), Rvir[w].max()])
-        ax.fill_between(rvir_ref, re_over_rvir.min() * rvir_ref, re_over_rvir.max() * rvir_ref,
-                        color='firebrick', alpha=0.25, zorder=5,
-                        label=r'Somerville+18 SRHR (9.3 < $\log M_\star$ < 11.3)')
-        ax.plot(rvir_ref, np.median(re_over_rvir) * rvir_ref, '--', color='firebrick',
-                lw=2, zorder=6)
-    except Exception as e:
-        print(f"Warning: Could not load RSRHSomerville.dat: {e}")
+        # Somerville et al. (2018), GAMA at z=0.1: the stellar-to-halo size ratio
+        # SRHR = r_e / Rvir, tabulated in eight stellar mass bins from log(M*)=9.25 to 11.34.
+        # Taken as published -- the model has already been converted to r_e above.
+        # Both radii are kpc/h here, so the ratio carries no h and needs no correction.
+        try:
+            srhr = np.loadtxt(os.path.join(DataDir, 'SizesAndAM', 'RSRHSomerville.dat'))
+            re_over_rvir = srhr[:, 1]
+            rvir_ref = np.array([Rvir[w].min(), Rvir[w].max()])
+            ax.fill_between(rvir_ref, re_over_rvir.min() * rvir_ref, re_over_rvir.max() * rvir_ref,
+                            color='firebrick', alpha=0.25, zorder=5,
+                            label=r'Somerville+18 SRHR (9.3 < $\log M_\star$ < 11.3)')
+            ax.plot(rvir_ref, np.median(re_over_rvir) * rvir_ref, '--', color='firebrick',
+                    lw=2, zorder=6)
+        except Exception as e:
+            print(f"Warning: Could not load RSRHSomerville.dat: {e}")
 
-    ax.set_xlabel(r'$R_{\rm vir}\ (\mathrm{kpc}/h)$')
-    ax.set_ylabel(r'$R_{\rm e,disk}\ (\mathrm{kpc}/h)$')
-    # ax.set_xlim(8.0, 12.0)
-    ax.set_ylim(10**-2, 10**2)
-    ax.set_xscale('log')
-    ax.set_yscale('log')
-    ax.legend(loc='upper left', frameon=False, fontsize=11)
+        ax.set_xlabel(r'$R_{\rm vir}\ (\mathrm{kpc}/h)$')
+        ax.set_ylabel(r'$R_{\rm e,disk}\ (\mathrm{kpc}/h)$')
+        # ax.set_xlim(8.0, 12.0)
+        ax.set_ylim(10**-2, 10**2)
+        ax.set_xscale('log')
+        ax.set_yscale('log')
+        ax.legend(loc='upper left', frameon=False, fontsize=11)
 
-    outputFile = OutputDir + 'disk_radius_vs_stellar_mass' + OutputFormat
-    plt.savefig(outputFile, dpi=150)
-    print('Saved file to', outputFile, '\n')
+        outputFile = OutputDir + 'disk_radius_vs_stellar_mass' + OutputFormat
+        plt.savefig(outputFile, dpi=150)
+        print('Saved file to', outputFile, '\n')
 
 #--------------------------------------------------------
 
@@ -2595,3 +2613,5 @@ if __name__ == '__main__':
             sed_infrared_luminosity_functions(SedFiles, Snapshot, z0, volume)
             sed_colours(SedFiles, Snapshot, z0, Hubble_h)
             sed_spectra(SedFiles, Snapshot)
+
+    report_missing_fields()

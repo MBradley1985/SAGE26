@@ -309,6 +309,15 @@ ICS assembly tracking (`ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt`) is always on.
 reservoirs and rates) to the HDF5 output only when they are on; files with both off are
 unchanged. See [`docs/outputs.md`](docs/outputs.md).
 
+**Output size.** Every galaxy is written at every output snapshot, so the files (and
+the time to write them) grow with the volume, the snapshots and the options. Histories,
+annuli, dust and SEDs make each galaxy several times bigger, and SED spectra
+(`MentariOutput 2`) about 200 times; on a large box with every snapshot the output can
+reach many terabytes. List only the snapshots you need (not `NumOutputs -1`), test on
+part of the volume first, switch on only the outputs you will use, and list the galaxy
+fields you want with `OutputFields` (default: all of them). Sizes per option:
+[`docs/outputs.md`](docs/outputs.md#how-big-the-outputs-get).
+
 ### Supported tree formats (`TreeType`)
 
 `lhalo_binary`, `mimic_lhalo_binary`, `lhalo_hdf5`, `consistent_trees_ascii`,

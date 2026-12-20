@@ -36,6 +36,49 @@ Where the writer converts to a more convenient unit (SFR, outflow rate,
 cooling/heating power, merger times) it is noted explicitly in the
 field reference. Everything else is in code units.
 
+## How big the outputs get
+
+Every galaxy is a row in every output snapshot, so a file is roughly rows x
+bytes per row. The rows grow with the volume and with the snapshots in
+`NumOutputs`; the options make each row bigger. Per galaxy row (measured on
+mini-Millennium):
+
+| What | Switched on by | Per row | With `CompressOutputOn 1` |
+|------|----------------|---------|---------------------------|
+| Galaxy properties (92 fields) | always | 0.5 kB | 0.25 kB |
+| Dust reservoirs and rates | `DustySAGEMode >= 1` | 0.03 kB | 0.02 kB |
+| SFH and metal-history bins (4 arrays x 64 bins) | `SaveFullSFH`, `SaveFullMH`; `MentariSEDOn` switches them on | 1.0 kB | 0.12 kB |
+| ICS channel histories (2 more arrays, 4 with `SaveFullMH`) | `SaveFullICS` | 0.25 kB each | ~0.03 kB each |
+| Annuli (10 arrays x 30 annuli) | `DarkSAGEMode >= 1` | 1.2 kB | 0.9 kB |
+| SED file, 20 bands | `MentariOutput 0` | 0.18 kB | 0.13 kB |
+| SED file, 20 bands | `MentariOutput 1` | 0.34 kB | 0.24 kB |
+| SED file with spectra (3 x 8306 wavelengths) | `MentariOutput 2` | 100 kB | 64 kB |
+
+Every extra band in `MentariBands` adds 16 bytes per row at `MentariOutput 1`.
+
+**Snapshots matter most.** Galaxies pile up towards z = 0, so `NumOutputs -1`
+writes many times the rows of a short list: in Millennium the 8 snapshots of
+`input/millennium.par` hold about 12% of the rows of all 64. The run time of
+the SED post-processing grows the same way, and with spectra it is several
+times longer again. On a large box with every snapshot, histories and SED
+spectra, the output can reach many terabytes.
+
+So choose what to write:
+
+- List the snapshots you need rather than `NumOutputs -1`.
+- Test on part of the volume (`FirstFile`, `LastFile`) before a full run.
+- Switch on histories, annuli, dust and SEDs only when you need them, and
+  use `CompressOutputOn 1` for large runs.
+- Write only the galaxy fields you need with `OutputFields` (for example
+  `OutputFields StellarMass,Mvir,Type,SfrDisk,SfrBulge`). `GalaxyIndex` is
+  always written, and with `MentariSEDOn` so are `ColdGas` and `DiskRadius`.
+  The galaxy properties are only ~0.25 kB of a compressed row, so this saves
+  most on runs without histories, annuli or SEDs. The `allresults` scripts
+  read such output: plots that need a field it lacks are left empty or skipped,
+  and the missing fields are listed at the end.
+- Keep `MentariOutput 2` for small volumes or a few snapshots. Spectra can be
+  rebuilt exactly from the model file later (see the SED section).
+
 ## HDF5 layout
 
 ```
@@ -432,6 +475,31 @@ light in.
 `CompressOutputOn = 1` the SED files are gzip + shuffle compressed like the
 model files (the spectra always are).
 
+**Spectra without `MentariOutput 2`.** The spectra are about 64 kB per galaxy
+per snapshot (see [How big the outputs get](#how-big-the-outputs-get)). Every
+spectrum can be rebuilt exactly, bit for bit, from the model file of any run
+with `MentariSEDOn` on, for just the galaxies you need (`rows`, sorted, at
+snapshot `snap`; `alist` the run's snapshot scale factors, and `method` the
+run's `MentariSEDOn`):
+
+```python
+import sys, h5py, numpy as np
+sys.path.insert(0, "<SAGE26>/sed"); import mentari_sed as m
+f = h5py.File("model_0.hdf5"); g = f[f"Snap_{snap}"]
+sim, R = f["Header/Simulation"].attrs, float(f["Header/Runtime"].attrs["RecycleFraction"])
+h, om, ol = float(sim["hubble_h"]), float(sim["omega_matter"]), float(sim["omega_lambda"])
+mf = 1e10 / h
+sfh = (g["SFHMassDisk"][:][rows].astype(float) + g["SFHMassBulge"][:][rows]) * mf / (1 - R)
+mh = (g["MHMetalsDisk"][:][rows].astype(float) + g["MHMetalsBulge"][:][rows]) * mf / (1 - R)
+dust = (g["ColdDust"][:][rows] * mf, g["ColdGas"][:][rows] * mf,
+        g["DiskRadius"][:][rows].astype(float) / h, g["GalaxyIndex"][:][rows])
+out = m.light(sfh, mh, alist, snap, h, om, ol, dust=dust,
+              z=float(g.attrs["redshift"]), level=2, method=method)
+# out["Spectrum"], out["SpectrumYoung"], out["SpectrumOld"], out["Wavelength"]
+```
+
+It takes about 2 ms per galaxy.
+
 **How the light is built.** The method is Mentari's (Triani, Croton & Sinha
 2020; Triani et al. 2023), taken from its code:
 
@@ -595,6 +663,7 @@ array-of-structs.
 | `FileNameGalaxies` | Filename stem; final names are `<stem>_<filenr>` (binary) or `<stem>_<filenr>.hdf5` (HDF5), plus `<stem>.hdf5` master. |
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
 | `CompressOutputOn` | gzip + shuffle compresses every `Snap_<N>` dataset (HDF5 only); values unchanged. |
+| `OutputFields` | Writes only the listed galaxy fields, plus `GalaxyIndex` (HDF5 only); empty writes them all. |
 | `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
 | `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |

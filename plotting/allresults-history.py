@@ -170,6 +170,11 @@ def read_simulation_params(filepath):
     return params
 
 
+# Fields the output does not carry (OutputFields): read_hdf gives NaN for them, so the
+# plots that need them come out empty, and they are listed at the end.
+MISSING_FIELDS = set()
+
+
 def read_hdf(filepaths, snap_num, param):
     """Read and concatenate a parameter from multiple HDF5 files for a given snapshot"""
     data_list = []
@@ -180,11 +185,20 @@ def read_hdf(filepaths, snap_num, param):
                 # Only append if the array has data
                 if data.size > 0:
                     data_list.append(data)
-    
+            elif snap_num in f and 'GalaxyIndex' in f[snap_num] and len(f[snap_num]['GalaxyIndex']) > 0:
+                MISSING_FIELDS.add(param)
+                data_list.append(np.full(len(f[snap_num]['GalaxyIndex']), np.nan))
+
     if not data_list:
         return np.array([])
-    
+
     return np.concatenate(data_list)
+
+
+def report_missing_fields():
+    if MISSING_FIELDS:
+        print(f"\nNot in the output (OutputFields), so the plots that need them are empty: "
+              f"{', '.join(sorted(MISSING_FIELDS))}")
 
 
 def parse_arguments():
@@ -1649,6 +1663,8 @@ if __name__ == '__main__':
             cold  = coldgasFull[snap_idx]
             if np.ndim(cold) == 0 or np.ndim(h2) == 0:
                 continue
+            if len(mstar) == 0:
+                continue  # snapshot not in the output
             if not (len(mstar) == len(cold) == len(h2) > 0):
                 print(f'    snap {snap_idx}: length mismatch '
                       f'mstar={len(mstar)} cold={len(cold)} h2={len(h2)} — skipping')
@@ -2082,3 +2098,5 @@ if __name__ == '__main__':
         plt.savefig(outputFile, dpi=300, bbox_inches='tight')
         print('Saved file to', outputFile, '\n')
         plt.close()
+
+    report_missing_fields()

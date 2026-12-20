@@ -56,6 +56,8 @@ static int32_t write_header(hid_t file_id, const struct forest_info *forest_info
 
 static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, const struct params *run_params);
 static herr_t set_output_filters(hid_t prop, const struct params *run_params);
+static int32_t select_output_fields(char (*field_names)[MAX_STRING_LEN], int32_t *field_on,
+                                    const struct params *run_params);
 static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num_to_write,
                                        struct save_info *save_info, const struct params *run_params);
 
@@ -252,6 +254,16 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                                          sizeof(char), i);
         memcpy(save_info->name_output_fields[i], field_names[i], MAX_STRING_LEN);
     }
+    // OutputFields: which of the galaxy fields to write (all of them when it is empty).
+    save_info->field_on = malloc(NUM_OUTPUT_FIELDS * sizeof(save_info->field_on[0]));
+    CHECK_POINTER_AND_RETURN_ON_NULL(save_info->field_on,
+                                     "Failed to allocate %d elements of size %zu for save_info->field_on",
+                                     NUM_OUTPUT_FIELDS, sizeof(save_info->field_on[0]));
+    const int32_t select_status = select_output_fields(field_names, save_info->field_on, run_params);
+    if(select_status != EXIT_SUCCESS) {
+        return select_status;
+    }
+
     save_info->field_dtypes = malloc(NUM_OUTPUT_FIELDS * sizeof(save_info->field_dtypes[0]));
     CHECK_POINTER_AND_RETURN_ON_NULL(save_info->field_dtypes,
                                      "Failed to allocate %d elements of size %zu for save_info->field_dtypes",
@@ -287,6 +299,9 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
         CREATE_SINGLE_ATTRIBUTE(group_id, "redshift", redshift, H5T_NATIVE_FLOAT);
 
         for(int32_t field_idx = 0; field_idx < NUM_OUTPUT_FIELDS; field_idx++) {
+            if(!save_info->field_on[field_idx]) {
+                continue;  // not in OutputFields
+            }
 
             // Then create each field inside.
             snprintf(full_field_name, 2*MAX_STRING_LEN - 1,"Snap_%d/%.*s", run_params->ListOutputSnaps[snap_idx],
@@ -756,6 +771,7 @@ int32_t finalize_hdf5_galaxy_files(const struct forest_info *forest_info, struct
     }
     free(save_info->name_output_fields);
     free(save_info->field_dtypes);
+    free(save_info->field_on);
 
     // Free all the other memory.
     myfree(save_info->num_gals_in_buffer);
@@ -1200,6 +1216,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
 
 /* Assumes 'snap_idx', 'field_idx' are set appropriately before invoking the macro */
 #define EXTEND_AND_WRITE_GALAXY_DATASET(field_name) {                   \
+  if(save_info->field_on[field_idx]) {                                  \
     char full_field_name[2*MAX_STRING_LEN];                           \
     snprintf(full_field_name, 2*MAX_STRING_LEN - 1,"Snap_%d/%s", run_params->ListOutputSnaps[snap_idx], save_info->name_output_fields[field_idx]); \
     hid_t dataset_id = H5Dopen2(save_info->file_id, full_field_name, H5P_DEFAULT); \
@@ -1272,6 +1289,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
                                     "The dataset ID value is %d.\n"     \
                                     "The old dimensions were %d and we attempting to extend this by %d elements.\n", \
                                     snap_idx, (int32_t) dataset_id, (int32_t) old_dims[0], (int32_t) dims_extend[0]); \
+  }                                                                     \
     field_idx++;                                                        \
 }
 
@@ -1417,6 +1435,57 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
  * mostly-empty history bins compress well; gzip level 4 is as fast as level 1 here
  * and close to level 6 in size.  Lossless: the stored values are unchanged.
  */
+/*
+ * select_output_fields -- set field_on[] from OutputFields.
+ *
+ * Empty OutputFields writes every galaxy field.  Otherwise only the listed
+ * ones (comma-separated), plus GalaxyIndex, which every row needs, and, with
+ * MentariSEDOn, ColdGas and DiskRadius, which the SED post-processing reads.
+ * Returns EXIT_SUCCESS, or INVALID_OPTION_IN_PARAMS for an empty or unknown name.
+ */
+static int32_t select_output_fields(char (*field_names)[MAX_STRING_LEN], int32_t *field_on,
+                                    const struct params *run_params)
+{
+    const int32_t all = (run_params->OutputFields[0] == '\0');
+    for(int32_t i = 0; i < NUM_OUTPUT_FIELDS; i++) {
+        field_on[i] = all;
+    }
+    if(all) {
+        return EXIT_SUCCESS;
+    }
+
+    const char *start = run_params->OutputFields;
+    while(1) {
+        const size_t len = strcspn(start, ",");
+        int32_t found = 0;
+        for(int32_t i = 0; i < NUM_OUTPUT_FIELDS && len > 0; i++) {
+            if(strlen(field_names[i]) == len && strncmp(field_names[i], start, len) == 0) {
+                field_on[i] = 1;
+                found = 1;
+            }
+        }
+        if(!found) {
+            fprintf(stderr, "Error: OutputFields = '%s': '%.*s' is not a galaxy field. The fields are the dataset "
+                            "names in a Snap_N group of an HDF5 output (see docs/outputs.md).\n",
+                    run_params->OutputFields, (int) len, start);
+            return INVALID_OPTION_IN_PARAMS;
+        }
+        if(start[len] == '\0') {
+            break;
+        }
+        start += len + 1;
+    }
+
+    for(int32_t i = 0; i < NUM_OUTPUT_FIELDS; i++) {
+        if(strcmp(field_names[i], "GalaxyIndex") == 0 ||
+           (run_params->MentariSEDOn && (strcmp(field_names[i], "ColdGas") == 0 || strcmp(field_names[i], "DiskRadius") == 0))) {
+            field_on[i] = 1;
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
+
 static herr_t set_output_filters(hid_t prop, const struct params *run_params)
 {
     if(!run_params->CompressOutputOn) return 0;

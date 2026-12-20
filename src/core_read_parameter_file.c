@@ -113,6 +113,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->MentariSEDOn               = 0;
     run_params->MentariOutput              = 0;
     run_params->MentariBands[0]            = '\0'; /* empty: the default bands of sed/mentari_sed.py */
+    run_params->OutputFields[0]            = '\0'; /* empty: every galaxy field */
     run_params->MentariPython[0]           = '\0';
     run_params->RamPressureStrippingOn     = 1;
     run_params->UseM200c                   = 0;   /* tree's own halo mass */
@@ -207,6 +208,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("MentariSEDOn",          &(run_params->MentariSEDOn),         INT, 0);
     REG("MentariOutput",         &(run_params->MentariOutput),        INT, 0);
     REG("MentariBands",          run_params->MentariBands,            STRING, 0);
+    REG("OutputFields",          run_params->OutputFields,            STRING, 0);
     REG("RamPressureStrippingOn", &(run_params->RamPressureStrippingOn), INT, 0);
     REG("UseM200c",              &(run_params->UseM200c),             INT, 0);
     REG("StarburstColdGasOn",    &(run_params->StarburstColdGasOn),   INT, 0);
@@ -634,6 +636,21 @@ int read_parameter_file(const char *fname, struct params *run_params)
     if(run_params->SaveFullMH && !run_params->SaveFullSFH) {
         fprintf(stderr, "Error: SaveFullMH = 1 needs SaveFullSFH = 1.\n");
         ABORT(EXIT_FAILURE);
+    }
+
+    /* OutputFields picks HDF5 datasets; the binary record is fixed.  The names are checked
+       against the fields when the output files are made. */
+    if(run_params->OutputFields[0] != '\0') {
+        if(run_params->OutputFormat != sage_hdf5) {
+            fprintf(stderr, "Error: OutputFields needs OutputFormat sage_hdf5.\n");
+            ABORT(EXIT_FAILURE);
+        }
+        if(strspn(run_params->OutputFields, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_,")
+           != strlen(run_params->OutputFields)) {
+            fprintf(stderr, "Error: OutputFields = '%s' must be field names separated by commas, without spaces.\n",
+                    run_params->OutputFields);
+            ABORT(EXIT_FAILURE);
+        }
     }
 
     /* Compression is an HDF5 filter; the binary formats have none. */

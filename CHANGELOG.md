@@ -28,6 +28,17 @@ it says otherwise. See
   mini-Millennium: 2.4 -> 0.7 GB with spectra, 1.3 -> 0.7 GB without. The SED
   files are bit-identical (PR #52).
 
+- `OutputFields` writes only the listed galaxy fields to the HDF5 output, plus
+  `GalaxyIndex` (and `ColdGas`, `DiskRadius` with `MentariSEDOn`); empty, the
+  default, writes every field as before. An unknown name stops the run.
+  `tests/test_output_fields.sh` checks it. The three `allresults` scripts read
+  such output, and the 8-snapshot list of `input/millennium.par`: plots that need
+  a missing field are left out or empty, and the missing fields are listed.
+
+- The README and docs say how big the outputs get: bytes per galaxy for each
+  option, why the number of snapshots matters most, and how to rebuild SED
+  spectra from the model file instead of writing them (`docs/outputs.md`).
+
 - The docs add the UV luminosity function at z = 3-7: too little dust dimming
   at z = 3-5, and none for the FFB galaxies at z >= 6, which have no cold gas
   or dust at output (`docs/outputs.md`).

@@ -508,6 +508,7 @@ struct save_info {
 #ifdef HDF5
     char **name_output_fields;
     hsize_t *field_dtypes;
+    int32_t *field_on;  // 1 for each galaxy field written (OutputFields)
 
     hid_t *group_ids;
 
@@ -595,6 +596,7 @@ struct params
     int32_t    MentariOutput;             // 0 = absolute AB magnitudes, L_IR and dust depths (default); 1 = also apparent
                                           // magnitudes at the snapshot's redshift; 2 = also rest-frame spectra
     char       MentariBands[MAX_STRING_LEN];  // comma-separated filter names (Mentari's); empty = the default set
+    char       OutputFields[MAX_STRING_LEN];  // comma-separated galaxy fields to write (HDF5); empty = all of them
     char       MentariPython[MAX_STRING_LEN]; // not a parameter: the Python found at start-up for the post-processing
     int32_t    UseM200c;                  // 0: Mvir is the tree's own halo mass (default); 1: the Consistent-Trees readers
                                           // take M200c instead of Rockstar's Bryan & Norman Mvir (other readers already give M200c)
