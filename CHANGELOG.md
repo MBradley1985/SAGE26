@@ -20,6 +20,10 @@ it says otherwise. See
 - The docs say how far the SED light can be trusted beyond z = 0, from a
   comparison with 3D-HST at z = 1-3 (`docs/outputs.md`).
 
+- The docs add the UV luminosity function at z = 3-7: too little dust dimming
+  at z = 3-5, and none for the FFB galaxies at z >= 6, which have no cold gas
+  or dust at output (`docs/outputs.md`).
+
 - The SED figures are part of the plotting scripts, drawn when a run has SED
   files: `allresults-local.py` (luminosity functions, colours, spectra),
   `allresults-history.py` (evolution) and `allresults-compare.py` (both, for

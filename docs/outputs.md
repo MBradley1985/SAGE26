@@ -526,6 +526,24 @@ Don't rely on the UV and optical light of galaxies above 10^10.5 Msun at z >= 2
 with either method, and don't switch methods between redshifts: it puts a step
 in any evolution.
 
+**Beyond z = 3.** Against the rest-frame UV luminosity function (Reddy &
+Steidel 2009 at z = 3; Bouwens et al. 2015 and Finkelstein et al. 2015 at
+z = 4-7; GALEX FUV, mini-Millennium, method 2):
+- At z = 3-5 the bright end (M_UV < -21) is 0.5-1.5 dex too high with dust.
+  The stars alone (`MagNoDust`) follow the UV-SFR relation of Madau & Dickinson
+  (2014), and dimming them by the observed A_1600 at their stellar mass (McLure
+  et al. 2018) brings the bright end onto the data: the dust dims too little.
+  Method 2's A_FUV is about half of McLure et al.'s at every mass over
+  z = 1.4-5; method 1's crosses it near 10^10.5 Msun. Both use the Trayford et
+  al. (2020) relations, which were derived at z = 0.1-2.
+- At z >= 6 most galaxies above 10^9.5 Msun are in the FFB regime (58% at
+  z = 6.2, 90% at z = 7.3) and have no cold gas or dust at output, so neither
+  method dims them. The FFB papers expect little dust (Dekel et al. 2023), with
+  A_UV ~ 0.5 at z ~ 10 (Li et al. 2024).
+
+For UV work at z >= 3, start from `MagNoDust` (or `SpectrumYoung` and
+`SpectrumOld`) and apply the attenuation of your choice.
+
 **While it runs** each task prints a line as it starts (file, snapshots,
 galaxies, bands) and as it ends (time); task 0 also draws a progress bar.
 
