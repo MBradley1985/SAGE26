@@ -113,6 +113,34 @@ def test_light_scales_with_mass_formed():
         assert m[1] - m[0] == pytest.approx(-2.5 * np.log10(2.0), abs=MAG_TOL)
 
 
+def colour(sfh, metallicity):
+    """g - r of the stars alone, for histories of mass formed and its metallicity."""
+    out = ms.light(sfh, sfh * metallicity, millennium_alist(), 63, H, OM, OL, bands=("Sdss_g", "Sdss_r"))
+    return out["MagNoDust_Sdss_g"] - out["MagNoDust_Sdss_r"]
+
+
+def test_colours_follow_metallicity_without_jumps():
+    """Old galaxies redden smoothly with metallicity: no jump where the nearest
+    BC03 metallicity changes, no flat stretch between."""
+    z = np.geomspace(0.0005, 0.045, 200)[:, None]
+    sfh = np.zeros((200, 64))
+    sfh[:, 5:20] = 1e9
+    step = np.diff(colour(sfh, z))
+    assert step.min() > 0 and step.max() < 0.01, (step.min(), step.max())
+
+
+def test_stars_keep_the_metallicity_they_formed_with():
+    """The light of metal-poor old stars and metal-rich young ones together is
+    the light of each population on its own, added."""
+    a = millennium_alist()
+    old, young = np.zeros((2, 1, 64))
+    old[:, 5:15], young[:, 50:60] = 1e9, 1e9
+    metals = old * 0.001, young * 0.03
+    both, one, two = (ms.stellar(*ms.histories(s, m, a, 63, H, OM, OL))[1]
+                      for s, m in ((old + young, metals[0] + metals[1]), (old, metals[0]), (young, metals[1])))
+    np.testing.assert_allclose(both, one + two, rtol=1e-6)
+
+
 # -- Dust -------------------------------------------------------------------
 
 def dusty_sample(n=200, seed=7):
@@ -320,9 +348,12 @@ def test_model_file_without_dust(tmp_path):
 
 @needs_mentari
 def test_stars_and_dust_screens_match_generate_SED():
+    """At one of BC03's own metallicities, where Mentari's nearest one and the
+    port's interpolation are the same."""
     mtr = mentari()
     age, mass, metal = histories()
     n = len(mass)
+    metal = np.resize(ms.tables().z, n)[:, None] * np.ones_like(metal)
     rng = np.random.default_rng(1)
     tb, ti = rng.uniform(0, 2, n), rng.uniform(0, 1, n)
     eb, ei = np.full(n, -1.3), rng.uniform(-1.4, -0.3, n)

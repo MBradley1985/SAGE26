@@ -519,9 +519,10 @@ It takes about 2 ms per galaxy.
 **How the light is built.** The method is Mentari's (Triani, Croton & Sinha
 2020; Triani et al. 2023), taken from its code:
 
-- *Stars.* Bruzual & Charlot (2003) populations (Chabrier IMF) at the nearest
-  of their six metallicities, from each galaxy's cumulative mass formed and
-  metallicity interpolated onto their 221 ages. The histories are SAGE26's own
+- *Stars.* Bruzual & Charlot (2003) populations (Chabrier IMF), from
+  each galaxy's cumulative mass formed and metals interpolated onto their 221
+  ages, with the metallicity the stars formed with interpolated (in log Z)
+  between the six they have. The histories are SAGE26's own
   SFH and metal-history bins (`SaveFullSFH`, `SaveFullMH`, which
   `MentariSEDOn` writes), turned from the mass that survives recycling back
   into mass formed (/ (1 - `RecycleFraction`)).
@@ -540,7 +541,10 @@ It takes about 2 ms per galaxy.
 
 **Where SAGE26 departs from Mentari's code**, each a correction:
 the run's own ages and cosmology (Mentari assumes 13.6098 Gyr and counts ages
-from z = 0); stars formed before the first snapshot are kept; apparent
+from z = 0); stars formed before the first snapshot are kept; stars have the
+metallicity they formed with, interpolated between BC03's six (Mentari takes
+the galaxy's mean so far, at the nearest of the six, so colours came out too
+blue and jumped where the nearest one changes); apparent
 magnitudes include the 1/(1 + z) of the redshifted flux; the upper range of
 the ISM slope has its minus signs (Mentari's has 0.91 for -0.91, so a third
 of galaxies had dust that reddened backwards); the Dale templates, which are

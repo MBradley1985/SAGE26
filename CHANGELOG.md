@@ -10,6 +10,13 @@ it says otherwise. See
 
 ## Unreleased
 
+- Fixed the colours of the SED files (`MentariSEDOn`): stars now have the
+  metallicity they formed with, interpolated between BC03's six. They had the
+  galaxy's mean so far, at the nearest of the six, so colours came out too blue
+  and jumped at Z = 0.0022, 0.006 and 0.014. At z = 0, for M* > 10^9 Msun,
+  g-r is redder by 0.02 mag in the median (u-r 0.05, r-K 0.13). The galaxies
+  are unchanged; SED files need remaking.
+
 - `plotting/spectra.py`: spectra of chosen galaxies (`--galaxy`), or of a type
   and stellar-mass range (`--select`, `--mstar`), at chosen redshifts (`--z`),
   one by one or as the median of the selection (`--stack`). It builds them from

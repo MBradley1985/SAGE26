@@ -9,10 +9,9 @@ Post-processing for MentariSEDOn: reads a SAGE26 HDF5 output file
 The method is Mentari's (Triani, Croton & Sinha 2020, Proc. IAU Symp. 341,
 119; Triani et al. 2023, MNRAS 519, 2500), taken from its code:
 
-  stars      Bruzual & Charlot (2003) populations, Chabrier IMF, at the
-             nearest of 6 metallicities, from each galaxy's cumulative mass
-             formed and metallicity interpolated onto BC03's 221 ages
-             (generate_SED)
+  stars      Bruzual & Charlot (2003) populations, Chabrier IMF, from each
+             galaxy's cumulative mass formed and metals interpolated onto
+             BC03's 221 ages (generate_SED)
   dust       Charlot & Fall (2000): stars younger than 10 Myr behind their
              birth clouds (Lagos et al. 2019) and all stars behind the
              diffuse ISM, its depth and slope from Trayford et al. (2020)
@@ -30,6 +29,9 @@ Where SAGE26 departs from Mentari's code:
   - Histories from SAGE26's SFH bins (SFHMass*, MHMetals*), the mass that
     survives recycling turned back into mass formed (/ (1 - R)), from the
     Big Bang so the first bin is kept.
+  - Stars have the metallicity they formed with, interpolated between BC03's 6
+    (Mentari: the galaxy's mean so far, at the nearest of the 6, which made
+    colours too blue and jump where the nearest one changes).
   - Apparent magnitudes divide the flux by (1 + z) and use the run's
     cosmology.
   - eta_ISM_up's lost minus signs restored (0.91 -> -0.91, ...).
@@ -140,12 +142,11 @@ def tables():
     """Mentari's tables, as packed by make_mentari_tables.py."""
     with h5py.File(TABLES, "r") as f:
         b, d, s = f["bc03"], f["dale"], f["safarzadeh"]
-        z = b["Z"][:]
         dale_lam = d["wave_micron"][:] * 1e4
         dale_spec = 10.0 ** d["log_spec"][:]  # lambda L_lambda
         t = SimpleNamespace(
             age=b["age_yr"][:], wave=b["wave_A"][:], lum=b["lum"][:].astype(np.float64),
-            half=(z[1:] + z[:-1]) / 2,
+            z=b["Z"][:],
             filters={k: (g["wave_A"][:], g["response"][:]) for k, g in f["filters"].items()},
             dale_lam=dale_lam, dale_llambda=dale_spec / dale_lam, log_fnu=d["log_fnu_60_100"][:],
             sun_lir=s["log_lir"][:], sun_md=s["log_mdust"][:], sun_sed=s["sed"][:],
@@ -205,39 +206,32 @@ def _interp_rows(x, xp, fp):
         return fp @ a
 
 
-def metal_bins(z, half):
-    """Mentari's BC03 metallicity for each step: 0-5, or -1 on a boundary
-    (which generate_SED leaves out)."""
-    out = np.full(z.shape, -1, int)
-    out[z < half[0]] = 0
-    for j in range(len(half) - 1):
-        out[(z > half[j]) & (z <= half[j + 1])] = j + 1
-    out[z > half[-1]] = len(half)
-    return out
-
-
 def bc03_steps(lookback, mass, metal):
-    """Mass formed between each pair of BC03 ages (n, 220) and its BC03
-    metallicity, as generate_SED takes them."""
+    """Mass formed between each pair of BC03 ages (n, 220) and the
+    metallicity it formed with, from the cumulative mass formed and its mean
+    metallicity."""
     t = tables()
     order = np.argsort(lookback, kind="stable")
     xp = np.asarray(lookback, float)[order]
     m = _interp_rows(t.age, xp, np.asarray(mass, float)[:, order])
-    z = _interp_rows(t.age, xp, np.asarray(metal, float)[:, order])
+    mz = _interp_rows(t.age, xp, (np.asarray(mass, float) * metal)[:, order])
     # The cumulative mass never falls, so no step forms negative mass: where
     # it is flat the matrix interpolation leaves ~1e-16 of rounding either way.
-    return np.maximum(m[:, :-1] - m[:, 1:], 0.0), metal_bins(z[:, :-1], t.half)
+    dm = np.maximum(m[:, :-1] - m[:, 1:], 0.0)
+    return dm, np.maximum(mz[:, :-1] - mz[:, 1:], 0.0) / np.where(dm > 0, dm, 1.0)
 
 
 def stellar(lookback, mass, metal):
     """generate_SED's starlight (L_sun / A), split into the stars in their
     birth clouds (younger than TIME_BC) and the rest: (young, old)."""
     t = tables()
-    dm, zb = bc03_steps(lookback, mass, metal)
+    dm, z = bc03_steps(lookback, mass, metal)
+    # Each step's place on BC03's metallicities, in log Z (held at the ends)
+    pos = np.interp(np.log10(np.maximum(z, t.z[0])), np.log10(t.z), np.arange(len(t.z)))
     young = t.age[:-1] < TIME_BC
     out = [np.zeros((len(dm), len(t.wave))) for _ in range(2)]
     for j in range(t.lum.shape[0]):
-        w = np.where(zb == j, dm, 0.0)
+        w = dm * np.maximum(1.0 - np.abs(pos - j), 0.0)
         if w.any():
             with np.errstate(**QUIET):
                 out[0] += w[:, young] @ t.lum[j][:-1][young]
