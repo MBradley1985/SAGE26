@@ -125,6 +125,9 @@ them read the live value.
   `get_bulge_radius()` as a mass-weighted combination of
   `InstabilityBulgeRadius` and `MergerBulgeRadius` (when `BulgeSizeOn = 3`).
 
+Disc instability supplies most of the early black hole growth: see
+[Black holes and high-redshift quenching](black_holes.md).
+
 ## Switches and parameters
 
 | Parameter | Effect |

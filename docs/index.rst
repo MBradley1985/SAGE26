@@ -28,6 +28,7 @@ Source code and issue tracker: https://github.com/MBradley1985/SAGE26
    physics/disk_instability
    physics/disk_sizes
    physics/mergers_and_disruptions
+   physics/black_holes
    physics/ics
    physics/darksage_and_dust
 

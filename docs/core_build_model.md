@@ -151,5 +151,6 @@ landmarks in `core_build_model.c`:
 - [Star formation and feedback](physics/starformation_and_feedback.md)
 - [Disk instability](physics/disk_instability.md)
 - [Mergers and disruption](physics/mergers_and_disruptions.md)
+- [Black holes and high-redshift quenching](physics/black_holes.md)
 - [Intracluster stars (ICS)](physics/ics.md)
 - [Parameter reference](parameters.md)

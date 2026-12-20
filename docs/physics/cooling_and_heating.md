@@ -313,6 +313,9 @@ suppressed for that substep. (Up to v0.95 `r_heat` was capped at `R_vir` when
 `CGMrecipeOn > 0`, a leftover of the `r_cool <= R_vir` cap removed in
 2026-09.)
 
+For when this ratchet stops cooling, and why it rarely does at `z > 2.5`, see
+[Black holes and high-redshift quenching](black_holes.md).
+
 ## `cool_gas_onto_galaxy()`
 
 Transfers cooled gas from `HotGas` to `ColdGas` with metallicity tracking.

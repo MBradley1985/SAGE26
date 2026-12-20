@@ -236,6 +236,9 @@ by any code path), 4 (disrupted to ICS).
   (`get_bulge_radius()`). The merger code only sets `MergerBulgeRadius`
   and lets `get_bulge_radius()` derive the displayed `BulgeRadius`.
 
+For how much each channel adds at high redshift, see
+[Black holes and high-redshift quenching](black_holes.md).
+
 ## Switches and parameters
 
 | Parameter | Effect |
