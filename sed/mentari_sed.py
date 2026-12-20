@@ -518,6 +518,8 @@ DESCRIPTIONS = {
     "SpectrumOld": "Rest-frame light of the older stars, no dust (behind the ISM in Spectrum)",
     "Wavelength": "Wavelengths of Spectrum",
     "GalaxyIndex": "As in the model file, row for row",
+    "MagICS": "Absolute AB magnitude (10 pc, rest frame) of the intracluster stars, no dust (MentariICSOn)",
+    "MagAppICS": "Apparent AB magnitude at the snapshot's redshift of the intracluster stars, no dust (MentariICSOn)",
 }
 
 
@@ -594,7 +596,18 @@ class Progress:
         print(("\r" + line) if self.tty else line, end="" if self.tty and pct < 100 else "\n", flush=True)
 
 
-def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False, progress=False, method=1):
+def _history(g, hg, name, path):
+    """A history dataset of snapshot group g, or, when the model file leaves it out (SaveFull*
+    toggles), of the same group hg of the histories side file."""
+    if name in g:
+        return g[name][:]
+    if hg is not None and name in hg:
+        return hg[name][:]
+    raise KeyError(f"{path}:{g.name} has no {name}: the run must track it (MentariSEDOn does)")
+
+
+def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False, progress=False, method=1,
+                 ics=False, history_file=None):
     """Write the light of every galaxy in a SAGE26 model file to a new file
     beside it, gzip compressed with compress (CompressOutputOn); returns its
     path.  Prints a line as it starts and ends, and with progress a bar."""
@@ -604,6 +617,7 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
     bad = [b for b in bands if b not in tables().filters]
     if bad:
         raise ValueError(f"unknown bands {bad}; see the filters in {TABLES}")
+    hist = h5py.File(history_file, "r") if history_file else None
     with h5py.File(path, "r") as f, h5py.File(out, "w") as o:
         sim, run = f["Header/Simulation"].attrs, f["Header/Runtime"].attrs
         h, om, ol = float(sim["hubble_h"]), float(sim["omega_matter"]), float(sim["omega_lambda"])
@@ -614,23 +628,22 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
             "Description": "Galaxy light by Mentari's method (Triani et al. 2020, 2023); see sed/mentari_sed.py",
             "ModelFile": path.name, "MentariSEDOn": method, "MentariOutput": level, "Bands": ",".join(bands),
             "RecycleFraction": recycle, "hubble_h": h, "omega_matter": om, "omega_lambda": ol,
-            "Compressed": int(compress),
+            "Compressed": int(compress), "MentariICSOn": int(ics),
             "DustFrom": "ColdDust" if any("ColdDust" in f[s] for s in f if s.startswith("Snap_")) else "none",
         })
         with h5py.File(TABLES, "r") as t:
             hd.attrs["MentariCommit"] = t.attrs["MentariCommit"]
         snaps = sorted((s for s in f if s.startswith("Snap_")), key=lambda s: int(s[5:]))
-        n_gal = sum(f[s]["SFHMassDisk"].shape[0] for s in snaps if "SFHMassDisk" in f[s])
+        n_gal = sum(len(f[s]["GalaxyIndex"]) for s in snaps)
         print(f"Mentari SED: {path} -> {out.name}: {len(snaps)} snapshots, {n_gal} galaxies, "
               f"{len(bands)} bands, MentariOutput {level}", flush=True)
         tick = Progress(n_gal, progress)
         for name in snaps:
             g, snap = f[name], int(name[5:])
-            for need in ("SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge"):
-                if need not in g:
-                    raise KeyError(f"{path}:{name} has no {need}; needs SaveFullSFH = 1 and SaveFullMH = 1")
-            sfh = (g["SFHMassDisk"][:].astype(float) + g["SFHMassBulge"][:]) * mfac / (1 - recycle)
-            mh = (g["MHMetalsDisk"][:].astype(float) + g["MHMetalsBulge"][:]) * mfac / (1 - recycle)
+            hg = hist[name] if hist is not None and name in hist else None
+            hd = lambda k: _history(g, hg, k, path).astype(float)
+            sfh = (hd("SFHMassDisk") + hd("SFHMassBulge")) * mfac / (1 - recycle)
+            mh = (hd("MHMetalsDisk") + hd("MHMetalsBulge")) * mfac / (1 - recycle)
             dust = None
             if "ColdDust" in g:
                 dust = (g["ColdDust"][:] * mfac, g["ColdGas"][:] * mfac,
@@ -647,6 +660,19 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
                 ds.attrs["Units"] = UNITS.get(k, "AB mag")
                 ds.attrs["Description"] = DESCRIPTIONS[kind]
             og["GalaxyIndex"].attrs["Description"] = DESCRIPTIONS["GalaxyIndex"]
+            if ics:
+                # The intracluster stars: their own history bins, no dust (they lie outside the gas)
+                sfh_ics = (hd("SFHMassICSDisrupt") + hd("SFHMassICSAccrete")) * mfac / (1 - recycle)
+                mh_ics = (hd("MHMetalsICSDisrupt") + hd("MHMetalsICSAccrete")) * mfac / (1 - recycle)
+                res = light(sfh_ics, mh_ics, a_list, snap, h, om, ol, bands, None, z, min(level, 1))
+                for b in bands:
+                    for k, kind in ((f"Mag_{b}", "MagICS"), (f"MagApp_{b}", "MagAppICS")):
+                        if k in res:
+                            ds = _write(og, f"{kind}_{b}", np.asarray(res[k], np.float32), compress)
+                            ds.attrs["Units"] = "AB mag"
+                            ds.attrs["Description"] = DESCRIPTIONS[kind]
+    if hist is not None:
+        hist.close()
     return out
 
 
@@ -663,6 +689,9 @@ def main(argv=None):
     ap.add_argument("--alist", help="the run's snapshot scale-factor list")
     ap.add_argument("--compress", action="store_true", help="gzip + shuffle every dataset (CompressOutputOn)")
     ap.add_argument("--progress", action="store_true", help="draw a progress bar (SAGE26: task 0)")
+    ap.add_argument("--ics", action="store_true", help="also the light of the intracluster stars (MentariICSOn)")
+    ap.add_argument("--histories", type=Path,
+                    help="the run's histories side file: the history bins the model file leaves out")
     args = ap.parse_args(argv)
     bands = tuple(b.strip() for b in args.bands.split(",") if b.strip())
     bad = [b for b in bands if b not in tables().filters]
@@ -675,7 +704,7 @@ def main(argv=None):
     for m in args.model:
         start = time.time()
         out = process_file(m, args.level, bands, args.alist, compress=args.compress, progress=args.progress,
-                           method=args.method)
+                           method=args.method, ics=args.ics, history_file=args.histories)
         print(f"Mentari SED: {out} written in {time.time() - start:.1f} s", flush=True)
     return 0
 

@@ -334,7 +334,8 @@ int32_t finalize_sage(void *params)
  */
 static void mentari_options(const struct params *run_params, char *buf, const size_t len)
 {
-    const char *compress = run_params->CompressOutputOn ? " --compress" : "";
+    const char *compress = run_params->CompressOutputOn ? (run_params->MentariICSOn ? " --compress --ics" : " --compress")
+                                                        : (run_params->MentariICSOn ? " --ics" : "");
     if(run_params->MentariBands[0] != '\0') {
         snprintf(buf, len, " --method %d --level %d%s --bands %s", run_params->MentariSEDOn, run_params->MentariOutput,
                  compress, run_params->MentariBands);
@@ -395,15 +396,30 @@ static int32_t mentari_prepare(struct params *run_params)
  */
 static int32_t mentari_run(const struct params *run_params)
 {
-    char options[3 * MAX_STRING_LEN], cmd[MENTARI_CMD_LEN];
+    char options[3 * MAX_STRING_LEN], cmd[MENTARI_CMD_LEN], histories[3 * MAX_STRING_LEN + 32];
     mentari_options(run_params, options, sizeof(options));
-    snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\" \"%s/%s_%d.hdf5\" --alist \"%s\"%s%s",
+    /* The histories the SaveFull* toggles leave out of the model file (HistoriesSideFile) */
+    histories[0] = '\0';
+    char side[3 * MAX_STRING_LEN];
+    snprintf(side, sizeof(side), "%s/%s_histories_%d.hdf5", run_params->OutputDir, run_params->FileNameGalaxies,
+             run_params->ThisTask);
+    if(run_params->HistoriesSideFile) {
+        snprintf(histories, sizeof(histories), " --histories \"%s\"", side);
+    }
+    snprintf(cmd, sizeof(cmd), "\"%s\" \"%s\" \"%s/%s_%d.hdf5\" --alist \"%s\"%s%s%s",
              run_params->MentariPython, MENTARI_SCRIPT, run_params->OutputDir, run_params->FileNameGalaxies,
-             run_params->ThisTask, run_params->FileWithSnapList, options,
+             run_params->ThisTask, run_params->FileWithSnapList, options, histories,
              run_params->ThisTask == 0 ? " --progress" : "");
     if(system(cmd) != 0) {
         fprintf(stderr, "Error: the SED post-processing failed on task %d:\n  %s\n", run_params->ThisTask, cmd);
+        if(run_params->HistoriesSideFile) {
+            fprintf(stderr, "The histories it reads are kept in %s, to rerun it by hand.\n", side);
+        }
         return FILE_NOT_FOUND;
+    }
+    /* Read: the side file is no longer needed. */
+    if(run_params->HistoriesSideFile && remove(side) != 0) {
+        fprintf(stderr, "Warning: could not delete %s\n", side);
     }
     return EXIT_SUCCESS;
 }

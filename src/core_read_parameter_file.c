@@ -114,6 +114,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->MentariOutput              = 0;
     run_params->MentariBands[0]            = '\0'; /* empty: the default bands of sed/mentari_sed.py */
     run_params->OutputFields[0]            = '\0'; /* empty: every galaxy field */
+    run_params->MentariICSOn               = 0;
     run_params->MentariPython[0]           = '\0';
     run_params->RamPressureStrippingOn     = 1;
     run_params->UseM200c                   = 0;   /* tree's own halo mass */
@@ -209,6 +210,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("MentariOutput",         &(run_params->MentariOutput),        INT, 0);
     REG("MentariBands",          run_params->MentariBands,            STRING, 0);
     REG("OutputFields",          run_params->OutputFields,            STRING, 0);
+    REG("MentariICSOn",          &(run_params->MentariICSOn),         INT, 0);
     REG("RamPressureStrippingOn", &(run_params->RamPressureStrippingOn), INT, 0);
     REG("UseM200c",              &(run_params->UseM200c),             INT, 0);
     REG("StarburstColdGasOn",    &(run_params->StarburstColdGasOn),   INT, 0);
@@ -578,6 +580,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"CompressOutputOn",       run_params->CompressOutputOn,       0, 1},
             {"MentariSEDOn",           run_params->MentariSEDOn,           0, 2},
             {"MentariOutput",          run_params->MentariOutput,          0, 2},
+            {"MentariICSOn",           run_params->MentariICSOn,           0, 1},
             {"RamPressureStrippingOn", run_params->RamPressureStrippingOn, 0, 1},
             {"UseM200c",               run_params->UseM200c,               0, 1},
             {"StarburstColdGasOn",     run_params->StarburstColdGasOn,     0, 1},
@@ -609,21 +612,41 @@ int read_parameter_file(const char *fname, struct params *run_params)
         ABORT(EXIT_FAILURE);
     }
 
-    /* Mentari builds each galaxy's light from its star-formation and metal histories.  Every
-       galaxy carries them; MentariSEDOn writes them (SaveFullSFH, SaveFullMH) so the
-       post-processing can read them, which only the HDF5 output can.  The band list goes on a
-       shell command line, so only filter-name characters are allowed in it. */
+    /* The metal histories only give a metallicity when divided by the SFH mass bins, and the
+       ICS history is built from the disk and bulge histories of the disrupted satellites. */
+    if(run_params->SaveFullMH && !run_params->SaveFullSFH) {
+        fprintf(stderr, "Error: SaveFullMH = 1 needs SaveFullSFH = 1.\n");
+        ABORT(EXIT_FAILURE);
+    }
+    if(run_params->SaveFullICS && !run_params->SaveFullSFH) {
+        fprintf(stderr, "Error: SaveFullICS = 1 needs SaveFullSFH = 1.\n");
+        ABORT(EXIT_FAILURE);
+    }
+    if(run_params->MentariICSOn && !run_params->MentariSEDOn) {
+        fprintf(stderr, "Error: MentariICSOn = 1 needs MentariSEDOn = 1 or 2.\n");
+        ABORT(EXIT_FAILURE);
+    }
+
+    /* The SaveFull* toggles as set decide which histories reach the model files. */
+    run_params->WriteFullSFH = run_params->SaveFullSFH;
+    run_params->WriteFullMH = run_params->SaveFullMH;
+    run_params->WriteFullICS = run_params->SaveFullICS;
+
+    /* Mentari builds each galaxy's light from its star-formation and metal histories, and with
+       MentariICSOn the light of its intracluster stars from theirs, so it has them tracked.
+       Those not asked for go to a side file for Mentari alone (HistoriesSideFile), which only
+       the HDF5 output can do.  The band list goes on a shell command line, so only
+       filter-name characters are allowed in it. */
     if(run_params->MentariSEDOn) {
         if(run_params->OutputFormat != sage_hdf5) {
             fprintf(stderr, "Error: MentariSEDOn = 1 needs OutputFormat sage_hdf5.\n");
             ABORT(EXIT_FAILURE);
         }
-        if((!run_params->SaveFullSFH || !run_params->SaveFullMH) && run_params->ThisTask == 0) {
-            fprintf(stdout, "MentariSEDOn: writing the SFH and metal-history bins (SaveFullSFH, SaveFullMH) "
-                            "for the SED post-processing.\n");
-        }
         run_params->SaveFullSFH = 1;
         run_params->SaveFullMH = 1;
+        if(run_params->MentariICSOn) {
+            run_params->SaveFullICS = 1;
+        }
         if(strspn(run_params->MentariBands, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_,")
            != strlen(run_params->MentariBands)) {
             fprintf(stderr, "Error: MentariBands = '%s' must be filter names separated by commas, without spaces.\n",
@@ -631,11 +654,12 @@ int read_parameter_file(const char *fname, struct params *run_params)
             ABORT(EXIT_FAILURE);
         }
     }
-
-    /* The metal histories only give a metallicity when divided by the SFH mass bins. */
-    if(run_params->SaveFullMH && !run_params->SaveFullSFH) {
-        fprintf(stderr, "Error: SaveFullMH = 1 needs SaveFullSFH = 1.\n");
-        ABORT(EXIT_FAILURE);
+    run_params->HistoriesSideFile =
+        (run_params->SaveFullSFH && !run_params->WriteFullSFH) || (run_params->SaveFullMH && !run_params->WriteFullMH) ||
+        (run_params->SaveFullICS && !run_params->WriteFullICS);
+    if(run_params->HistoriesSideFile && run_params->ThisTask == 0) {
+        fprintf(stdout, "MentariSEDOn: the histories it needs but the SaveFull* toggles leave out go to "
+                        "%s_histories_<task>.hdf5, deleted once the SED files are written.\n", run_params->FileNameGalaxies);
     }
 
     /* OutputFields picks HDF5 datasets; the binary record is fixed.  The names are checked
@@ -656,12 +680,6 @@ int read_parameter_file(const char *fname, struct params *run_params)
     /* Compression is an HDF5 filter; the binary formats have none. */
     if(run_params->CompressOutputOn && run_params->OutputFormat != sage_hdf5) {
         fprintf(stderr, "Error: CompressOutputOn = 1 needs OutputFormat sage_hdf5.\n");
-        ABORT(EXIT_FAILURE);
-    }
-
-    /* The ICS history is built from the disk and bulge histories of the disrupted satellites. */
-    if(run_params->SaveFullICS && !run_params->SaveFullSFH) {
-        fprintf(stderr, "Error: SaveFullICS = 1 needs SaveFullSFH = 1.\n");
         ABORT(EXIT_FAILURE);
     }
 

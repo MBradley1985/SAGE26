@@ -245,6 +245,67 @@ def test_model_file_end_to_end(tmp_path, level):
                     assert np.all(np.isnan(g["MagApp_Sdss_r"][:]))
 
 
+def _add_ics(path):
+    """ICS history bins for the galaxies of a write_model file: galaxy 2 has none."""
+    with h5py.File(path, "a") as f:
+        for name in (k for k in f if k.startswith("Snap_")):
+            g = f[name]
+            sfh = g["SFHMassDisk"][:] * 0.5
+            sfh[2] = 0
+            g["SFHMassICSDisrupt"], g["SFHMassICSAccrete"] = sfh * 0.6, sfh * 0.4
+            g["MHMetalsICSDisrupt"], g["MHMetalsICSAccrete"] = sfh * 0.6 * 0.01, sfh * 0.4 * 0.01
+
+
+def test_histories_from_the_side_file(tmp_path):
+    """The same SED file whether the history bins are in the model file or in the side file."""
+    HIST = ("SFHMassDisk", "SFHMassBulge", "MHMetalsDisk", "MHMetalsBulge",
+            "SFHMassICSDisrupt", "SFHMassICSAccrete", "MHMetalsICSDisrupt", "MHMetalsICSAccrete")
+    full, lean, side = tmp_path / "full" / "model_0.hdf5", tmp_path / "lean" / "model_0.hdf5", tmp_path / "side.hdf5"
+    full.parent.mkdir(); lean.parent.mkdir()
+    write_model(full); _add_ics(full)
+    with h5py.File(full, "r") as f, h5py.File(lean, "w") as l, h5py.File(side, "w") as h:
+        for k in f:
+            if not k.startswith("Snap_"):
+                f.copy(k, l)
+                continue
+            gl, gh = l.create_group(k), h.create_group(k)
+            gl.attrs.update(f[k].attrs)
+            for d in f[k]:
+                f.copy(f"{k}/{d}", gh if d in HIST else gl)
+    a = ms.process_file(full, level=1, bands=("Sdss_r",), ics=True)
+    with pytest.raises(KeyError):
+        ms.process_file(lean, level=1, bands=("Sdss_r",), ics=True)
+    b = ms.process_file(lean, level=1, bands=("Sdss_r",), ics=True, history_file=side)
+    with h5py.File(a, "r") as fa, h5py.File(b, "r") as fb:
+        for snap in ("Snap_63", "Snap_32"):
+            assert sorted(fa[snap]) == sorted(fb[snap])
+            for k in fa[snap]:
+                np.testing.assert_array_equal(fa[snap][k][:], fb[snap][k][:])
+
+
+def test_ics_light_is_its_history_bins_without_dust(tmp_path):
+    model = tmp_path / "model_0.hdf5"
+    write_model(model); _add_ics(model)
+    out = ms.process_file(model, level=1, bands=("Sdss_r",), ics=True)
+    with h5py.File(model, "r") as m, h5py.File(out, "r") as f:
+        assert f["Header"].attrs["MentariICSOn"] == 1
+        g, mg = f["Snap_32"], m["Snap_32"]
+        assert f["Snap_32"]["MagICS_Sdss_r"].attrs["Description"].startswith("Absolute")
+        sfh = (mg["SFHMassICSDisrupt"][:].astype(float) + mg["SFHMassICSAccrete"][:]) * 1e10 / H / 0.57
+        mh = (mg["MHMetalsICSDisrupt"][:].astype(float) + mg["MHMetalsICSAccrete"][:]) * 1e10 / H / 0.57
+        want = ms.light(sfh, mh, millennium_alist(), 32, H, OM, OL, ("Sdss_r",), None,
+                        float(g.attrs["redshift"]), 1)
+        np.testing.assert_allclose(g["MagICS_Sdss_r"][:], want["Mag_Sdss_r"].astype(np.float32), equal_nan=True)
+        np.testing.assert_allclose(g["MagAppICS_Sdss_r"][:], want["MagApp_Sdss_r"].astype(np.float32), equal_nan=True)
+        assert np.isnan(g["MagICS_Sdss_r"][2]) and np.isfinite(g["MagICS_Sdss_r"][1])
+        # the galaxy columns are the same with and without the ICS
+    plain = ms.process_file(model, level=1, bands=("Sdss_r",), out=tmp_path / "plain.hdf5")
+    with h5py.File(out, "r") as f, h5py.File(plain, "r") as p:
+        assert "MagICS_Sdss_r" not in p["Snap_32"]
+        for k in p["Snap_32"]:
+            np.testing.assert_array_equal(f["Snap_32"][k][:], p["Snap_32"][k][:])
+
+
 def test_model_file_without_dust(tmp_path):
     model = tmp_path / "model_0.hdf5"
     write_model(model, dusty=False)

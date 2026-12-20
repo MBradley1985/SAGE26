@@ -58,6 +58,7 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
 static herr_t set_output_filters(hid_t prop, const struct params *run_params);
 static int32_t select_output_fields(char (*field_names)[MAX_STRING_LEN], int32_t *field_on,
                                     const struct params *run_params);
+static void history_files(const struct params *run_params, int track[8], int to_model[8]);
 static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num_to_write,
                                        struct save_info *save_info, const struct params *run_params);
 
@@ -270,6 +271,26 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                                      NUM_OUTPUT_FIELDS,
                                      sizeof(save_info->field_dtypes[0]));
 
+    // The histories side file (HistoriesSideFile): the histories Mentari needs that the
+    // SaveFull* toggles leave out of the model file.  Deleted once Mentari has read it.
+    save_info->hist_file_id = -1;
+    if(run_params->HistoriesSideFile) {
+        snprintf(buffer, 3*MAX_STRING_LEN-1, "%s/%s_histories_%d.hdf5", run_params->OutputDir, run_params->FileNameGalaxies, filenr);
+        save_info->hist_file_id = H5Fcreate(buffer, H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+        CHECK_STATUS_AND_RETURN_ON_FAIL(save_info->hist_file_id, FILE_NOT_FOUND,
+                                        "Can't open the histories file %s.\n", buffer);
+        for(int32_t snap_idx = 0; snap_idx < run_params->NumSnapOutputs; snap_idx++) {
+            char group_name[MAX_STRING_LEN];
+            snprintf(group_name, MAX_STRING_LEN - 1, "Snap_%d", run_params->ListOutputSnaps[snap_idx]);
+            hid_t hist_group = H5Gcreate2(save_info->hist_file_id, group_name, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            CHECK_STATUS_AND_RETURN_ON_FAIL(hist_group, (int32_t) hist_group,
+                                            "Failed to create the %s group of the histories file.\n", group_name);
+            herr_t hist_status = H5Gclose(hist_group);
+            CHECK_STATUS_AND_RETURN_ON_FAIL(hist_status, (int32_t) hist_status,
+                                            "Failed to close the %s group of the histories file.\n", group_name);
+        }
+    }
+
     // We will have groups for each output snapshot, and then inside those groups, a dataset for
     // each field.
     save_info->group_ids = mymalloc(run_params->NumSnapOutputs * sizeof(save_info->group_ids[0]));
@@ -375,12 +396,13 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
             };
             const char *cum_sfh_units[8] = {"10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h",
                                             "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h", "10^10 Msun/h"};
-            const int ics_mh = run_params->SaveFullICS && run_params->SaveFullMH;
-            const int cum_enabled[8] = {1, 1, run_params->SaveFullMH, run_params->SaveFullMH,
-                                        run_params->SaveFullICS, run_params->SaveFullICS, ics_mh, ics_mh};
+            int cum_enabled[8], to_model[8];
+            history_files(run_params, cum_enabled, to_model);
 
             for(int cum_idx = 0; cum_idx < 8; cum_idx++) {
                 if(!cum_enabled[cum_idx]) continue;
+                // in the model file when its SaveFull* toggle is set, else in the side file for Mentari
+                const hid_t target_id = to_model[cum_idx] ? file_id : save_info->hist_file_id;
                 snprintf(full_field_name, 2*MAX_STRING_LEN - 1, "Snap_%d/%s", run_params->ListOutputSnaps[snap_idx], cum_sfh_names[cum_idx]);
                 
                 // Create 2D dataset with shape [0, SimMaxSnaps] initially, extensible in first dimension
@@ -403,7 +425,7 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
                 CHECK_STATUS_AND_RETURN_ON_FAIL(dataspace_cum, (int32_t) dataspace_cum,
                                                 "Could not create dataspace for per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
                 
-                hid_t dataset_cum = H5Dcreate2(file_id, full_field_name, H5T_NATIVE_FLOAT, dataspace_cum,
+                hid_t dataset_cum = H5Dcreate2(target_id, full_field_name, H5T_NATIVE_FLOAT, dataspace_cum,
                                                H5P_DEFAULT, prop_cum, H5P_DEFAULT);
                 CHECK_STATUS_AND_RETURN_ON_FAIL(dataset_cum, (int32_t) dataset_cum,
                                                 "Could not create per-snapshot SFH dataset %s", cum_sfh_names[cum_idx]);
@@ -436,7 +458,7 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
         }
     }
 
-    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->SaveFullICS) {
+    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->WriteFullICS) {
         for(int32_t snap_idx = 0; snap_idx < run_params->NumSnapOutputs; snap_idx++) {
             const int32_t ds_status = create_darksage_datasets(file_id, snap_idx, run_params);
             if(ds_status != EXIT_SUCCESS) return ds_status;
@@ -513,7 +535,7 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
             DARK_DUSTY_OUTPUT_FIELDS(DARKSAGE_FIELD_MALLOC)
         }
         {
-            const int mode_on = (run_params->SaveFullICS == 1);
+            const int mode_on = (run_params->WriteFullICS == 1);
             ICS_CHANNEL_OUTPUT_FIELDS(DARKSAGE_FIELD_MALLOC)
         }
 #undef DARKSAGE_FIELD_MALLOC
@@ -756,6 +778,12 @@ int32_t finalize_hdf5_galaxy_files(const struct forest_info *forest_info, struct
         CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status,
                                         "Failed to close the group for output snapshot number %d\n"
                                         "The group ID was %d\n", snap_idx, (int32_t) save_info->group_ids[snap_idx]);
+    }
+
+    if(save_info->hist_file_id >= 0) {
+        status = H5Fclose(save_info->hist_file_id);
+        CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Failed to close the histories file.\n");
+        save_info->hist_file_id = -1;
     }
 
     // Finally the file itself.
@@ -1118,7 +1146,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         }
 #undef DUSTY_FIELD_PACK
     }
-    if(run_params->SaveFullICS) {
+    if(run_params->WriteFullICS) {
         // ICS assembly fields (same packing as the DarkSAGE/Dusty fields)
 #define ICS_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
@@ -1356,9 +1384,8 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
             save_info->buffer_output_gals[snap_idx].MHMetalsICSDisrupt,
             save_info->buffer_output_gals[snap_idx].MHMetalsICSAccrete
         };
-        const int ics_mh = run_params->SaveFullICS && run_params->SaveFullMH;
-        const int cum_enabled[8] = {1, 1, run_params->SaveFullMH, run_params->SaveFullMH,
-                                    run_params->SaveFullICS, run_params->SaveFullICS, ics_mh, ics_mh};
+        int cum_enabled[8], to_model[8];
+        history_files(run_params, cum_enabled, to_model);
 
         for(int cum_idx = 0; cum_idx < 8; cum_idx++) {
             if(!cum_enabled[cum_idx]) continue;
@@ -1367,7 +1394,8 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
                      run_params->ListOutputSnaps[snap_idx], cum_sfh_field_names[cum_idx]);
             
             // Open dataset
-            hid_t dataset_cum = H5Dopen2(save_info->file_id, full_field_name, H5P_DEFAULT);
+            hid_t dataset_cum = H5Dopen2(to_model[cum_idx] ? save_info->file_id : save_info->hist_file_id,
+                                         full_field_name, H5P_DEFAULT);
             CHECK_STATUS_AND_RETURN_ON_FAIL(dataset_cum, (int32_t) dataset_cum,
                                             "Could not open per-snapshot SFH dataset %s", cum_sfh_field_names[cum_idx]);
             
@@ -1408,7 +1436,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
         }
     }
 
-    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->SaveFullICS) {
+    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->WriteFullICS) {
         const int32_t ds_status = write_darksage_datasets(snap_idx, num_to_write, save_info, run_params);
         if(ds_status != EXIT_SUCCESS) return ds_status;
     }
@@ -1486,6 +1514,25 @@ static int32_t select_output_fields(char (*field_names)[MAX_STRING_LEN], int32_t
 }
 
 
+/*
+ * history_files -- for the eight history datasets (SFHMassDisk, SFHMassBulge, MHMetalsDisk,
+ * MHMetalsBulge, SFHMassICSDisrupt, SFHMassICSAccrete, MHMetalsICSDisrupt, MHMetalsICSAccrete):
+ * track[k] if the run tracks it (SaveFull*, with what Mentari switches on), to_model[k] if it
+ * goes to the model file (the SaveFull* toggles as set).  A history tracked but not for the
+ * model file goes to the histories side file, for Mentari alone.
+ */
+static void history_files(const struct params *run_params, int track[8], int to_model[8])
+{
+    const int save[3] = {run_params->SaveFullSFH, run_params->SaveFullMH, run_params->SaveFullICS};
+    const int write[3] = {run_params->WriteFullSFH, run_params->WriteFullMH, run_params->WriteFullICS};
+    for(int k = 0; k < 8; k++) {
+        const int need_mh = (k == 2 || k == 3 || k >= 6), need_ics = (k >= 4);
+        track[k] = save[0] && (!need_mh || save[1]) && (!need_ics || save[2]);
+        to_model[k] = write[0] && (!need_mh || write[1]) && (!need_ics || write[2]);
+    }
+}
+
+
 static herr_t set_output_filters(hid_t prop, const struct params *run_params)
 {
     if(!run_params->CompressOutputOn) return 0;
@@ -1533,7 +1580,7 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
 #define DS_ON_DARK(name, width, desc, unit) (run_params->DarkSAGEMode >= 1),
 #define DS_ON_DUSTY(name, width, desc, unit) (run_params->DustySAGEMode >= 1),
 #define DS_ON_BOTH(name, width, desc, unit) (run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode >= 1),
-#define DS_ON_ICS(name, width, desc, unit) (run_params->SaveFullICS == 1),
+#define DS_ON_ICS(name, width, desc, unit) (run_params->WriteFullICS == 1),
         DARKSAGE_OUTPUT_FIELDS(DS_ON_DARK)
         DUSTY_OUTPUT_FIELDS(DS_ON_DUSTY)
         DARK_DUSTY_OUTPUT_FIELDS(DS_ON_BOTH)
@@ -1610,7 +1657,7 @@ static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num
 #define DS_ON_DARK(name, width, desc, unit) (run_params->DarkSAGEMode >= 1),
 #define DS_ON_DUSTY(name, width, desc, unit) (run_params->DustySAGEMode >= 1),
 #define DS_ON_BOTH(name, width, desc, unit) (run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode >= 1),
-#define DS_ON_ICS(name, width, desc, unit) (run_params->SaveFullICS == 1),
+#define DS_ON_ICS(name, width, desc, unit) (run_params->WriteFullICS == 1),
         DARKSAGE_OUTPUT_FIELDS(DS_ON_DARK)
         DUSTY_OUTPUT_FIELDS(DS_ON_DUSTY)
         DARK_DUSTY_OUTPUT_FIELDS(DS_ON_BOTH)
@@ -1747,12 +1794,13 @@ static int32_t write_header(hid_t file_id, const struct forest_info *forest_info
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "H2RadialNBins", run_params->H2RadialNBins, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "H2RadialRMaxFactor", run_params->H2RadialRMaxFactor, H5T_NATIVE_DOUBLE);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "ConcentrationOn", run_params->ConcentrationOn, H5T_NATIVE_INT);
-    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullSFH", run_params->SaveFullSFH, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullSFH", run_params->WriteFullSFH, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariSEDOn", run_params->MentariSEDOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariOutput", run_params->MentariOutput, H5T_NATIVE_INT);
     CREATE_STRING_ATTRIBUTE(runtime_group_id, "MentariBands", &run_params->MentariBands, strlen(run_params->MentariBands) + 1);
-    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullMH", run_params->SaveFullMH, H5T_NATIVE_INT);
-    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullICS", run_params->SaveFullICS, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullMH", run_params->WriteFullMH, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullICS", run_params->WriteFullICS, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariICSOn", run_params->MentariICSOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "RamPressureStrippingOn", run_params->RamPressureStrippingOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "StarburstColdGasOn", run_params->StarburstColdGasOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "H2DepletionMode", run_params->H2DepletionMode, H5T_NATIVE_INT);

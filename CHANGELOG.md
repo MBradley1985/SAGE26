@@ -10,6 +10,34 @@ it says otherwise. See
 
 ## Unreleased
 
+- `plotting/spectra.py`: spectra of chosen galaxies (`--galaxy`), or of a type
+  and stellar-mass range (`--select`, `--mstar`), at chosen redshifts (`--z`),
+  one by one or as the median of the selection (`--stack`). It builds them from
+  the history bins (`SaveFullSFH 1`, `SaveFullMH 1`) by Mentari's method, with
+  the run's dust and `MentariSEDOn` method, and reads them instead when the SED
+  files hold them (`MentariOutput 2`); the two are identical.
+
+- New `MentariICSOn` (needs `MentariSEDOn`): the SED files also hold the light
+  of the intracluster stars, `MagICS_<band>` (and `MagAppICS_<band>` with
+  `MentariOutput >= 1`), from their own history bins and without dust; `NaN`
+  for galaxies without ICS. Default off; the galaxy columns are unchanged.
+  `tests/test_mentari_ics.sh` checks it.
+
+- Every history toggle now works the same way: the SFH, metal and ICS history
+  bins reach the model files only when their own `SaveFullSFH`, `SaveFullMH`
+  or `SaveFullICS` is on (the `ICS_*` columns too). `MentariSEDOn` and
+  `MentariICSOn` still have the run track what they need, but bins left out
+  go to `<FileNameGalaxies>_histories_<task>.hdf5`, which is deleted once the
+  SED files are written. Before, `MentariSEDOn` always wrote the SFH and
+  metal bins into the model files. The SED files are unchanged; rebuilding
+  spectra from a model file now needs `SaveFullSFH 1` and `SaveFullMH 1`.
+  `SaveFullMH` and `SaveFullICS` need `SaveFullSFH` with Mentari on as well.
+  The header's `SaveFull*` attributes record the toggles as set.
+
+- `input/millennium_all.par` lists every parameter: the Mentari ones were
+  missing. The output toggles are now together, and the Dusty-SAGE parameters
+  follow `DustySAGEMode`.
+
 - New `SFprescription 8`: H2 from the midplane pressure relation of Leroy et
   al. (2008; eqs. 9, 34 and B3), forming stars at `SfrEfficiency * H2 / t_dyn`
   as the other H2 recipes. New `H2DepletionMode 6`: their fixed H2 star

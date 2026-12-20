@@ -47,7 +47,7 @@ mini-Millennium):
 |------|----------------|---------|---------------------------|
 | Galaxy properties (92 fields) | always | 0.5 kB | 0.25 kB |
 | Dust reservoirs and rates | `DustySAGEMode >= 1` | 0.03 kB | 0.02 kB |
-| SFH and metal-history bins (4 arrays x 64 bins) | `SaveFullSFH`, `SaveFullMH`; `MentariSEDOn` switches them on | 1.0 kB | 0.12 kB |
+| SFH and metal-history bins (4 arrays x 64 bins) | `SaveFullSFH`, `SaveFullMH` | 1.0 kB | 0.12 kB |
 | ICS channel histories (2 more arrays, 4 with `SaveFullMH`) | `SaveFullICS` | 0.25 kB each | ~0.03 kB each |
 | Annuli (10 arrays x 30 annuli) | `DarkSAGEMode >= 1` | 1.2 kB | 0.9 kB |
 | SED file, 20 bands | `MentariOutput 0` | 0.18 kB | 0.13 kB |
@@ -77,7 +77,8 @@ So choose what to write:
   read such output: plots that need a field it lacks are left empty or skipped,
   and the missing fields are listed at the end.
 - Keep `MentariOutput 2` for small volumes or a few snapshots. Spectra can be
-  rebuilt exactly from the model file later (see the SED section).
+  rebuilt exactly from the model file later, if it holds the histories
+  (`SaveFullSFH 1`, `SaveFullMH 1`; see the SED section).
 
 ## HDF5 layout
 
@@ -459,6 +460,15 @@ galaxies in the same rows (`GalaxyIndex` is copied to check against).
 Galaxies without stars have `NaN` magnitudes, as do bands a galaxy has no
 light in.
 
+**Histories.** Mentari builds the light from the star-formation and metal
+history bins, so `MentariSEDOn` has the run track them (and `MentariICSOn`
+the ICS bins). Like every history, they reach the model files only when their
+own toggle is on (`SaveFullSFH`, `SaveFullMH`, `SaveFullICS`). Those Mentari
+needs but the toggles leave out go to `<FileNameGalaxies>_histories_<task>.hdf5`,
+which Mentari reads and SAGE26 deletes once the SED file is written (it is
+kept if the post-processing fails, to rerun `sed/mentari_sed.py` by hand with
+`--histories`).
+
 | Dataset | Units | Description |
 |---------|-------|-------------|
 | `Mag_<band>` | AB mag | Absolute magnitude (10 pc, rest frame), through the dust with its emission. |
@@ -468,6 +478,8 @@ light in.
 | `TauV_ISM`, `TauV_BC` | -- | V-band optical depths of the diffuse ISM and of the birth clouds. |
 | `EtaISM` | -- | Slope of the ISM's attenuation curve, tau ~ lambda^eta. |
 | `Spectrum`, `Wavelength` | L_sun / A, A | Rest-frame spectrum through the dust with its emission (`MentariOutput = 2`). |
+| `MagICS_<band>` | AB mag | Absolute magnitude of the intracluster stars (`MentariICSOn = 1`): their own SFH and metal-history bins (`SFHMassICSDisrupt + SFHMassICSAccrete`), no dust, since they lie outside the gas. `NaN` for galaxies without ICS. |
+| `MagAppICS_<band>` | AB mag | The same, apparent at the snapshot's redshift (`MentariICSOn = 1`, `MentariOutput >= 1`). |
 | `SpectrumYoung`, `SpectrumOld` | L_sun / A | The stars younger and older than 10 Myr, no dust, on the same grid (`MentariOutput = 2`). Their sum is the stars alone; with `TauV_BC`, `TauV_ISM` and `EtaISM` they give `Spectrum` without the dust emission (young stars dimmed by exp(-(tau_ISM + tau_BC)), the rest by exp(-tau_ISM), tau = tau_V (lambda / 5500 A)^eta with eta = -1.3 for the clouds), so the dust can be redone, e.g. at a galaxy's own inclination. |
 
 `Header` records the bands, `MentariOutput`, the cosmology and
@@ -478,7 +490,11 @@ model files (the spectra always are).
 **Spectra without `MentariOutput 2`.** The spectra are about 64 kB per galaxy
 per snapshot (see [How big the outputs get](#how-big-the-outputs-get)). Every
 spectrum can be rebuilt exactly, bit for bit, from the model file of any run
-with `MentariSEDOn` on, for just the galaxies you need (`rows`, sorted, at
+with `MentariSEDOn`, `SaveFullSFH` and `SaveFullMH` on, for just the galaxies you need.
+`plotting/spectra.py` does this for you: it picks galaxies by `GalaxyIndex` or by
+type and stellar mass at chosen redshifts, and plots their spectra or the
+median of a selection, reading stored spectra when the SED files hold them and
+building them otherwise (the two are identical). By hand (`rows`, sorted, at
 snapshot `snap`; `alist` the run's snapshot scale factors, and `method` the
 run's `MentariSEDOn`):
 
