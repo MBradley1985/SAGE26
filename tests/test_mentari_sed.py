@@ -199,7 +199,7 @@ def test_flat_fnu_source_has_the_analytic_ab_magnitude(z):
 
 # -- A model file, end to end -----------------------------------------------
 
-def write_model(path, n_snapmax=64, snaps=(63, 32), dusty=True):
+def write_model(path, n_snapmax=64, snaps=(63, 32), dusty=True, n=5):
     rng = np.random.default_rng(4)
     with h5py.File(path, "w") as f:
         sim = f.create_group("Header/Simulation")
@@ -207,7 +207,6 @@ def write_model(path, n_snapmax=64, snaps=(63, 32), dusty=True):
                          FileWithSnapList=np.bytes_(str(ROOT / "input/millennium/trees/millennium.a_list")))
         f.create_group("Header/Runtime").attrs["RecycleFraction"] = 0.43
         for s in snaps:
-            n = 5
             g = f.create_group(f"Snap_{s}")
             g.attrs["redshift"] = np.float32(1 / millennium_alist()[s] - 1)
             sfh = np.zeros((n, n_snapmax), np.float32)
@@ -219,10 +218,10 @@ def write_model(path, n_snapmax=64, snaps=(63, 32), dusty=True):
             g["MHMetalsBulge"] = sfh * 0.3 * 0.02
             g["StellarMass"] = sfh.sum(1)
             g["GalaxyIndex"] = np.arange(n, dtype=np.uint64) + 1000 * s
-            g["ColdGas"] = np.float32([0, 0.1, 0.2, 0.0, 0.3])
+            g["ColdGas"] = np.resize(np.float32([0, 0.1, 0.2, 0.0, 0.3]), n)
             if dusty:
-                g["ColdDust"] = np.float32([0, 1e-3, 2e-3, 0.0, 0.0])
-            g["DiskRadius"] = np.float32([0, 3e-3, 4e-3, 2e-3, 5e-3])
+                g["ColdDust"] = np.resize(np.float32([0, 1e-3, 2e-3, 0.0, 0.0]), n)
+            g["DiskRadius"] = np.resize(np.float32([0, 3e-3, 4e-3, 2e-3, 5e-3]), n)
 
 
 @pytest.mark.parametrize("level", [0, 1, 2])
@@ -493,3 +492,38 @@ def test_method_2_dust_glow_matches_add_IR_Dale(monkeypatch):
     got_w, got, _ = ms.infrared_dale(w, young + old, dusty)
     np.testing.assert_allclose(got_w, want_w)
     np.testing.assert_allclose(got, want, rtol=RTOL_FLOAT32, atol=1e-30)
+
+
+# -- Running beside the other tasks (MentariSEDOn under MPI) ---------------------
+
+def test_one_maths_thread_per_process():
+    """SAGE26 runs one Mentari process per MPI task, so each must keep to one
+    CPU: left alone, OpenBLAS starts a thread per core in every process."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_NUM_THREADS") and k != "VECLIB_MAXIMUM_THREADS"}
+    code = ("import sys, os; sys.path.insert(0, sys.argv[1]); import mentari_sed; "
+            "print(*(os.environ[k] for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', "
+            "'MKL_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS')))")
+    run = lambda e: subprocess.run([sys.executable, "-c", code, str(ROOT / "sed")], env=e,  # noqa: E731
+                                   capture_output=True, text=True, check=True).stdout.split()
+    assert run(env) == ["1"] * 4
+    assert run({**env, "OMP_NUM_THREADS": "4"})[0] == "4"   # a user's own choice is kept
+
+
+def test_spectra_memory_does_not_grow_with_the_snapshot(tmp_path, monkeypatch):
+    """MentariOutput 2 writes the spectra as each chunk of galaxies is done,
+    so memory is set by CHUNK, not by the galaxies in a snapshot."""
+    import tracemalloc
+    monkeypatch.setattr(ms, "CHUNK", 4)
+    model = tmp_path / "model_0.hdf5"
+    write_model(model, n=200)
+    ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "warm.hdf5")   # tables loaded
+    n_wave = len(ms._ir_grids(len(ms.tables().wave))[1])
+    whole_snapshot = 3 * 200 * n_wave * 4                  # the three float32 spectra
+    peak = {}
+    for level in (0, 2):
+        tracemalloc.start()
+        ms.process_file(model, level=level, bands=("Sdss_r",), out=tmp_path / f"sed{level}.hdf5")
+        peak[level] = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+    assert peak[2] - peak[0] < whole_snapshot / 4, (peak, whole_snapshot)   # the spectra's own cost
