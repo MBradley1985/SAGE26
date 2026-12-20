@@ -20,6 +20,14 @@ it says otherwise. See
 - The docs say how far the SED light can be trusted beyond z = 0, from a
   comparison with 3D-HST at z = 1-3 (`docs/outputs.md`).
 
+- The SED post-processing (`MentariSEDOn`) keeps to one CPU per MPI task:
+  the maths libraries use one thread each unless the user sets otherwise,
+  where OpenBLAS started a thread per core in every task. With
+  `MentariOutput 2` the spectra are written a chunk of 256 galaxies at a time
+  instead of held for a whole snapshot. Peak memory per task on
+  mini-Millennium: 2.4 -> 0.7 GB with spectra, 1.3 -> 0.7 GB without. The SED
+  files are bit-identical (PR #52).
+
 - The docs add the UV luminosity function at z = 3-7: too little dust dimming
   at z = 3-5, and none for the FFB galaxies at z >= 6, which have no cold gas
   or dust at output (`docs/outputs.md`).
