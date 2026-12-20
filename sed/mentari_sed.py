@@ -58,10 +58,17 @@ SAGE26 -- released under MIT (see LICENSE).
 
 import argparse
 import functools
+import os
 import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+
+# SAGE26 runs one of these per MPI task, so each keeps to one CPU: left alone,
+# OpenBLAS starts a thread per core in every task.  Set before numpy loads;
+# a value already set is kept.
+for _k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ.setdefault(_k, "1")
 
 import h5py
 import numpy as np
@@ -75,7 +82,8 @@ L_SUN = 3.839e33       # erg/s, Mentari's
 C_ANG = 2.9979e18      # A/s, Mentari's
 PC_CM = 3.0856e18      # cm, Mentari's
 GYR_H = 9.7779222      # Gyr: 1/H0 for H0 = 100 km/s/Mpc
-CHUNK = 1000           # galaxies at a time: bounds the (n, 7000) spectra
+CHUNK = 256            # galaxies at a time: bounds the (n, 7000) spectra
+SPEC_ROWS = 32         # galaxies per HDF5 chunk of the spectra (CHUNK is a multiple)
 # Apple's BLAS raises divide/overflow/invalid flags in matrix products of
 # finite numbers whose results are finite (and equal einsum's); the products
 # below are done without those warnings.
@@ -408,12 +416,16 @@ def ab_mags(wave, spec, band, z, h, om, ol):
 
 # -- One snapshot -------------------------------------------------------------
 
-def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0, tick=None, method=1):
+def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0, tick=None, method=1,
+          spectra=None):
     """The light of galaxies at a snapshot, from SFH bins of mass formed and
     their metals (Msun, (n, >= snap + 1)), and with dust = (ColdDust,
     ColdGas (Msun), DiskRadius (Mpc), GalaxyIndex) Mentari's dust.  A dict
     of (n,) arrays; NaN where there is no light.  tick(k) is called as k
-    more galaxies are done."""
+    more galaxies are done.  With level 2 the spectra go into spectra
+    (Spectrum, SpectrumYoung, SpectrumOld: (n, n_wave) arrays or HDF5
+    datasets, on spectrum_grid's wavelengths) a chunk at a time, so they
+    are never all in memory; without it they are made and returned."""
     n = len(sfh)
     lookback, mass, metal = histories(sfh, mh, a_list, snap, h, om, ol)
     out = {k: np.full(n, np.nan) for b in bands for k in (f"Mag_{b}", f"MagNoDust_{b}")}
@@ -422,11 +434,16 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
     for k in ("LIR", "TauV_ISM", "TauV_BC", "EtaISM"):
         out[k] = np.zeros(n)
     wave_bc = tables().wave
-    lit = np.flatnonzero(mass[:, -1] > 0)
-    if tick is not None:
-        tick(n - len(lit))  # no stars, no light: nothing to do
-    for start in range(0, len(lit), CHUNK):
-        rows = lit[start:start + CHUNK]
+    if level >= 2 and spectra is None:
+        spectra = _empty_spectra(n, spectrum_grid(dust is not None, method))
+        out.update(spectra)
+    for lo in range(0, n, CHUNK):
+        hi = min(lo + CHUNK, n)
+        rows = lo + np.flatnonzero(mass[lo:hi, -1] > 0)  # no stars, no light: nothing to do
+        if len(rows) == 0:
+            if tick is not None:
+                tick(hi - lo)
+            continue
         young, old = stellar(lookback, mass[rows], metal[rows])
         intrinsic = young + old
         if dust is not None:
@@ -447,19 +464,23 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
                 out[f"MagApp_{b}"][rows] = ab_mags(wave, spec, b, z, h, om, ol)
                 out[f"MagAppNoDust_{b}"][rows] = ab_mags(wave_bc, intrinsic, b, z, h, om, ol)
         if level >= 2:
-            if "Spectrum" not in out:
-                out.update(_empty_spectra(n, wave))
-            out["Spectrum"][rows] = spec
-            out["SpectrumYoung"][rows] = _on_grid(wave, wave_bc, young)
-            out["SpectrumOld"][rows] = _on_grid(wave, wave_bc, old)
+            for k, s in zip(SPECTRA, (spec, _on_grid(wave, wave_bc, young), _on_grid(wave, wave_bc, old))):
+                block = np.zeros((hi - lo, s.shape[1]), np.float32)
+                block[rows - lo] = s
+                spectra[k][lo:hi] = block
         if tick is not None:
-            tick(len(rows))
-    if level >= 2 and "Spectrum" not in out:
-        out.update(_empty_spectra(n, wave_bc if dust is None else _ir_grids(len(wave_bc))[0 if method == 2 else 1]))
+            tick(hi - lo)
     return out
 
 
 SPECTRA = ("Spectrum", "SpectrumYoung", "SpectrumOld")
+
+
+def spectrum_grid(dusty, method):
+    """The wavelengths of the level 2 spectra: BC03's without dust, else
+    Mentari's infrared grid for the method."""
+    wave_bc = tables().wave
+    return _ir_grids(len(wave_bc))[0 if method == 2 else 1] if dusty else wave_bc
 
 
 def _empty_spectra(n, wave):
@@ -520,6 +541,21 @@ def out_path(path):
     stem, _, rank = path.stem.rpartition("_")
     name = f"{stem}_sed_{rank}" if stem and rank.isdigit() else f"{path.stem}_sed"
     return path.with_name(name + path.suffix)
+
+
+def _spectra_datasets(group, n, wave, compress):
+    """The level 2 spectra of a snapshot as empty gzip datasets that light()
+    fills a chunk at a time, and their wavelengths."""
+    _write(group, "Wavelength", wave, compress)
+    out = {}
+    for k in SPECTRA:
+        kw = dict(chunks=(min(SPEC_ROWS, n), len(wave)), compression="gzip", compression_opts=GZIP_LEVEL,
+                  shuffle=True) if n > 0 else {}
+        out[k] = group.create_dataset(k, shape=(n, len(wave)), dtype=np.float32, fillvalue=0.0, **kw)
+    for k in ("Wavelength",) + SPECTRA:
+        group[k].attrs["Units"] = UNITS[k]
+        group[k].attrs["Description"] = DESCRIPTIONS[k]
+    return out
 
 
 def _write(group, name, data, compress):
@@ -600,9 +636,10 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
                 dust = (g["ColdDust"][:] * mfac, g["ColdGas"][:] * mfac,
                         g["DiskRadius"][:].astype(float) / h, g["GalaxyIndex"][:])
             z = float(g.attrs["redshift"])
-            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level, tick, method)
             og = o.create_group(name)
             og.attrs.update(redshift=z, num_gals=len(sfh))
+            spectra = _spectra_datasets(og, len(sfh), spectrum_grid(dust is not None, method), compress) if level >= 2 else None
+            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level, tick, method, spectra)
             _write(og, "GalaxyIndex", g["GalaxyIndex"][:], compress)
             for k, v in res.items():
                 ds = _write(og, k, np.asarray(v, np.float32) if k != "Wavelength" else v, compress)
