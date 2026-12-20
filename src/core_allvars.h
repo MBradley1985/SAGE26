@@ -509,6 +509,7 @@ struct save_info {
     char **name_output_fields;
     hsize_t *field_dtypes;
     int32_t *field_on;  // 1 for each galaxy field written (OutputFields)
+    hid_t hist_file_id; // the histories side file (HistoriesSideFile), else -1
 
     hid_t *group_ids;
 
@@ -592,10 +593,18 @@ struct params
     int32_t    MentariSEDOn;              // 0 = off (default); 1 = after the run each task writes the light of its galaxies
                                           // (2 = the same, the ISM's dust surface density as Trayford et al. 2020 define it)
                                           // to <FileNameGalaxies>_sed_<task>.hdf5 by Mentari's method (sed/mentari_sed.py;
-                                          // needs HDF5 output, and switches on SaveFullSFH and SaveFullMH itself)
+                                          // needs HDF5 output; tracks the SFH and metal histories itself, see WriteFullSFH)
     int32_t    MentariOutput;             // 0 = absolute AB magnitudes, L_IR and dust depths (default); 1 = also apparent
                                           // magnitudes at the snapshot's redshift; 2 = also rest-frame spectra
     char       MentariBands[MAX_STRING_LEN];  // comma-separated filter names (Mentari's); empty = the default set
+    int32_t    MentariICSOn;              // 0 = off (default); 1 = the SED files also hold the light of the intracluster
+                                          // stars (MagICS_<band>, no dust), from their history bins (needs MentariSEDOn)
+    int32_t    WriteFullSFH;              // not parameters: SaveFullSFH, SaveFullMH and SaveFullICS as the parameter file
+    int32_t    WriteFullMH;               // sets them, which decide what reaches the model files.  The SaveFull* flags
+    int32_t    WriteFullICS;              // themselves say what is tracked: Mentari switches on the histories it needs,
+                                          // and those not asked for go to <FileNameGalaxies>_histories_<task>.hdf5,
+                                          // which is deleted once Mentari has read it
+    int32_t    HistoriesSideFile;         // not a parameter: 1 when some history goes to that side file
     char       OutputFields[MAX_STRING_LEN];  // comma-separated galaxy fields to write (HDF5); empty = all of them
     char       MentariPython[MAX_STRING_LEN]; // not a parameter: the Python found at start-up for the post-processing
     int32_t    UseM200c;                  // 0: Mvir is the tree's own halo mass (default); 1: the Consistent-Trees readers

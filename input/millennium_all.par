@@ -58,9 +58,6 @@ ConcentrationOn             3   %0: off; 1: Ishiyama+21 lookup table; 2: Vmax/Vv
 EnhancedStarFormationOn     1   %0: off; 1: Li+24 mass threshold w. sigmoid; 2: BK25 acceleration threshold w. log-normal c scatter
 
 BulgeSizeOn                 3   %0: switch off; 1: Shen eq. 33; 2: Shen eq. 32; 3: Tonini
-SaveFullSFH                 0   %0: switch off
-SaveFullMH                  0   %0: switch off; 1: also save stellar metal mass per SFH bin (needs SaveFullSFH = 1)
-SaveFullICS                 0   %0: switch off; 1: also save ICS_disrupt/ICS_accrete and their histories per SFH bin, and metals with SaveFullMH (needs SaveFullSFH = 1)
 RamPressureStrippingOn      1   %0: switch off; 1: satellites also lose cold gas to the ram pressure of the host's hot/CGM gas (Gunn & Gott 1972)
 UseM200c                    0   %halo mass for Consistent-Trees input: 0: trees' own mvir; 1: M200c, matching SAGE's 200 rho_crit Rvir (no effect on L-Halo trees)
 StarburstColdGasOn          1   %0: starbursts use H2 (follows SFprescription); 1: all non-FFB starbursts use cold gas
@@ -74,14 +71,25 @@ KarpovModeOn                0   %0: switch off
 H2DepletionMode             0   %0 off; SFR = M_mol / t_dep in every H2 recipe with 1 nu_SF = 1/Gyr (Lagos+18); 2 KMT09 eq. 10; 3 Krumholz 2013 eqs. 15-16; 4 KDM12 eqs. 4, 8, 9; 5 DarkSage M_H2 / 2.30 Gyr; 6 Leroy+08 M_mol / 1.9 Gyr
 
 DarkSAGEMode                0   %0: switch off; 1: SAGE26 bulk recipes shared over 30 radial annuli, SAGE26's DiskScaleRadius (output identical to SAGE26); 2: as 1, DiskScaleRadius from the annuli; 3: as 2, SF law evaluated per annulus
+
 DustySAGEMode               0   %0: switch off; 1: passive dust within SAGE26's metals; 2: Dusty-SAGE delayed yields and dust
-CompressOutputOn            0   %0: switch off; 1: gzip + shuffle compress the HDF5 galaxy datasets (lossless, ~10x smaller with full histories)
-%OutputFields               StellarMass,Mvir,Type,SfrDisk,SfrBulge   %HDF5 only: write just these galaxy fields (comma-separated, no spaces) plus GalaxyIndex; left out = every field
 DustSNIIYields              0   %DustySAGEMode SNII yields: 0: Woosley & Weaver 1995; 1: Nomoto et al. 2006
 DustSNIaYields              0   %DustySAGEMode SNIa yields: 0: Iwamoto et al. 1999; 1: Seitenzahl et al. 2013
 DustBinaryFraction          0.1 %DustySAGEMode: fraction of 3-16 Msun stars in SNIa binaries
 DustGrowthMaxDtoZ           0.5 %DustySAGEMode: grain growth stops at this dust-to-metals ratio, in (0, 1]; 0.5 as the Dusty-SAGE source, 1 is Asano et al. (2013)
 DustGrowthTimescale         100 %DustySAGEMode: grain-growth time at Z = 0.02 [Myr]; 20 is Asano et al. (2013), 100 matches the z = 0 dust observations
+
+MentariSEDOn                0   %0: switch off; 1: after the run, each galaxy's light (Mentari: Triani+20,23) to <FileNameGalaxies>_sed_<task>.hdf5; 2: as 1, the ISM's dust surface density as Trayford+20 define it (HDF5 output; tracks the SFH/MH bins itself, written only with SaveFullSFH/MH)
+MentariOutput               0   %0: absolute AB mags with/without dust, L_IR, dust depths; 1: also apparent mags at each snapshot's redshift; 2: also rest-frame spectra
+MentariICSOn                0   %0: switch off; 1: also the light of the intracluster stars, no dust (MagICS_<band>; needs MentariSEDOn; tracks the ICS bins itself, written only with SaveFullICS)
+%MentariBands               Sdss_u,Sdss_g,Sdss_r,Sdss_i,Sdss_z   %comma-separated filter names, no spaces; left out = the default 20 bands (GALEX to SPIRE)
+
+%----- Output: histories, compression, fields (sizes per option: docs/outputs.md) -----
+SaveFullSFH                 0   %0: switch off; 1: also save the stellar mass formed per snapshot bin (SFHMassDisk, SFHMassBulge)
+SaveFullMH                  0   %0: switch off; 1: also save stellar metal mass per SFH bin (needs SaveFullSFH = 1)
+SaveFullICS                 0   %0: switch off; 1: also save ICS_disrupt/ICS_accrete and their histories per SFH bin, and metals with SaveFullMH (needs SaveFullSFH = 1)
+CompressOutputOn            0   %0: switch off; 1: gzip + shuffle compress the HDF5 galaxy datasets (lossless, ~10x smaller with full histories)
+%OutputFields               StellarMass,Mvir,Type,SfrDisk,SfrBulge   %HDF5 only: write just these galaxy fields (comma-separated, no spaces) plus GalaxyIndex; left out = every field
 
 %------------------------------------------
 %----- SAGE model parameters --------------

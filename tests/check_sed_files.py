@@ -47,12 +47,16 @@ def resolve_inputs(patterns):
     return sorted(unique.values(), key=_natural_key)
 
 
-def _expected_datasets(level, bands):
+def _expected_datasets(level, bands, ics=False):
     expected = {"GalaxyIndex", "LIR", "TauV_ISM", "TauV_BC", "EtaISM"}
     for band in bands:
         expected.update((f"Mag_{band}", f"MagNoDust_{band}"))
         if level >= 1:
             expected.update((f"MagApp_{band}", f"MagAppNoDust_{band}"))
+        if ics:
+            expected.add(f"MagICS_{band}")
+            if level >= 1:
+                expected.add(f"MagAppICS_{band}")
     if level >= 2:
         expected.update(("Wavelength", "Spectrum", "SpectrumYoung", "SpectrumOld"))
     return expected
@@ -179,7 +183,7 @@ def validate_file(path, check_model=True):
                 if model_name and candidate.is_file():
                     model_path = candidate
 
-            required = _expected_datasets(level, bands)
+            required = _expected_datasets(level, bands, bool(int(header.get("MentariICSOn", 0))))
             for snap in snapshots:
                 group = sed_file[snap]
                 if "GalaxyIndex" not in group:
@@ -204,7 +208,7 @@ def validate_file(path, check_model=True):
 
                 if level >= 1 and float(group.attrs.get("redshift", 0.0)) == 0:
                     for band in bands:
-                        for prefix in ("MagApp_", "MagAppNoDust_"):
+                        for prefix in ("MagApp_", "MagAppNoDust_", "MagAppICS_"):
                             name = prefix + band
                             if name in group and not np.all(np.isnan(group[name][:])):
                                 errors.append(f"{snap}/{name}: must be NaN at redshift zero")
