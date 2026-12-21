@@ -391,6 +391,10 @@ static double ram_pressure_strip_annuli(struct GALAXY *s, const double P_ram, do
     return mass;
 }
 
+/* Smallest move of the ram-pressure truncation radius that strips gas again,
+ * in disc scale lengths (well above float rounding of the stored radius). */
+#define RPS_RATCHET_TOL 1.0e-6
+
 /* Mass fraction of an exponential disc inside x = r / r_d. */
 static double exp_disc_mass_inside(const double x)
 {
@@ -477,8 +481,10 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
         if(stripped > s->ColdGas) stripped = s->ColdGas;
     } else {
         if(r_d <= 0.0) return;
-        /* central restoring pressure of the (possibly already truncated) exponential disc */
-        const int truncated = (s->RamPressureRadius >= 0.0f);
+        /* central restoring pressure of the (possibly already truncated) exponential disc;
+         * a ratchet of 0 means the whole disc was stripped, so any cold gas
+         * held now arrived since and forms a new, untruncated disc */
+        const int truncated = (s->RamPressureRadius > 0.0f);
         const double x_t = s->RamPressureRadius;
         const double m_t = truncated ? exp_disc_mass_inside(x_t) : 1.0;
         if(m_t <= 0.0) return;
@@ -490,11 +496,13 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
 
         /* stripping radius, and the gas between it and the old truncation */
         const double x_s = (P_ram >= P0) ? 0.0 : 0.5 * log(P0 / P_ram);
-        if(truncated && x_s >= x_t) return;
+        /* the tolerance stops float rounding of the stored radius and ColdGas
+         * from stripping a sliver again at the same pressure */
+        if(truncated && x_s >= x_t - RPS_RATCHET_TOL) return;
+        s->RamPressureRadius = (float)x_s;   /* recorded even if the gas removed rounds to zero */
         stripped = s->ColdGas * (1.0 - exp_disc_mass_inside(x_s) / m_t);
         if(stripped <= 0.0) return;
         if(stripped > s->ColdGas) stripped = s->ColdGas;
-        s->RamPressureRadius = (float)x_s;
         metals = (stripped >= s->ColdGas) ? s->MetalsColdGas
                : get_metallicity(s->ColdGas, s->MetalsColdGas) * stripped;
         dust = (s->ColdGas > 0.0) ? s->ColdDust * (stripped / s->ColdGas) : 0.0;
