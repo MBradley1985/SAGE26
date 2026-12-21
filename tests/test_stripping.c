@@ -593,6 +593,31 @@ void test_ram_pressure_ratchet() {
     ASSERT_TRUE(g[1].ColdGas == 0.0f, "Overwhelming pressure strips all the cold gas");
 }
 
+void test_ram_pressure_restarts_after_full_strip() {
+    /*
+     * Asserts: a satellite whose whole disc was stripped (ratchet at 0) is
+     *          stripped again once it holds new cold gas.
+     *
+     * Setup: the satellite of test_ram_pressure_ratchet at 1e5 km/s, which
+     *        strips all its gas; then 1e10 Msun/h of new cold gas.
+     *
+     * Physical reason: the new gas forms a new disc, which feels the same
+     *        overwhelming pressure; a ratchet of 0 must not make it immune.
+     */
+    BEGIN_TEST("Ram pressure strips new gas after a full strip");
+
+    struct GALAXY g[2];
+    struct params rp;
+    setup_rps_satellite(g, &rp, 1.0e5);
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+    ASSERT_TRUE(g[1].ColdGas == 0.0f, "First call strips all the cold gas");
+
+    g[1].ColdGas = 1.0f;
+    g[1].MetalsColdGas = 0.01f;
+    ram_pressure_strip_cold_gas(0, 1, g, &rp);
+    ASSERT_TRUE(g[1].ColdGas == 0.0f, "New cold gas is stripped again");
+}
+
 void test_ram_pressure_in_cgm_host() {
     /*
      * Asserts: a satellite of a CGM-regime host (CGMgas, no HotGas) is ram-
@@ -736,6 +761,7 @@ int main() {
     test_stripping_conserves_metals_at_metallicity_cap();
     test_stripping_independent_of_substeps();
     test_ram_pressure_ratchet();
+    test_ram_pressure_restarts_after_full_strip();
     test_ram_pressure_in_cgm_host();
     test_ram_pressure_darksage_mode1();
     test_ram_pressure_darksage_annuli();

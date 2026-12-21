@@ -266,6 +266,9 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
                     const double new_Mvir = get_virial_mass(halonr, halos, run_params);
                     galaxies[ngal].deltaMvir = new_Mvir - galaxies[ngal].Mvir;
 
+                    // As in SAGE, Rvir and Vvir follow the halo only while it grows: a
+                    // subhalo losing mass keeps the pair from its last growth (for a
+                    // satellite, roughly infall).  Satellite stripping uses this pair.
                     if(new_Mvir > galaxies[ngal].Mvir) {
                         galaxies[ngal].Rvir = get_virial_radius(halonr, halos, run_params);
                         galaxies[ngal].Vvir = get_virial_velocity(halonr, halos, run_params);

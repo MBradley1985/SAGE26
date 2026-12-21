@@ -10,6 +10,27 @@ it says otherwise. See
 
 ## Unreleased
 
+- Ram-pressure stripping: a satellite whose whole cold disc was stripped (its
+  truncation ratchet at 0) was then immune while it stayed a satellite, even
+  after cooling new gas. New cold gas is now an untruncated disc and can be
+  stripped. The ratchet is also recorded when the gas removed rounds to zero,
+  and a tolerance of 1e-6 disc scale lengths stops float rounding from
+  stripping a sliver again at the same pressure. On mini-Millennium at z = 0,
+  satellite cold gas falls by 0.23% and stellar mass by 0.003%; 2-3% of
+  galaxies change. Changes the output.
+
+- `tcool` and `tff` are reset at the start of the CGM cooling recipe, so an
+  orphan holding CGM gas no longer reports an earlier snapshot's values, and
+  the hot recipe resets `CoolingRate` before its early returns
+  (`CGMrecipeOn 0`). Diagnostics only; mini-Millennium output is bit-identical.
+
+- Documented as intended (code unchanged): `Rvir` and `Vvir` follow a halo
+  only while its `Mvir` grows, as in SAGE, so satellite stripping uses the
+  dynamical time at the last growth; and the removal of baryons from a
+  shrinking halo can take gas that ram pressure stripped from satellites, and
+  drops any remainder its reservoirs cannot cover. `docs/parameters.md` gives
+  `RadioModeEfficiency = 0.08 h` per box (0.0584 Millennium, 0.0542 Uchuu).
+
 - Fixed the colours of the SED files (`MentariSEDOn`): stars now have the
   metallicity they formed with, interpolated between BC03's six. They had the
   galaxy's mean so far, at the nearest of the six, so colours came out too blue

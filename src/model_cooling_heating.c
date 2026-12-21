@@ -168,6 +168,7 @@ double cooling_recipe_hot(const int gal, const double dt, struct GALAXY *galaxie
 
     galaxies[gal].tcool = 0.0f;
     galaxies[gal].RcoolToRvir = -1.0f;   /* set below whenever the cooling radius is evaluated */
+    galaxies[gal].CoolingRate = 0.0f;    /* set below, unless an early return finds no cooling */
 
     if(galaxies[gal].HotGas > 0.0 && galaxies[gal].Vvir > 0.0) {
         const double tcool = galaxies[gal].Rvir / galaxies[gal].Vvir;
@@ -383,6 +384,11 @@ double cgm_gas_density(const struct GALAXY *g, const double r)
 double cooling_recipe_cgm(const int gal, const double dt, struct GALAXY *galaxies, const struct params *run_params)
 {
     double coolingGas = 0.0;
+
+    // Diagnostics reset on entry, as in the hot recipe, so a galaxy that fails
+    // the guard below (an orphan) does not keep an earlier snapshot's values.
+    galaxies[gal].tcool = 0.0f;
+    galaxies[gal].tff = -1.0f;
 
     // An orphan has Mvir = 0 (and so no free-fall time); guard it explicitly,
     // as the hot recipe does, rather than letting tff become infinite.
