@@ -586,6 +586,43 @@ void test_rcool_reset_in_cgm_regime() {
     ASSERT_CLOSE(-1.0, gal[0].RcoolToRvir, COOLING_DIAG_TOL, "Stale RcoolToRvir replaced by -1");
 }
 
+void test_orphan_cgm_diagnostics_reset() {
+    /*
+     * Asserts: an orphan (Mvir = 0) holding CGM gas reports tcool = 0 and
+     *          tff = -1, not the values it held before.
+     *
+     * Setup: a Regime 0 galaxy with CGM gas, Mvir = 0, and stale tcool and
+     *        tff of 5 Gyr.
+     *
+     * Why: the CGM recipe cannot run without Mvir, so it must clear the
+     *        diagnostics rather than leave an earlier snapshot's values.
+     */
+    BEGIN_TEST("tcool/tff: reset for an orphan with CGM gas");
+
+    struct GALAXY gal[1];
+    memset(gal, 0, sizeof(gal));
+    struct params run_params;
+    memset(&run_params, 0, sizeof(run_params));
+    run_params.CGMrecipeOn = 1;
+    run_params.UnitTime_in_s = 3.08568e+16;
+    run_params.UnitDensity_in_cgs = 6.76991e-31;
+    run_params.Hubble_h = 0.7;
+    run_params.G = 43007.1;
+    gal[0].Regime = 0;
+    gal[0].CGMgas = 0.5;
+    gal[0].MetalsCGMgas = 0.005;
+    gal[0].Vvir = 150.0;
+    gal[0].Rvir = 0.15;
+    gal[0].Mvir = 0.0;
+    gal[0].tcool = 5.0f;
+    gal[0].tff = 5.0f;
+
+    cooling_recipe_regime_aware(0, 1.0e-4, gal, &run_params);
+
+    ASSERT_CLOSE(0.0, gal[0].tcool, COOLING_DIAG_TOL, "Stale tcool replaced by 0");
+    ASSERT_CLOSE(-1.0, gal[0].tff, COOLING_DIAG_TOL, "Stale tff replaced by -1");
+}
+
 void test_mdot_is_applied_rate() {
     /*
      * Asserts: mdot_cool + mdot_stream is the rate actually applied, after
@@ -825,6 +862,7 @@ int main(void) {
     test_rheat_ratchet_hot();
     test_cooling_rate_has_no_h();
     test_rcool_reset_in_cgm_regime();
+    test_orphan_cgm_diagnostics_reset();
     test_mdot_is_applied_rate();
     test_cooling_emptying_cgm_moves_all_metals();
     test_cooling_table_clamped_above();
