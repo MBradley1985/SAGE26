@@ -270,7 +270,9 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
  * taken from the satellite's hot-phase reservoir (CGMgas in Regime 0, HotGas
  * in Regime 1; no fallback between them).  Each call removes
  * excess * (1 - exp(-dt / t_strip)), with dt = dT / nsteps and
- * t_strip = Rvir / Vvir of the satellite's own subhalo.  The fractions
+ * t_strip = Rvir / Vvir of the satellite.  As in SAGE, Rvir and Vvir are
+ * refreshed only when Mvir grows (core_build_model.c), so for a satellite
+ * losing mass this is 1 / (10 H(z)) at its last growth, roughly at infall.  The fractions
  * multiply to 1 - exp(-dT / t_strip) per snapshot for any nsteps and compose
  * across snapshots, so the stripping depends only on elapsed time, not on the
  * substep count or the snapshot spacing.  (SAGE removed excess / nsteps,
@@ -300,7 +302,7 @@ void strip_from_satellite(const int centralgal, const int gal, const double Zcur
     const double dt = galaxies[gal].dT / nsteps;
     double strip_fraction = 1.0;   /* no dynamical time to wait for: the whole excess goes */
     if(galaxies[gal].Rvir > 0.0 && galaxies[gal].Vvir > 0.0) {
-        const double t_strip = galaxies[gal].Rvir / galaxies[gal].Vvir;   /* satellite's own t_dyn [code time] */
+        const double t_strip = galaxies[gal].Rvir / galaxies[gal].Vvir;   /* satellite's t_dyn at its last Mvir growth [code time] */
         strip_fraction = 1.0 - exp(-dt / t_strip);
     }
     double strippedGas = excess * strip_fraction;
@@ -428,7 +430,8 @@ static double exp_disc_mass_inside(const double x)
  *   an exponential disc inside x, and only the gas between x_s and x_t is
  *   removed, ColdGas * (1 - m(x_s) / m(x_t)), when x_s < x_t.  At fixed
  *   pressure a second call removes nothing, so the stripping does not depend
- *   on the substep count.  In DarkSAGEMode 1 the gas leaves the outermost
+ *   on the substep count.  A ratchet of 0 means the whole disc went, so cold
+ *   gas found later is a new, untruncated disc.  In DarkSAGEMode 1 the gas leaves the outermost
  *   annuli, which are then re-synced to the bulk (metals, dust, H2, HI), so
  *   mode 1 stays identical to DarkSAGEMode 0.
  *   DarkSAGEMode 2 and 3 -- the annuli, whose discs set the radii: Gunn & Gott

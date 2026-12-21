@@ -92,6 +92,12 @@ on regime and the sign of the infall:
 The metal-weighted draw on negative infall preserves the metallicity of
 the donor reservoir so that mass and metal accounting stay consistent.
 
+As in SAGE, the removal stops when the central's reservoirs are empty: any
+remainder of the excess is dropped rather than carried forward, and cold
+gas and stars are never removed. Gas a satellite loses by ram pressure
+becomes hot gas, passes to the central by satellite stripping, and is then
+within reach of this removal. Both are intended.
+
 ## `reincorporate_gas()` -- ejected mass returning to hot
 
 When supernova feedback ejects gas from the halo (into `EjectedMass`),
@@ -126,7 +132,10 @@ SAGE. The "excess" is the satellite's current baryons (stars, cold, hot and
 CGM gas, ejected mass, black hole and ICS) above `BaryonFrac * Mvir_sat *
 reionization_modifier`. Each call removes `1 - exp(-dt / t_strip)` of the
 current excess, with `dt = dT / N` the substep length and
-`t_strip = Rvir / Vvir` of the satellite's own subhalo. The fractions
+`t_strip = Rvir / Vvir` of the satellite. As in SAGE, a galaxy's `Rvir`
+and `Vvir` are refreshed only when its `Mvir` grows, so for a satellite
+losing mass they are the pair from its last growth (roughly infall), and
+`t_strip = 1 / (10 H(z))` at that time rather than now. The fractions
 multiply to `1 - exp(-dT / t_strip)` per snapshot for any substep count and
 compose across snapshots, so the stripping depends only on elapsed time,
 not on the substep count or on the snapshot spacing of the simulation.
@@ -168,7 +177,10 @@ with `P0 = 2 pi G Sigma_gas,0 (Sigma_gas,0 + Sigma_*,0)`, and gas beyond
 `r_s = 0.5 r_d ln(P0 / P_ram)` is removed (all of it if `P_ram >= P0`).
 The truncation is kept as a ratchet (`RamPressureRadius`), so a second
 call at the same pressure removes nothing and the result does not depend
-on the substep count. The stripped gas joins the satellite's own
+on the substep count. A ratchet of 0 means the whole disc was stripped;
+cold gas the satellite gains later (by cooling) is treated as a new,
+untruncated disc, so it can be stripped in turn. The ratchet is reset when
+the satellite becomes a central. The stripped gas joins the satellite's own
 hot-phase reservoir, from which the excess stripping passes it to the
 central.
 
