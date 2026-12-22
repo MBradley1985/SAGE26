@@ -8,6 +8,18 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## v1.3.1 -- 2026-12-23
+
+- `DarkSAGEMode`: the annulus gas now always sums to `ColdGas`. Ram-pressure
+  stripping that emptied the annuli left a float remainder in `ColdGas`, and
+  feedback that took all of `ColdGas` left one in the annuli (mini-Millennium
+  file 0, 8 snapshots: 34, 44 and 12 rows in modes 1, 2 and 3, mostly with
+  one side empty); the metal sync also rescales the annulus gas to `ColdGas`.
+  When stripping takes all the cold gas, exactly its metals and dust move
+  (before, the annuli's sums did, which can differ). `DarkSAGEMode 1` totals
+  unchanged; modes 2-3 within 0.5% at z = 0. Runs without `DarkSAGEMode` are
+  bit-identical.
+
 ## v1.3.0 -- 2026-12-23
 
 Faster `DustySAGEMode` and `DarkSAGEMode` runs, and output options for large
