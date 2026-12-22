@@ -35,7 +35,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include <gsl/gsl_spline.h>
 
 #include "core_allvars.h"
 #include "macros.h"
@@ -67,6 +66,16 @@ static const double YIELD_COLD_MIN = 5.0e-2, DUST_COLD_MIN = 1.0e-2;
 /* Yield metallicity grids (Karakas 2010 and Woosley & Weaver 1995; Nomoto et al. 2006) */
 static const double Z_GRID_7[DUST_METALGRID] = {0.0, 1e-4, 4e-4, 4e-3, 8e-3, 0.02, 0.05};
 static const double Z_GRID_NOMOTO[4] = {0.0, 0.001, 0.004, 0.02};
+
+/* Stellar lifetimes and IMF weights on the fixed mass grids of element_rates().  They depend on
+ * the masses only, so dust_init() works them out once instead of every galaxy doing so every
+ * substep. */
+static double snia_mu[N_INTEG], snia_mbin[N_INTEG], snia_fmu[N_INTEG], snia_life[N_INTEG], snia_imf[N_INTEG];
+static double agb_life[DUST_MAXYIELDS], agb_imf[DUST_MAXYIELDS], sn_life[DUST_MAXYIELDS], sn_imf[DUST_MAXYIELDS];
+
+static double integrate(const double *x, const double *y, const int n, const double lo, const double hi);
+static double imf(const double m);
+static double lifetime(const double m);
 
 /* Read a whitespace table with one header line; returns rows read (Dusty-SAGE read_table()) */
 static int read_table(const char *fname, const int ncols, double tbl[][DUST_TABLE_COLS])
@@ -162,19 +171,42 @@ void dust_init(struct params *run_params)
         run_params->DustTime[i] = (run_params->Age[0] - run_params->Age[i]) * run_params->UnitTime_in_s
                                 / SEC_PER_MEGAYEAR / run_params->Hubble_h;
     }
+
+    /* SNIa: binaries of total mass mbin and mass ratio mu (source grids), the mass-ratio
+     * distribution f(mu) (Arrigoni et al. 2010 eq. 10) and the lifetime of the secondary */
+    for(int i = 0; i < N_INTEG; i++) {
+        snia_mbin[i] = BINARY_LOW + (BINARY_UP - BINARY_LOW) / (N_INTEG - i);
+        snia_mu[i] = SNIA_MU_MAX / (N_INTEG - i);
+        snia_fmu[i] = pow(2.0, 1.0 + SNIA_GAMMA) * (1.0 + SNIA_GAMMA) * pow(snia_mu[i], SNIA_GAMMA);
+        snia_life[i] = lifetime(snia_mu[i] * snia_mbin[i]);
+        snia_imf[i] = imf(snia_mbin[i]);
+    }
+    /* AGB and SNII: the yield tables' stellar masses */
+    for(int k = 0; k < run_params->DustCountAGB; k++) {
+        agb_life[k] = lifetime(run_params->DustMassAGB[k]);
+        agb_imf[k] = imf(run_params->DustMassAGB[k]);
+    }
+    for(int k = 0; k < run_params->DustCountSN; k++) {
+        sn_life[k] = lifetime(run_params->DustMassSN[k]);
+        sn_imf[k] = imf(run_params->DustMassSN[k]);
+    }
 }
 
-/* Linear-interpolation integral of y(x) between lo and hi (Dusty-SAGE integrate_arr()) */
+/* Integral of the straight-line interpolant of y(x) between lo and hi, clamped to the grid
+ * (Dusty-SAGE integrate_arr(), which used a GSL linear spline: the same integral, here summed
+ * as trapezoids so nothing is allocated; x must increase) */
 static double integrate(const double *x, const double *y, const int n, const double lo, const double hi)
 {
     if(n < 2 || hi <= lo) return 0.0;
-    gsl_interp_accel *acc = gsl_interp_accel_alloc();
-    gsl_spline *spl = gsl_spline_alloc(gsl_interp_linear, n);
-    gsl_spline_init(spl, x, y, n);
     const double a = (lo < x[0]) ? x[0] : lo, b = (hi > x[n-1]) ? x[n-1] : hi;
-    const double q = (b > a) ? gsl_spline_eval_integ(spl, a, b, acc) : 0.0;
-    gsl_spline_free(spl);
-    gsl_interp_accel_free(acc);
+    double q = 0.0;
+    for(int i = 0; i < n - 1; i++) {
+        /* the part of interval [x_i, x_i+1] inside [a, b] */
+        const double l = (a > x[i]) ? a : x[i], h = (b < x[i+1]) ? b : x[i+1];
+        if(h <= l) continue;
+        const double slope = (y[i+1] - y[i]) / (x[i+1] - x[i]);
+        q += 0.5 * ((y[i] + slope * (l - x[i])) + (y[i] + slope * (h - x[i]))) * (h - l);
+    }
     return q;
 }
 
@@ -211,8 +243,10 @@ static double sfr_at(const struct GALAXY *g, const double tau, const struct para
                          ? g->DustSfh[now] * sfr_rate_divisor(g->SubstepsUsed) / g->DustSubsteps : g->DustSfh[now];
     const double t = run_params->DustTime[now] - tau;
     if(t < run_params->DustTime[0]) return 0.0;
-    int i = 0;
-    while(i < now && run_params->DustTime[i+1] < t) i++;
+    /* i: the last snapshot before t (snapshot times increase; most lifetimes are short, so
+     * the search starts at the current snapshot) */
+    int i = now;
+    while(i > 0 && run_params->DustTime[i] >= t) i--;
     if(i >= now) return sfr_now;
     const double f = (t - run_params->DustTime[i]) / (run_params->DustTime[i+1] - run_params->DustTime[i]);
     const double next = (i + 1 == now) ? sfr_now : g->DustSfh[i+1];
@@ -239,19 +273,16 @@ static void element_rates(const struct GALAXY *g, const double Z, double agb[3],
 {
     const double A = run_params->DustBinaryFraction;
 
-    /* SNIa: binaries of total mass mbin and mass ratio mu (source grids) */
-    double mu[N_INTEG], mbin[N_INTEG], ymu[3][N_INTEG], yphi[3][N_INTEG];
+    /* SNIa: binaries of total mass mbin and mass ratio mu (grids from dust_init()) */
+    double ymu[3][N_INTEG], yphi[3][N_INTEG];
     for(int i = 0; i < N_INTEG; i++) {
-        mbin[i] = BINARY_LOW + (BINARY_UP - BINARY_LOW) / (N_INTEG - i);
-        mu[i] = SNIA_MU_MAX / (N_INTEG - i);
-        const double fmu = pow(2.0, 1.0 + SNIA_GAMMA) * (1.0 + SNIA_GAMMA) * pow(mu[i], SNIA_GAMMA);
-        const double sfr = sfr_at(g, lifetime(mu[i] * mbin[i]), run_params);
-        for(int e = 0; e < 3; e++) ymu[e][i] = fmu * sfr * run_params->DustQSNIa[e];
+        const double sfr = sfr_at(g, snia_life[i], run_params);
+        for(int e = 0; e < 3; e++) ymu[e][i] = snia_fmu[i] * sfr * run_params->DustQSNIa[e];
     }
     for(int e = 0; e < 3; e++) {
-        const double y = integrate(mu, ymu[e], N_INTEG, SNIA_MU_MAX / N_INTEG, SNIA_MU_MAX);
-        for(int i = 0; i < N_INTEG; i++) yphi[e][i] = y * imf(mbin[i]);
-        snia[e] = A * integrate(mbin, yphi[e], N_INTEG, mbin[0], BINARY_UP);
+        const double y = integrate(snia_mu, ymu[e], N_INTEG, SNIA_MU_MAX / N_INTEG, SNIA_MU_MAX);
+        for(int i = 0; i < N_INTEG; i++) yphi[e][i] = y * snia_imf[i];
+        snia[e] = A * integrate(snia_mbin, yphi[e], N_INTEG, snia_mbin[0], BINARY_UP);
     }
 
     /* AGB */
@@ -260,7 +291,7 @@ static void element_rates(const struct GALAXY *g, const double Z, double agb[3],
     double magb[DUST_MAXYIELDS], yagb[3][DUST_MAXYIELDS];
     for(int k = 0; k < nagb; k++) {
         magb[k] = run_params->DustMassAGB[k];
-        const double w = imf(magb[k]) * sfr_at(g, lifetime(magb[k]), run_params);
+        const double w = agb_imf[k] * sfr_at(g, agb_life[k], run_params);
         for(int e = 0; e < 3; e++) yagb[e][k] = run_params->DustQAGB[e][k][jagb] * w;
     }
     for(int e = 0; e < 3; e++) {
@@ -274,7 +305,7 @@ static void element_rates(const struct GALAXY *g, const double Z, double agb[3],
     double msn[DUST_MAXYIELDS], ysn[7][DUST_MAXYIELDS];
     for(int k = 0; k < nsn; k++) {
         msn[k] = run_params->DustMassSN[k];
-        const double w = imf(msn[k]) * sfr_at(g, lifetime(msn[k]), run_params);
+        const double w = sn_imf[k] * sfr_at(g, sn_life[k], run_params);
         for(int e = 0; e < 7; e++) ysn[e][k] = run_params->DustQSN[e][k][jsn] * w;
     }
     const double low_sn = (nsn > 0) ? msn[0] : 0.0;
@@ -330,6 +361,12 @@ static void dust_production(const int p, const int centralgal, const double dt, 
                             const struct params *run_params)
 {
     struct GALAXY *g = &galaxies[p];
+    /* Mode 1 makes no metals and caps the dust at what SAGE26 made this substep and at the
+     * cold metals not yet dust: when any of these is empty nothing can form, so the yields
+     * below are not worked out at all */
+    if(run_params->DustySAGEMode == 1
+       && (g->ColdGas <= DUST_COLD_MIN || g->DustMetalsStep <= 0.0f || g->MetalsColdGas - g->ColdDust <= 0.0f)) return;
+
     const double Z = get_metallicity(g->ColdGas, g->MetalsColdGas);
     double agb[3], sn[7], snia[3];
     element_rates(g, Z, agb, sn, snia, run_params);
@@ -461,13 +498,17 @@ static void dust_destruction(const int p, const double dt, struct GALAXY *galaxi
     if(stars <= 0.0 || g->ColdGas <= 0.0f || g->ColdDust <= 0.0f) return;
     if(run_params->DustTime[g->SnapNum] <= lifetime(SN_UP)) return;   /* no SN yet (source) */
 
-    double mass[N_INTEG], phi[N_INTEG], mphi[N_INTEG];
-    for(int i = 0; i < N_INTEG; i++) {
-        mass[i] = 1.0 + (SN_UP - 1.0) / (N_INTEG - i);
-        phi[i] = imf(mass[i]);
-        mphi[i] = mass[i] * phi[i];
+    /* m_* depends on the IMF and the mass grid only: worked out on the first call */
+    static double mstar = 0.0;
+    if(mstar == 0.0) {
+        double mass[N_INTEG], phi[N_INTEG], mphi[N_INTEG];
+        for(int i = 0; i < N_INTEG; i++) {
+            mass[i] = 1.0 + (SN_UP - 1.0) / (N_INTEG - i);
+            phi[i] = imf(mass[i]);
+            mphi[i] = mass[i] * phi[i];
+        }
+        mstar = integrate(mass, mphi, N_INTEG, mass[0], SN_UP) / integrate(mass, phi, N_INTEG, DUST_SN_MLOW, SN_UP);
     }
-    const double mstar = integrate(mass, mphi, N_INTEG, mass[0], SN_UP) / integrate(mass, phi, N_INTEG, DUST_SN_MLOW, SN_UP);
     if(!(mstar > 0.0)) return;
     const double rsn = stars / dt / mstar * run_params->UnitMass_in_g / run_params->UnitTime_in_s * SEC_PER_YEAR / SOLAR_MASS;
     double lost = destruction_amount(g->ColdGas, g->MetalsColdGas, g->ColdDust, rsn, dt, run_params);
