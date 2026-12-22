@@ -78,6 +78,10 @@ So choose what to write:
   row, so this saves most on runs without histories or SEDs. The `allresults` scripts
   read such output: plots that need a field it lacks are left empty or skipped,
   and the missing fields are listed at the end.
+- Leave out unresolved galaxies with `MinResolvedParticles N`: only galaxies
+  whose halo has had N particles or more at some snapshot are written (most
+  rows are small haloes: on mini-Millennium, N = 100 keeps 21% of them and
+  the stellar mass function above ~10^9.5 Msun unchanged).
 - Keep `MentariOutput 2` for small volumes or a few snapshots. Spectra can be
   rebuilt exactly from the model file later, if it holds the histories
   (`SaveFullSFH 1`, `SaveFullMH 1`; see the SED section).
@@ -686,6 +690,7 @@ array-of-structs.
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
 | `CompressOutputOn` | gzip + shuffle compresses every `Snap_<N>` dataset (HDF5 only); values unchanged. |
 | `OutputFields` | Writes only the listed galaxy fields (annulus, dust and ICS-channel fields included), plus `GalaxyIndex` (HDF5 only); empty writes them all. |
+| `MinResolvedParticles` | Writes only galaxies whose halo has had at least this many particles at some snapshot; `0` writes them all. |
 | `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
 | `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |

@@ -15,6 +15,7 @@
 #include <string.h>
 #include <math.h>
 #include <ctype.h> /* for isblank()*/
+#include <limits.h> /* INT_MAX */
 
 #include "core_allvars.h"
 #include "core_mymalloc.h"
@@ -110,6 +111,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->SaveFullMH                 = 0;
     run_params->SaveFullICS                = 0;
     run_params->CompressOutputOn           = 0;
+    run_params->MinResolvedParticles       = 0;
     run_params->MentariSEDOn               = 0;
     run_params->MentariOutput              = 0;
     run_params->MentariBands[0]            = '\0'; /* empty: the default bands of sed/mentari_sed.py */
@@ -206,6 +208,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("SaveFullMH",            &(run_params->SaveFullMH),           INT, 0);
     REG("SaveFullICS",           &(run_params->SaveFullICS),          INT, 0);
     REG("CompressOutputOn",      &(run_params->CompressOutputOn),     INT, 0);
+    REG("MinResolvedParticles",  &(run_params->MinResolvedParticles), INT, 0);
     REG("MentariSEDOn",          &(run_params->MentariSEDOn),         INT, 0);
     REG("MentariOutput",         &(run_params->MentariOutput),        INT, 0);
     REG("MentariBands",          run_params->MentariBands,            STRING, 0);
@@ -578,6 +581,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"SaveFullMH",             run_params->SaveFullMH,             0, 1},
             {"SaveFullICS",            run_params->SaveFullICS,            0, 1},
             {"CompressOutputOn",       run_params->CompressOutputOn,       0, 1},
+            {"MinResolvedParticles",   run_params->MinResolvedParticles,   0, INT_MAX},
             {"MentariSEDOn",           run_params->MentariSEDOn,           0, 2},
             {"MentariOutput",          run_params->MentariOutput,          0, 2},
             {"MentariICSOn",           run_params->MentariICSOn,           0, 1},

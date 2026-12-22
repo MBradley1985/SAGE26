@@ -118,10 +118,14 @@ int32_t save_galaxies(const int64_t task_forestnr, const int numgals, struct hal
         haloaux[gal_idx].output_snap_n = -1;
     }
 
-    // First update mergeIntoID to point to the correct galaxy in the output.
+    // First update mergeIntoID to point to the correct galaxy in the output.  With
+    // MinResolvedParticles, a galaxy whose halo never reached that many particles gets no
+    // output row (output_snap_n stays -1, so both writers skip it and TreeInfo does not count
+    // it), and a mergeIntoID naming such a galaxy becomes -1.
     for(int32_t snap_idx = 0; snap_idx < run_params->NumSnapOutputs; snap_idx++) {
         for(int32_t gal_idx  = 0; gal_idx < numgals; gal_idx++) {
-            if(halogal[gal_idx].SnapNum == run_params->ListOutputSnaps[snap_idx]) {
+            if(halogal[gal_idx].SnapNum == run_params->ListOutputSnaps[snap_idx]
+               && halogal[gal_idx].PeakLen >= run_params->MinResolvedParticles) {
                 OutputGalOrder[gal_idx] = OutputGalCount[snap_idx];
                 OutputGalCount[snap_idx]++;
                 haloaux[gal_idx].output_snap_n = snap_idx;

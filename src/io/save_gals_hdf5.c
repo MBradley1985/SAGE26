@@ -1852,6 +1852,10 @@ static int32_t write_header(hid_t file_id, const struct forest_info *forest_info
         // Only when on, so DustySAGEMode == 0 headers are unchanged
         CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "DustySAGEMode", run_params->DustySAGEMode, H5T_NATIVE_INT);
     }
+    if(run_params->MinResolvedParticles > 0) {
+        // Only when on, so headers without the cut are unchanged
+        CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MinResolvedParticles", run_params->MinResolvedParticles, H5T_NATIVE_INT);
+    }
     if(run_params->DarkSAGEMode >= 1) {
         // Only when on, so DarkSAGEMode == 0 headers are unchanged
         CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "DarkSAGEMode", run_params->DarkSAGEMode, H5T_NATIVE_INT);

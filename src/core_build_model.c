@@ -274,6 +274,7 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
                     }
 
                     galaxies[ngal].Len = halos[halonr].Len;
+                    if(galaxies[ngal].Len > galaxies[ngal].PeakLen) galaxies[ngal].PeakLen = galaxies[ngal].Len;
                     galaxies[ngal].Vmax = halos[halonr].Vmax;
 
                     const double new_Mvir = get_virial_mass(halonr, halos, run_params);

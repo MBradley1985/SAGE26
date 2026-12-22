@@ -129,6 +129,7 @@ struct GALAXY
     float Pos[3];        /* comoving position, copied from the host halo [Mpc/h] */
     float Vel[3];        /* peculiar velocity, copied from the host halo [km/s] */
     int   Len;           /* number of simulation particles in the host (sub)halo */
+    int   PeakLen;       /* largest Len the galaxy's halo has had so far (MinResolvedParticles) */
     float Mvir;          /* virial mass [10^10 Msun/h] */
     float deltaMvir;     /* change in virial mass since previous snapshot [10^10 Msun/h] */
     float Rvir;          /* virial radius [Mpc/h] */
@@ -595,6 +596,8 @@ struct params
                                           // MHMetalsICSDisrupt/MHMetalsICSAccrete (needs SaveFullSFH = 1)
     int32_t    CompressOutputOn;          // 0 = uncompressed HDF5 output (default); 1 = every galaxy dataset gzip (level 4)
                                           // + shuffle compressed. Values are unchanged; h5py reads either transparently.
+    int32_t    MinResolvedParticles;      // 0 = write every galaxy (default); N > 0 = write only galaxies whose halo has had
+                                          // N particles or more at some snapshot of its history (PeakLen); output only
     int32_t    MentariSEDOn;              // 0 = off (default); 1 = after the run each task writes the light of its galaxies
                                           // (2 = the same, the ISM's dust surface density as Trayford et al. 2020 define it)
                                           // to <FileNameGalaxies>_sed_<task>.hdf5 by Mentari's method (sed/mentari_sed.py;

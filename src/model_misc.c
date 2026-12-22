@@ -100,6 +100,7 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     }
 
     galaxies[p].Len = halos[halonr].Len;
+    galaxies[p].PeakLen = halos[halonr].Len;
     galaxies[p].Vmax = halos[halonr].Vmax;
     galaxies[p].Vvir = get_virial_velocity(halonr, halos, run_params);
     galaxies[p].Mvir = get_virial_mass(halonr, halos, run_params);
