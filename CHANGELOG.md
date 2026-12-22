@@ -8,8 +8,50 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
-## Unreleased
+## v1.3.0 -- 2026-12-23
 
+Faster `DustySAGEMode` and `DarkSAGEMode` runs, and output options for large
+boxes. **The output is bit-identical** to v1.2.0 with the new options
+at their defaults (checked on mini-Millennium for the base model,
+`DustySAGEMode` 1 and 2, `DarkSAGEMode` 1 + `DustySAGEMode` 1 and
+`DarkSAGEMode` 3 + `DustySAGEMode` 2, every field at every snapshot); only
+`GalaxyIndex` changes, and only for LHalo binary files of more than a million
+forests (last entry).
+
+- Speed, `DustySAGEMode`: the yields no longer set up and free a GSL spline
+  for each of their 26 integrals per galaxy per substep (the same integral is
+  summed as trapezoids), the stellar lifetimes and IMF weights on the fixed
+  mass grids are worked out once in `dust_init()`, and mode 1 skips the
+  yields when its caps would make them zero. mini-Millennium: mode 1
+  82 s -> 16 s, mode 2 83 s -> 17 s (base model 10 s).
+- Speed, `DarkSAGEMode`: the annulus potential `Potential[]`, splined in
+  every call of `update_disc_radii()` but never read, is gone (each galaxy
+  record holds N_BINS + 1 fewer floats), and the per-annulus BR06 molecular
+  fraction works out the stellar scale height once per galaxy instead of
+  once per annulus. mini-Millennium: `DarkSAGEMode` 1 + `DustySAGEMode` 1
+  199 s -> 105 s, `DarkSAGEMode` 3 + `DustySAGEMode` 2 178 s -> 118 s.
+- `OutputFields` now also covers the `DarkSAGEMode` annulus fields, the
+  `DustySAGEMode` dust fields and the `SaveFullICS` channel fields: they are
+  written only if listed (empty `OutputFields` still writes everything).
+  With `MentariSEDOn`, `ColdDust` is kept with `ColdGas` and `DiskRadius`.
+  A DarkSAGE + Dusty galaxy: 1223 -> 304 stored bytes with a nine-field list.
+- New `MinResolvedParticles` (default 0): write only galaxies whose halo has
+  had at least this many particles at some snapshot of its history (the new
+  `PeakLen`, so stripped satellites stay). Output only; a `mergeIntoID`
+  naming a galaxy left out is -1. mini-Millennium: 100 particles keeps 21%
+  of the rows and the stellar mass function above ~10^9.5 Msun.
+- New spectra controls for `MentariOutput 2`: `MentariSpectra` (1: the dusty
+  `Spectrum` alone), `MentariSpectraMinLogMass` (spectra only for galaxies
+  with at least 10^x Msun of stars, `NaN` rows below; magnitudes kept for
+  all) and `MentariSpectraWaveMin`/`MentariSpectraWaveMax` (a rest-frame
+  window, A). All 0 by default: the SED files are unchanged. mini-Millennium
+  file 0 with `MentariSpectra 1`, 10^9.5 Msun and 900-30000 A: SED file
+  1.36 GB -> 39 MB, the kept values identical.
+- Tests: new `tests/test_min_resolved.sh`; four spectra-control tests in
+  `tests/test_mentari_sed.py`; `tests/test_output_fields.sh`
+  covers the annulus and dust fields and sets `MentariICSOn 0`;
+  `tests/test_compression.sh` allows the SED file's `Compressed` flag to
+  differ between its two runs.
 - LHalo binary trees (`lhalo_binary`, `mimic_lhalo_binary`) with more than a
   million forests in a file stopped at the first galaxy written: the fixed
   `GalaxyIndex` file factor (1e15) had no room for 1e9 IDs per forest. The
