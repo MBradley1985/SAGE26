@@ -516,7 +516,7 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
     if(run_params->DustySAGEMode >= 1) {
         // The merged stars keep returning delayed yields: their history, and this substep's
         // stars and SAGE26 metals (the satellite gets no dust_evolve()), join the central's
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) galaxies[t].DustSfh[snap] += galaxies[p].DustSfh[snap];
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) galaxies[t].DustSfh[snap] += galaxies[p].DustSfh[snap];
         galaxies[t].DustStarsStep += galaxies[p].DustStarsStep;
         galaxies[t].DustMetalsStep += galaxies[p].DustMetalsStep;
     }
@@ -614,12 +614,12 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
     // satellite's stars join the central's bulge (BulgeMass += StellarMass above),
     // so its disk and bulge histories both go to the central's bulge history.
     if(run_params->SaveFullSFH) {
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             galaxies[t].SFHMassBulge[snap] += galaxies[p].SFHMassDisk[snap] + galaxies[p].SFHMassBulge[snap];
         }
     }
     if(run_params->SaveFullSFH && run_params->SaveFullMH) {
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             galaxies[t].MHMetalsBulge[snap] += galaxies[p].MHMetalsDisk[snap] + galaxies[p].MHMetalsBulge[snap];
         }
     }
@@ -644,14 +644,14 @@ void move_disk_sfh_to_bulge(const int p, const double fraction, struct GALAXY *g
     }
 
     const double f = (fraction > 1.0) ? 1.0 : fraction;
-    for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+    for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
         const float moved = (float)(f * galaxies[p].SFHMassDisk[snap]);
         galaxies[p].SFHMassDisk[snap] -= moved;
         galaxies[p].SFHMassBulge[snap] += moved;
     }
 
     if(run_params->SaveFullMH) {
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             const float moved_metals = (float)(f * galaxies[p].MHMetalsDisk[snap]);
             galaxies[p].MHMetalsDisk[snap] -= moved_metals;
             galaxies[p].MHMetalsBulge[snap] += moved_metals;
@@ -669,7 +669,10 @@ void make_bulge_from_burst(const int p, struct GALAXY *galaxies)
     // quadrature sum over the components it is built from (DarkSAGEMode quantities only)
     double msig2 = galaxies[p].MergerBulgeMass * galaxies[p].VelDispMergerBulge * galaxies[p].VelDispMergerBulge
                  + galaxies[p].InstabilityBulgeMass * galaxies[p].VelDispBulge * galaxies[p].VelDispBulge;
-    for(int i = 0; i < N_BINS; i++) msig2 += galaxies[p].DiscStars[i] * galaxies[p].VelDispStars[i] * galaxies[p].VelDispStars[i];
+    const int annuli = (galaxies[p].DiscStars != NULL);   /* the annuli exist only with DarkSAGEMode */
+    if(annuli) {
+        for(int i = 0; i < N_BINS; i++) msig2 += galaxies[p].DiscStars[i] * galaxies[p].VelDispStars[i] * galaxies[p].VelDispStars[i];
+    }
     if(galaxies[p].StellarMass > 0.0f) galaxies[p].VelDispMergerBulge = (float)sqrt(msig2 / galaxies[p].StellarMass);
 
     // generate bulge
@@ -678,10 +681,12 @@ void make_bulge_from_burst(const int p, struct GALAXY *galaxies)
     galaxies[p].InstabilityBulgeMass = 0.0;                      // Destroyed
     galaxies[p].MetalsBulgeMass = galaxies[p].MetalsStellarMass;
 
-    // DarkSAGEMode: the stellar disc is destroyed (arrays are all zero otherwise)
-    for(int i = 0; i < N_BINS; i++) {
-        galaxies[p].DiscStars[i] = 0.0f;
-        galaxies[p].DiscStarsMetals[i] = 0.0f;
+    // DarkSAGEMode: the stellar disc is destroyed
+    if(annuli) {
+        for(int i = 0; i < N_BINS; i++) {
+            galaxies[p].DiscStars[i] = 0.0f;
+            galaxies[p].DiscStarsMetals[i] = 0.0f;
+        }
     }
 
     // update the star formation rate
@@ -693,8 +698,10 @@ void make_bulge_from_burst(const int p, struct GALAXY *galaxies)
         galaxies[p].SfrDiskColdGas[step] = 0.0;
         galaxies[p].SfrDiskColdGasMetals[step] = 0.0;
     }
-    // DarkSAGEMode: the annuli's star formation goes with it (all zero otherwise)
-    for(int i = 0; i < N_BINS; i++) galaxies[p].DiscSFR[i] = 0.0f;
+    // DarkSAGEMode: the annuli's star formation goes with it
+    if(annuli) {
+        for(int i = 0; i < N_BINS; i++) galaxies[p].DiscSFR[i] = 0.0f;
+    }
 }
 
 // ============================================================================
@@ -904,7 +911,7 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
     // Track star formation history for bulge starbursts
     if(run_params->SaveFullSFH) {
         const int snapnum = galaxies[merger_centralgal].SnapNum;
-        if(snapnum >= 0 && snapnum < ABSOLUTEMAXSNAPS) {
+        if(snapnum >= 0 && snapnum < run_params->SimMaxSnaps) {
             galaxies[merger_centralgal].SFHMassBulge[snapnum] += (1.0 - run_params->RecycleFraction) * stars;
             if(run_params->SaveFullMH) {
                 galaxies[merger_centralgal].MHMetalsBulge[snapnum] += metallicity * (1.0 - run_params->RecycleFraction) * stars + locked_dust;

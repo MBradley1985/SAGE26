@@ -20,6 +20,7 @@
 #include <string.h>
 #include <math.h>
 #include "test_framework.h"
+#include "test_galaxy_store.h"
 #include "../src/core_allvars.h"
 #include "../src/macros.h"
 #include "../src/model_darksage_sf.h"
@@ -53,9 +54,10 @@ static void setup_params(struct params *rp)
 }
 
 /* A galaxy with a flat rotation curve at Vvir: annulus edges at r = j / Vvir */
-static void setup_galaxy(struct GALAXY *g, const struct params *rp)
+static void setup_galaxy(struct GALAXY *g, struct params *rp)
 {
     memset(g, 0, sizeof(*g));
+    give_storage(g, 1, rp);
     g->Vvir = 200.0;
     g->Rvir = 0.2;
     g->Mvir = 100.0;

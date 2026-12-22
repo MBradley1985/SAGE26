@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "test_framework.h"
+#include "test_galaxy_store.h"
 #include "../src/core_allvars.h"
 #include "../src/model_misc.h"
 #include "../src/model_mergers.h"
@@ -97,6 +98,7 @@ void test_merger_timescale() {
     
     struct GALAXY gal;
     memset(&gal, 0, sizeof(struct GALAXY));
+    give_storage(&gal, 1, &run_params);
     gal.StellarMass = 1.0;
     gal.ColdGas = 0.5;
     gal.SnapNum = 30;
@@ -150,6 +152,7 @@ void test_merger_timescale_scaling() {
     
     struct GALAXY gal;
     memset(&gal, 0, sizeof(struct GALAXY));
+    give_storage(&gal, 1, &run_params);
     gal.StellarMass = 0.5;
     gal.ColdGas = 0.2;
     
@@ -297,6 +300,7 @@ void test_merger_cgm_into_hot_regime_target() {
     memset(gals, 0, sizeof(gals));
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(gals, 2, &run_params);
     run_params.CGMrecipeOn = 1;
 
     gals[0].Regime = 1;
@@ -348,6 +352,7 @@ void test_merger_hot_into_cgm_regime_target() {
     memset(gals, 0, sizeof(gals));
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(gals, 2, &run_params);
     run_params.CGMrecipeOn = 1;
 
     gals[0].Regime = 0;
@@ -394,6 +399,7 @@ void test_merger_hot_gas_without_cgm_recipe() {
     memset(gals, 0, sizeof(gals));
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(gals, 2, &run_params);
     run_params.CGMrecipeOn = 0;
 
     gals[0].HotGas = 5.0;
@@ -414,6 +420,7 @@ void test_merger_hot_gas_without_cgm_recipe() {
 static void setup_burst_galaxy(struct GALAXY *gal, struct params *run_params)
 {
     memset(gal, 0, sizeof(*gal));
+    give_storage(gal, 1, run_params);
     memset(run_params, 0, sizeof(*run_params));
     run_params->ThreshMajorMerger = 0.3;
     run_params->RecycleFraction = 0.43;
@@ -480,6 +487,7 @@ void test_quasar_wind_clears_hydrogen_phases() {
     memset(gals, 0, sizeof(gals));
     struct params run_params;
     memset(&run_params, 0, sizeof(run_params));
+    give_storage(gals, 1, &run_params);
     run_params.QuasarModeEfficiency = 0.005;
     run_params.UnitVelocity_in_cm_per_s = 1.0e5;
 
@@ -516,6 +524,7 @@ void test_satellite_disk_follows_premerger_morphology() {
     memset(gals, 0, sizeof(gals));
     struct params run_params;
     memset(&run_params, 0, sizeof(run_params));
+    give_storage(gals, 2, &run_params);
     run_params.BulgeSizeOn = 3;
     run_params.Hubble_h = 0.73;
 
@@ -611,6 +620,7 @@ void test_ics_history_follows_disrupted_stars() {
     memset(gals, 0, sizeof(gals));
     struct params run_params;
     memset(&run_params, 0, sizeof(run_params));
+    give_storage(gals, 2, &run_params);
     run_params.SaveFullSFH = 1;
     run_params.SaveFullICS = 1;
 

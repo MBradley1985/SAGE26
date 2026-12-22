@@ -37,6 +37,7 @@
 #include "model_starformation_and_feedback.h"
 #include "core_save.h"
 #include "core_utils.h"
+#include "model_misc.h"
 #include "progressbar.h"
 
 #ifdef HDF5
@@ -453,12 +454,17 @@ static int32_t sage_per_forest(const int64_t forestnr, struct save_info *save_in
         return nhalos;
     }
 
+    /* HaloGal keeps every galaxy of the forest at every snapshot, about one per halo, so it
+     * starts at nhalos.  Gal only holds the galaxies of the FOF group being evolved, so it
+     * starts small; both grow in core_build_model.c when needed.  Each comes with its
+     * history/annulus block (galaxy_array_resize() in model_misc.c). */
     int maxgals = (int)(MAXGALFAC * nhalos);
-    if(maxgals < 10000) maxgals = 10000;
+    if(maxgals < MIN_GALAXY_ARRAY) maxgals = MIN_GALAXY_ARRAY;
 
     HaloAux = mymalloc(nhalos * sizeof(HaloAux[0]));
-    HaloGal = mymalloc(maxgals * sizeof(HaloGal[0]));
-    Gal = mymalloc(maxgals * sizeof(Gal[0]));/* used to be fof_maxgals instead of maxgals*/
+    HaloGal = galaxy_array_resize(NULL, &run_params->HaloGalStore, 0, maxgals, run_params);
+    run_params->MaxWorkingGals = MIN_GALAXY_ARRAY;
+    Gal = galaxy_array_resize(NULL, &run_params->GalStore, 0, run_params->MaxWorkingGals, run_params);
 
     for(int i = 0; i < nhalos; i++) {
         HaloAux[i].HaloFlag = 0;
@@ -495,6 +501,9 @@ static int32_t sage_per_forest(const int64_t forestnr, struct save_info *save_in
     /* free galaxies and the forest */
     myfree(Gal);
     myfree(HaloGal);
+    if(run_params->GalStore != NULL) myfree(run_params->GalStore);
+    if(run_params->HaloGalStore != NULL) myfree(run_params->HaloGalStore);
+    run_params->GalStore = run_params->HaloGalStore = NULL;
     myfree(HaloAux);
     myfree(Halo);
 

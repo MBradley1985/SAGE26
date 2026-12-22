@@ -1123,11 +1123,15 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         }
     }
 
+    /* The data of a GALAXY output member.  The annulus arrays are pointers into the galaxy's
+     * history/annulus block (galaxy_attach_store()), so their data is where they point; any
+     * other member -- a scalar or an array held in the record -- is read at its own address. */
+#define MEMBER_DATA(g, name) _Generic(&(g)->name, float * const *: *(float * const *) &(g)->name, default: (const float *) &(g)->name)
     if(run_params->DarkSAGEMode >= 1) {
         // Each field is a float scalar or float array member of GALAXY, copied as `width` floats
 #define DARKSAGE_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
-               (const float *) &g->name, (width) * sizeof(float));
+               MEMBER_DATA(g, name), (width) * sizeof(float));
         DARKSAGE_OUTPUT_FIELDS(DARKSAGE_FIELD_PACK)
 #undef DARKSAGE_FIELD_PACK
         // DiscSFR accumulates code-unit rates over the substeps: convert to Msun/yr and average like SfrDisk
@@ -1139,7 +1143,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
     if(run_params->DustySAGEMode >= 1) {
 #define DUSTY_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
-               (const float *) &g->name, (width) * sizeof(float));
+               MEMBER_DATA(g, name), (width) * sizeof(float));
         DUSTY_OUTPUT_FIELDS(DUSTY_FIELD_PACK)
         if(run_params->DarkSAGEMode >= 1) {
             DARK_DUSTY_OUTPUT_FIELDS(DUSTY_FIELD_PACK)
@@ -1150,7 +1154,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         // ICS assembly fields (same packing as the DarkSAGE/Dusty fields)
 #define ICS_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
-               (const float *) &g->name, (width) * sizeof(float));
+               MEMBER_DATA(g, name), (width) * sizeof(float));
         ICS_CHANNEL_OUTPUT_FIELDS(ICS_FIELD_PACK)
 #undef ICS_FIELD_PACK
     }

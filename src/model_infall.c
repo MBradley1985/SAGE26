@@ -243,7 +243,7 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
     if(galaxies[centralgal].ICS < 0.0) {
         galaxies[centralgal].ICS = galaxies[centralgal].MetalsICS = 0.0;
         if(run_params->SaveFullICS) {
-            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+            for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
                 galaxies[centralgal].SFHMassICSDisrupt[snap] = galaxies[centralgal].SFHMassICSAccrete[snap] = 0.0f;
                 galaxies[centralgal].MHMetalsICSDisrupt[snap] = galaxies[centralgal].MHMetalsICSAccrete[snap] = 0.0f;
             }

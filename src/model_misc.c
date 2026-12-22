@@ -3,7 +3,9 @@
  *
  * Provides galaxy initialisation, disk/bulge radius calculations (Mo, Mao &
  * White 1998; Shen+03; Tonini+16), and small shared helpers (get_metallicity,
- * dmax).  Regime classification lives in model_regimes.c, halo concentration
+ * dmax), and the galaxy arrays' history/annulus block (galaxy_store_floats,
+ * galaxy_attach_store, galaxy_copy, galaxy_array_resize).  Regime
+ * classification lives in model_regimes.c, halo concentration
  * in model_halo_properties.c, and H2 prescriptions in model_h2_chemistry.c.
  *
  * SAGE26 -- released under MIT (see LICENSE).
@@ -16,6 +18,7 @@
 #include <time.h>
 
 #include "core_allvars.h"
+#include "core_mymalloc.h"
 
 #include "model_misc.h"
 #include "model_regimes.h"
@@ -129,7 +132,9 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     galaxies[p].DustStarsStep = galaxies[p].DustMetalsStep = galaxies[p].DustFormationRate = 0.0f;
     galaxies[p].DustSubsteps = 0;
     galaxies[p].DustGrowthRate = galaxies[p].DustDestructionRate = 0.0f;
-    for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) galaxies[p].DustSfh[snap] = 0.0f;
+    if(run_params->DustySAGEMode >= 1) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) galaxies[p].DustSfh[snap] = 0.0f;
+    }
 
     galaxies[p].SubstepsUsed = STEPS;   /* overwritten by evolve_galaxies before any output */
 
@@ -145,19 +150,19 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     // Initialize star formation history arrays (tracks mass formed at each snapshot)
     // Only need to initialize if SaveFullSFH is enabled, otherwise these arrays are unused
     if(run_params->SaveFullSFH) {
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             galaxies[p].SFHMassDisk[snap] = 0.0;
             galaxies[p].SFHMassBulge[snap] = 0.0;
         }
     }
     if(run_params->SaveFullMH) {
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             galaxies[p].MHMetalsDisk[snap] = 0.0;
             galaxies[p].MHMetalsBulge[snap] = 0.0;
         }
     }
     if(run_params->SaveFullICS) {
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             galaxies[p].SFHMassICSDisrupt[snap] = galaxies[p].SFHMassICSAccrete[snap] = 0.0;
             galaxies[p].MHMetalsICSDisrupt[snap] = galaxies[p].MHMetalsICSAccrete[snap] = 0.0;
         }
@@ -206,20 +211,22 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
 
     galaxies[p].g_max = 0.0;
 
-    /* DarkSAGEMode annuli: zeroed always so the outputs are clean when the mode is off */
+    /* DarkSAGEMode annuli (they exist only with the mode on, see galaxy_attach_store()) */
     galaxies[p].ICSMeanRadius = 0.0f;
-    for(int i = 0; i < N_BINS; i++) {
-        galaxies[p].DiscGas[i] = galaxies[p].DiscGasMetals[i] = 0.0f;
-        galaxies[p].DiscStars[i] = galaxies[p].DiscStarsMetals[i] = 0.0f;
-        galaxies[p].DiscH2[i] = galaxies[p].DiscHI[i] = 0.0f;
-        galaxies[p].DiscSFR[i] = galaxies[p].DiscDust[i] = 0.0f;
-        /* DarkSage init_galaxy(): the cold-gas dispersion 11 + 11.3 z km/s */
-        galaxies[p].VelDispStars[i] = (float)darksage_cold_gas_dispersion(run_params->ZZ[halos[halonr].SnapNum], run_params);
-    }
-    for(int i = 0; i < N_BINS + 1; i++) {
-        galaxies[p].DiscRadii[i] = 0.0f;
-        galaxies[p].Potential[i] = 0.0f;
-        galaxies[p].DiscVcirc[i] = 0.0f;
+    if(run_params->DarkSAGEMode >= 1) {
+        for(int i = 0; i < N_BINS; i++) {
+            galaxies[p].DiscGas[i] = galaxies[p].DiscGasMetals[i] = 0.0f;
+            galaxies[p].DiscStars[i] = galaxies[p].DiscStarsMetals[i] = 0.0f;
+            galaxies[p].DiscH2[i] = galaxies[p].DiscHI[i] = 0.0f;
+            galaxies[p].DiscSFR[i] = galaxies[p].DiscDust[i] = 0.0f;
+            /* DarkSage init_galaxy(): the cold-gas dispersion 11 + 11.3 z km/s */
+            galaxies[p].VelDispStars[i] = (float)darksage_cold_gas_dispersion(run_params->ZZ[halos[halonr].SnapNum], run_params);
+        }
+        for(int i = 0; i < N_BINS + 1; i++) {
+            galaxies[p].DiscRadii[i] = 0.0f;
+            galaxies[p].Potential[i] = 0.0f;
+            galaxies[p].DiscVcirc[i] = 0.0f;
+        }
     }
     for(int j = 0; j < 3; j++) {
         galaxies[p].SpinGas[j] = galaxies[p].SpinStars[j] = galaxies[p].SpinHot[j] = 0.0f;
@@ -497,4 +504,143 @@ double get_metallicity(const double gas, const double metals)
 double dmax(const double x, const double y)
 {
     return (x > y) ? x:y;
+}
+/* -------------------------------------------------------------------------
+ * Galaxy history and annulus storage.
+ *
+ * A forest of N haloes keeps up to ~N galaxy records in memory (HaloGal), so
+ * the record must stay small.  The long arrays -- the per-snapshot histories
+ * and the DarkSAGE annuli -- therefore live outside it: each galaxy array has
+ * one float block beside it, split into equal slots, one per record.  A
+ * record's array pointers point into its own slot; an array whose switch is
+ * off is NULL and takes no room.
+ *
+ * Slot layout (only the parts that are switched on are present, in this order):
+ *   DustSfh                                    SimMaxSnaps   DustySAGEMode >= 1
+ *   SFHMassDisk, SFHMassBulge                  SimMaxSnaps   SaveFullSFH
+ *   MHMetalsDisk, MHMetalsBulge                SimMaxSnaps   SaveFullMH
+ *   SFHMassICSDisrupt/Accrete,
+ *   MHMetalsICSDisrupt/Accrete                 SimMaxSnaps   SaveFullICS
+ *   DiscRadii, DiscGas ... VelDispStars        N_BINS(+1)    DarkSAGEMode >= 1
+ *
+ * Because the pointers belong to a slot, a galaxy is copied with galaxy_copy()
+ * (never "="), and the arrays grow with galaxy_array_resize(), which moves the
+ * block and points every record at its slot again.
+ * -------------------------------------------------------------------------*/
+
+/* Floats in the twelve annulus arrays: nine of N_BINS, three of N_BINS + 1. */
+static const int ANNULUS_STORE_FLOATS = 12 * N_BINS + 3;
+
+/* Number of floats in one galaxy's slot for the switches in run_params. */
+int galaxy_store_floats(const struct params *run_params)
+{
+    const int nsnap = run_params->SimMaxSnaps;
+    int n = 0;
+    if(run_params->DustySAGEMode >= 1) n += nsnap;
+    if(run_params->SaveFullSFH) n += 2 * nsnap;
+    if(run_params->SaveFullMH) n += 2 * nsnap;
+    if(run_params->SaveFullICS) n += 4 * nsnap;
+    if(run_params->DarkSAGEMode >= 1) n += ANNULUS_STORE_FLOATS;
+    return n;
+}
+
+/* Hand out the next len floats of a slot when the array is switched on, else NULL. */
+static float *take(float **next, const int on, const int len)
+{
+    if(!on) return NULL;
+    float *p = *next;
+    *next += len;
+    return p;
+}
+
+/*
+ * galaxy_attach_store -- point galaxy g's history and annulus arrays at slot
+ * (galaxy_store_floats() floats, laid out as above).  slot may be NULL when no
+ * array is switched on.  Only the pointers change, not the values.
+ */
+void galaxy_attach_store(struct GALAXY *g, float *slot, const struct params *run_params)
+{
+    const int nsnap = run_params->SimMaxSnaps;
+    const int dust = run_params->DustySAGEMode >= 1, sfh = run_params->SaveFullSFH;
+    const int mh = run_params->SaveFullMH, ics = run_params->SaveFullICS;
+    const int ann = run_params->DarkSAGEMode >= 1;
+    float *next = slot;
+
+    g->Store = slot;
+    g->DustSfh = take(&next, dust, nsnap);
+    g->SFHMassDisk = take(&next, sfh, nsnap);
+    g->SFHMassBulge = take(&next, sfh, nsnap);
+    g->MHMetalsDisk = take(&next, mh, nsnap);
+    g->MHMetalsBulge = take(&next, mh, nsnap);
+    g->SFHMassICSDisrupt = take(&next, ics, nsnap);
+    g->SFHMassICSAccrete = take(&next, ics, nsnap);
+    g->MHMetalsICSDisrupt = take(&next, ics, nsnap);
+    g->MHMetalsICSAccrete = take(&next, ics, nsnap);
+    g->DiscRadii = take(&next, ann, N_BINS + 1);
+    g->DiscGas = take(&next, ann, N_BINS);
+    g->DiscStars = take(&next, ann, N_BINS);
+    g->DiscGasMetals = take(&next, ann, N_BINS);
+    g->DiscStarsMetals = take(&next, ann, N_BINS);
+    g->DiscH2 = take(&next, ann, N_BINS);
+    g->DiscHI = take(&next, ann, N_BINS);
+    g->DiscSFR = take(&next, ann, N_BINS);
+    g->DiscDust = take(&next, ann, N_BINS);
+    g->Potential = take(&next, ann, N_BINS + 1);
+    g->DiscVcirc = take(&next, ann, N_BINS + 1);
+    g->VelDispStars = take(&next, ann, N_BINS);
+}
+
+/*
+ * galaxy_slot -- the slot of record i in the block store (its first float), or
+ * NULL when no array is switched on.
+ */
+float *galaxy_slot(float *store, const int i, const struct params *run_params)
+{
+    const size_t nf = (size_t) galaxy_store_floats(run_params);
+    return (nf > 0) ? store + (size_t) i * nf : NULL;
+}
+
+/*
+ * galaxy_copy -- copy galaxy src into dst, histories and annuli included.
+ *
+ * dst is pointed at dst_slot (galaxy_slot() of its own array) and src's slot
+ * values are copied into it.  A plain "dst = src" would leave both galaxies
+ * sharing src's histories.
+ */
+void galaxy_copy(struct GALAXY *dst, float *dst_slot, const struct GALAXY *src, const struct params *run_params)
+{
+    *dst = *src;
+    galaxy_attach_store(dst, dst_slot, run_params);
+    const int nf = galaxy_store_floats(run_params);
+    if(nf > 0) memcpy(dst_slot, src->Store, (size_t) nf * sizeof(float));
+}
+
+/*
+ * galaxy_array_resize -- allocate (gals == NULL) or grow a galaxy array and its
+ * history/annulus block to newmax records.
+ *
+ * Records 0..oldmax-1 keep their values, and are pointed at their slots again
+ * if realloc moved the block.  New records are left untouched: a galaxy is
+ * pointed at its slot when it is written (galaxy_attach_store() before
+ * init_galaxy(), or galaxy_copy()), so nothing here touches memory that is
+ * never used.  *store is the block (NULL before the first call); it stays NULL
+ * when no array is switched on.  Returns the (possibly moved) galaxy array.
+ */
+struct GALAXY *galaxy_array_resize(struct GALAXY *gals, float **store, const int oldmax, const int newmax,
+                                   const struct params *run_params)
+{
+    const int fresh = (gals == NULL);
+    gals = fresh ? mymalloc((size_t) newmax * sizeof(struct GALAXY))
+                 : myrealloc(gals, (size_t) newmax * sizeof(struct GALAXY));
+
+    const size_t nf = (size_t) galaxy_store_floats(run_params);
+    if(nf == 0) return gals;
+
+    const float *old_store = *store;
+    *store = fresh ? mymalloc((size_t) newmax * nf * sizeof(float))
+                   : myrealloc(*store, (size_t) newmax * nf * sizeof(float));
+    if(!fresh && *store != old_store) {
+        for(int i = 0; i < oldmax; i++) galaxy_attach_store(&gals[i], *store + (size_t) i * nf, run_params);
+    }
+    return gals;
 }

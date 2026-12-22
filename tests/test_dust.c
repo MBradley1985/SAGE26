@@ -18,6 +18,7 @@
 #include <string.h>
 #include <math.h>
 #include "test_framework.h"
+#include "test_galaxy_store.h"
 #include "../src/core_allvars.h"
 #include "../src/model_misc.h"
 #include "../src/model_dust.h"
@@ -59,6 +60,7 @@ void test_dust_follows_regime(void) {
     rp.CGMrecipeOn = 1;
     struct GALAXY g;
     memset(&g, 0, sizeof(g));
+    give_storage(&g, 1, &rp);
     g.Regime = 0;
     add_dust_to_hot_reservoir(&g, &rp, 0.003);
     ASSERT_TRUE(g.CGMDust > 0.0f && g.HotDust == 0.0f, "CGM regime: dust to the CGM");
@@ -87,6 +89,7 @@ static void setup(struct params *rp, struct GALAXY *g, const int mode)
     rp->DustGrowthTimescale = 100.0;   /* Myr, the parameter file's default */
     for(int i = 0; i < ABSOLUTEMAXSNAPS; i++) rp->DustTime[i] = 100.0 * i;
     memset(g, 0, sizeof(*g));
+    give_storage(g, 1, rp);
     g->SnapNum = 50;
     g->SubstepsUsed = 10;
     g->Vvir = 200.0; g->Rvir = 0.2;
@@ -253,6 +256,7 @@ void test_dust_merger_keeps_sfh(void) {
     rp.DustySAGEMode = 2;
     struct GALAXY g[2];
     memset(g, 0, sizeof(g));
+    give_storage(g, 2, &rp);
     g[0].DustSfh[10] = 1.0f; g[1].DustSfh[10] = 2.0f; g[1].DustSfh[20] = 3.0f;
     g[0].DustStarsStep = 0.1f; g[1].DustStarsStep = 0.2f; g[1].DustMetalsStep = 0.05f;
     add_galaxies_together(0, 1, g, &rp);
@@ -275,6 +279,7 @@ void test_dust_locked_reported(void) {
         rp.RecycleFraction = 0.5;
         struct GALAXY g[1];
         memset(g, 0, sizeof(g));
+        give_storage(g, 1, &rp);
         g[0].ColdGas = 1.0f; g[0].MetalsColdGas = 0.02f; g[0].ColdDust = 0.01f;
         const double locked = update_from_star_formation(0, 0.2, 0.02, g, &rp);
         if(mode == 2) {

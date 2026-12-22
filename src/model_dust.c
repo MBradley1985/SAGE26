@@ -546,7 +546,7 @@ void dust_evolve(const int p, const int centralgal, const double dt, struct GALA
 
     /* this substep's star formation joins the history the yields read (snapshot-mean SFR) */
     const int snap = g->SnapNum;
-    if(snap >= 0 && snap < ABSOLUTEMAXSNAPS) g->DustSfh[snap] += (float)(g->DustStarsStep / (dt * sfr_rate_divisor(g->SubstepsUsed)));
+    if(snap >= 0 && snap < run_params->SimMaxSnaps) g->DustSfh[snap] += (float)(g->DustStarsStep / (dt * sfr_rate_divisor(g->SubstepsUsed)));
     g->DustSubsteps++;
 
     /* DarkSAGEMode: the annuli carry the cold dust (ColdDust == sum(DiscDust)) */
