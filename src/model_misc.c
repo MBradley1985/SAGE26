@@ -184,6 +184,7 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     get_bulge_radius(p, galaxies, run_params);
     galaxies[p].MergTime = 999.9f;
     galaxies[p].Cooling = 0.0;
+    galaxies[p].CoolingRate = 0.0;
     galaxies[p].Heating = 0.0;
     galaxies[p].r_heat = 0.0;
     galaxies[p].QuasarModeBHaccretionMass = 0.0;

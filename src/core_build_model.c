@@ -708,6 +708,7 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
 
 
     // Attach final galaxy list to halo
+    const int numgals_before = *numgals; /* mergeIntoID = numgals_before + working-array index of the target */
     for(int p = 0, currenthalo = -1; p < ngal; p++) {
         if(galaxies[p].HaloNr != currenthalo) {
             currenthalo = galaxies[p].HaloNr;
@@ -717,23 +718,19 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
 
         // Merged galaxies won't be output. So go back through its history and find it
         // in the previous timestep. Then copy the current merger info there.
-        /* mergeIntoID was stored as a raw output-array index including all galaxies.
-         * Merged galaxies are not written to output, so every preceding merged galaxy
-         * whose mergeIntoID < galaxies[p].mergeIntoID would occupy a slot that is now
-         * absent -- shift the target index down by one for each such gap. */
+        /* mergeIntoID was stored as numgals_before + the target's index in the working
+         * array.  Merged galaxies are not attached, so the target moves down by one for
+         * every merged galaxy before it in the working array (the target can come after
+         * p: an orphan whose host's halo was not the first progenitor). */
         int offset = 0;
-        int i = p-1;
-        while(i >= 0) {
-            if(galaxies[i].mergeType > 0) {
-                if(galaxies[p].mergeIntoID > galaxies[i].mergeIntoID) {
-                    offset++;
-                }
+        if(galaxies[p].mergeType > 0) {
+            const int target = galaxies[p].mergeIntoID - numgals_before;
+            for(int j = 0; j < target; j++) {
+                offset += (galaxies[j].mergeType > 0);
             }
-
-            i--;
         }
 
-        i = -1;
+        int i = -1;
         if(galaxies[p].mergeType > 0) {
             i = haloaux[currenthalo].FirstGalaxy - 1;
             while(i >= 0) {

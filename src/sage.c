@@ -84,6 +84,8 @@ int run_sage(const int ThisTask, const int NTasks, const char *param_file, void 
     }
     run_params->ThisTask = ThisTask;
     run_params->NTasks = NTasks;
+    /* freed after each forest; only allocated when a history or annulus array is on */
+    run_params->GalStore = run_params->HaloGalStore = NULL;
     *params = run_params;
 
     int32_t status = read_parameter_file(param_file, run_params);
