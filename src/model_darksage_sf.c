@@ -246,36 +246,46 @@ void darksage_remove_disc_stars(const int p, const double mass, const double wei
     }
 }
 
-/* Rescale arr[] so it sums to target, keeping its shape; an empty arr[] takes the shape of shape[] */
-static void rescale_to(float arr[N_BINS], const double target, const float shape[N_BINS])
+/* Rescale arr[] so it sums to target, keeping its shape, no annulus above cap[] (the overflow goes
+ * to the annuli with room, darksage_share_capped()); an empty arr[] takes the shape of cap[] */
+static void rescale_capped(float arr[N_BINS], const double target, const double cap[N_BINS], const float gas[N_BINS])
 {
-    double sum = 0.0, shape_sum = 0.0;
+    double shape[N_BINS], sum = 0.0;
     for(int i = 0; i < N_BINS; i++) {
-        sum += arr[i];
-        shape_sum += shape[i];
+        shape[i] = (arr[i] > 0.0f) ? arr[i] : 0.0;
+        sum += shape[i];
     }
-    const double t = (target > 0.0) ? target : 0.0;
-    if(sum > 0.0) {
-        for(int i = 0; i < N_BINS; i++) arr[i] = (float)(arr[i] * t / sum);
-    } else if(shape_sum > 0.0) {
-        for(int i = 0; i < N_BINS; i++) arr[i] = (float)(t * shape[i] / shape_sum);
+    if(sum <= 0.0) {
+        for(int i = 0; i < N_BINS; i++) shape[i] = cap[i];
     }
+    darksage_share_capped(arr, target, shape, cap, gas);
 }
 
 /* The bulk moves metals at galaxy-average metallicities, the annuli at their local ones; rescale
- * the annulus metals to the bulk totals, keeping the radial metallicity profiles */
-void darksage_sync_disc_metals(const int p, struct GALAXY *galaxies)
+ * the annulus metals to the bulk totals, keeping the radial metallicity profiles, no annulus
+ * holding more metals than gas (or its stars) */
+void darksage_sync_disc_metals(const int p, struct GALAXY *galaxies, const struct params *run_params)
 {
     struct GALAXY *g = &galaxies[p];
-    rescale_to(g->DiscGasMetals, g->MetalsColdGas, g->DiscGas);
-    rescale_to(g->DiscStarsMetals, g->MetalsStellarMass - g->MetalsBulgeMass, g->DiscStars);
-    darksage_sync_disc_dust(p, galaxies);
+    double cap[N_BINS];
+    for(int i = 0; i < N_BINS; i++) cap[i] = (g->DiscGas[i] > 0.0f) ? g->DiscGas[i] : 0.0;
+    rescale_capped(g->DiscGasMetals, g->MetalsColdGas, cap, g->DiscGas);
+    for(int i = 0; i < N_BINS; i++) cap[i] = (g->DiscStars[i] > 0.0f) ? g->DiscStars[i] : 0.0;
+    rescale_capped(g->DiscStarsMetals, g->MetalsStellarMass - g->MetalsBulgeMass, cap, g->DiscStars);
+    darksage_sync_disc_dust(p, galaxies, run_params);
 }
 
-/* DustySAGEMode: rescale the annulus dust to ColdDust, keeping its radial profile */
-void darksage_sync_disc_dust(const int p, struct GALAXY *galaxies)
+/* DustySAGEMode: rescale the annulus dust to ColdDust, keeping its radial profile, within each
+ * annulus's metals (mode 1: the dust is part of MetalsColdGas) or the gas the metals leave (mode 2) */
+void darksage_sync_disc_dust(const int p, struct GALAXY *galaxies, const struct params *run_params)
 {
-    rescale_to(galaxies[p].DiscDust, galaxies[p].ColdDust, galaxies[p].DiscGas);
+    struct GALAXY *g = &galaxies[p];
+    double cap[N_BINS];
+    for(int i = 0; i < N_BINS; i++) {
+        const double room = (run_params->DustySAGEMode == 1) ? g->DiscGasMetals[i] : g->DiscGas[i] - g->DiscGasMetals[i];
+        cap[i] = (room > 0.0) ? room : 0.0;
+    }
+    rescale_capped(g->DiscDust, g->ColdDust, cap, g->DiscGas);
 }
 
 void darksage_share_capped(float arr[N_BINS], const double total, const double shape[N_BINS],

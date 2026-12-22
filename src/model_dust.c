@@ -591,12 +591,12 @@ void dust_evolve(const int p, const int centralgal, const double dt, struct GALA
     g->DustSubsteps++;
 
     /* DarkSAGEMode: the annuli carry the cold dust (ColdDust == sum(DiscDust)) */
-    if(run_params->DarkSAGEMode >= 1) darksage_sync_disc_dust(p, galaxies);
+    if(run_params->DarkSAGEMode >= 1) darksage_sync_disc_dust(p, galaxies, run_params);
     dust_production(p, centralgal, dt, galaxies, run_params);
     dust_growth(p, dt, galaxies, run_params);
     dust_destruction(p, dt, galaxies, run_params);
     dust_sputtering(p, dt, galaxies, run_params);
-    if(run_params->DarkSAGEMode >= 1) darksage_sync_disc_dust(p, galaxies);
+    if(run_params->DarkSAGEMode >= 1) darksage_sync_disc_dust(p, galaxies, run_params);
 
     g->DustStarsStep = 0.0f;
     g->DustMetalsStep = 0.0f;

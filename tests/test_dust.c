@@ -321,7 +321,7 @@ void test_dust_annuli_follow_gas(void) {
     ASSERT_CLOSE(0.0005, g[0].DiscDust[0], DUST_RTOL, "Half the gas leaves annulus 0 with half its dust");
     ASSERT_CLOSE(0.001, g[0].DiscDust[1], DUST_RTOL, "Annulus 1 untouched");
     g[0].ColdDust = 0.003f;
-    darksage_sync_disc_dust(0, g);
+    darksage_sync_disc_dust(0, g, &rp);
     ASSERT_CLOSE(0.001, g[0].DiscDust[0], DUST_RTOL, "Sync rescales to ColdDust ...");
     ASSERT_CLOSE(0.002, g[0].DiscDust[1], DUST_RTOL, "... keeping the profile");
 }

@@ -22,7 +22,7 @@ extern "C" {
                                           const struct GALAXY *galaxies, const struct params *run_params);
     /* Annulus side of SAGE26 moving unstable_stars of disc stars to the instability bulge */
     extern void darksage_instability_stars_to_bulge(const int p, const double unstable_stars, const double star_w[N_BINS],
-                                                    struct GALAXY *galaxies);
+                                                    struct GALAXY *galaxies, const struct params *run_params);
     /* Gas and stars still unstable move to the neighbouring annuli (annuli only) */
     extern void darksage_instability_sink(const int p, struct GALAXY *galaxies, const struct params *run_params);
 

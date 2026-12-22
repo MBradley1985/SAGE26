@@ -30,9 +30,10 @@ extern "C" {
     /* While set (non-NULL), weight replaces the caller's in darksage_remove_disc_gas() */
     extern void darksage_set_gas_removal_weights(const double *weight);
     /* Rescale the gas and disc-star annulus metals to MetalsColdGas and MetalsStellarMass - MetalsBulgeMass,
-     * and the annulus dust to ColdDust (darksage_sync_disc_dust()) */
-    extern void darksage_sync_disc_metals(const int p, struct GALAXY *galaxies);
-    extern void darksage_sync_disc_dust(const int p, struct GALAXY *galaxies);
+     * none above its annulus's gas or stars, and the annulus dust to ColdDust (darksage_sync_disc_dust():
+     * within the annulus metals in DustySAGEMode 1, within the gas they leave in mode 2) */
+    extern void darksage_sync_disc_metals(const int p, struct GALAXY *galaxies, const struct params *run_params);
+    extern void darksage_sync_disc_dust(const int p, struct GALAXY *galaxies, const struct params *run_params);
     /* Share total over the annuli in proportion to shape, none above cap: an annulus that would pass
      * its cap is filled to it and the rest shared again; what no shape places goes by the room left,
      * anything beyond every cap by gas.  The annuli sum to total. */

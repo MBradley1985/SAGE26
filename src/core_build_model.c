@@ -670,7 +670,7 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
                 if(galaxies[p].mergeType > 0) continue;
                 dust_evolve(p, centralgal, galaxies[p].dT / effective_steps, galaxies, run_params);
                 if(run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode == 2) {
-                    darksage_sync_disc_metals(p, galaxies);   /* mode 2 changes the cold metals */
+                    darksage_sync_disc_metals(p, galaxies, run_params);   /* mode 2 changes the cold metals */
                 }
             }
         }

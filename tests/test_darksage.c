@@ -435,6 +435,39 @@ void test_phases_within_hydrogen(void) {
     ASSERT_CLOSE(HYDROGEN_MASS_FRAC * 0.1, g[0].DiscH2[0], SUM_RTOL, "Annulus 0 filled to its hydrogen, the rest moved out");
 }
 
+void test_sync_metals_and_dust_within_their_annuli(void) {
+    BEGIN_TEST("darksage_sync_disc_metals: annulus metals within the gas, dust within its share");
+
+    /* Yields shared by the star formation land where the gas has just been used, and the syncs
+     * rescale the annuli to the bulk totals: one factor for every annulus let a nearly empty one
+     * hold more metals than gas, and (DustySAGEMode 1, dust part of the metals) more dust than
+     * metals.  The overflow goes to the annuli with room; the annuli still sum to the totals. */
+    for(int mode = 1; mode <= 2; mode++) {
+        struct params rp;
+        setup_params(&rp);
+        rp.DustySAGEMode = mode;
+        struct GALAXY g[1];
+        setup_galaxy(&g[0], &rp);
+        g[0].DiscGas[0] = 1e-3f; g[0].DiscGas[1] = 1.0f;
+        g[0].DiscGasMetals[0] = 0.5f; g[0].DiscGasMetals[1] = 0.01f;   /* annulus 0: Z = 500 */
+        g[0].DiscDust[0] = 0.0f; g[0].DiscDust[1] = 0.005f;
+        g[0].DiscDust[5] = 1e-4f;                                        /* dust where there are no metals */
+        g[0].ColdGas = 1.001f; g[0].MetalsColdGas = 0.02f; g[0].ColdDust = 0.004f;
+        darksage_sync_disc_metals(0, g, &rp);
+        ASSERT_CLOSE(0.02, sum(g[0].DiscGasMetals), SUM_RTOL, "Annulus metals sum to MetalsColdGas");
+        ASSERT_CLOSE(0.004, sum(g[0].DiscDust), SUM_RTOL, "Annulus dust sums to ColdDust");
+        int z_ok = 1, d_ok = 1;
+        for(int i = 0; i < N_BINS; i++) {
+            const double room = (mode == 1) ? g[0].DiscGasMetals[i] : g[0].DiscGas[i] - g[0].DiscGasMetals[i];
+            if(g[0].DiscGasMetals[i] > g[0].DiscGas[i] * (1.0 + 1e-6) + 1e-12) z_ok = 0;
+            if(g[0].DiscDust[i] > room * (1.0 + 1e-6) + 1e-12) d_ok = 0;
+        }
+        ASSERT_TRUE(z_ok, "No annulus holds more metals than gas");
+        ASSERT_TRUE(d_ok, mode == 1 ? "No annulus holds more dust than metals (mode 1)"
+                                    : "No annulus holds more metals + dust than gas (mode 2)");
+    }
+}
+
 int main(void) {
     BEGIN_TEST_SUITE("DarkSAGEMode annuli");
 
@@ -448,6 +481,7 @@ int main(void) {
     test_unstable_profile();
     test_gas_sink_conserves_and_flows();
     test_phases_within_hydrogen();
+    test_sync_metals_and_dust_within_their_annuli();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();
