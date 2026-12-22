@@ -551,6 +551,14 @@ def test_spectra_wavelength_window(tmp_path):
         ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "none.hdf5", wave_min=2e9)
 
 
+def test_check_refuses_an_empty_spectra_window(capsys):
+    """--check (run before the trees) refuses a window with no wavelength of the
+    spectra grid in it, so the run does not fail only at the end."""
+    assert ms.main(["--check", "--bands", "Sdss_r", "--spectra-wave-min", "3000", "--spectra-wave-max", "9000"]) == 0
+    assert ms.main(["--check", "--bands", "Sdss_r", "--spectra-wave-min", "5e8"]) == 1
+    assert "spectra" in capsys.readouterr().err
+
+
 def test_spectra_options_from_the_command_line(tmp_path):
     """The options SAGE26 passes (--spectra-set, --spectra-min-logmass,
     --spectra-wave-min, --spectra-wave-max) reach the file."""

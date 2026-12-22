@@ -736,6 +736,15 @@ def main(argv=None):
         print(f"Mentari SED: unknown bands {bad}; the filters are the groups of {TABLES}",
               file=sys.stderr)
         return 1
+    if args.spectra_wave_min > 0 or args.spectra_wave_max > 0:
+        top = args.spectra_wave_max if args.spectra_wave_max > 0 else np.inf
+        for dusty in (False, True):
+            grid = spectrum_grid(dusty, args.method)
+            if not np.any((grid >= args.spectra_wave_min) & (grid <= top)):
+                print(f"Mentari SED: no spectra wavelength in [{args.spectra_wave_min}, {args.spectra_wave_max}] A "
+                      f"(the grid {'with' if dusty else 'without'} dust spans {grid[0]:.3g} to {grid[-1]:.3g} A)",
+                      file=sys.stderr)
+                return 1
     if args.check:
         return 0
     for m in args.model:
