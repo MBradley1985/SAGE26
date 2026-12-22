@@ -8,7 +8,7 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
-## Unreleased
+## v1.3.1 -- 2026-12-23
 
 - `DarkSAGEMode`: the annulus gas now always sums to `ColdGas`. Ram-pressure
   stripping that emptied the annuli left a float remainder in `ColdGas`, and
