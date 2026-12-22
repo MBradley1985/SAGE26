@@ -10,6 +10,17 @@ it says otherwise. See
 
 ## Unreleased
 
+- Memory: the galaxy record (`struct GALAXY`) is 960 bytes instead of
+  11,440. The nine per-snapshot histories (`DustSfh`, the SFH, MH and ICS
+  histories) and the twelve DarkSAGE annulus arrays now live in a float
+  block beside each galaxy array, sized to `LastSnapshotNr + 1` snapshots
+  instead of 256 and allocated only when their switch is on
+  (`DustySAGEMode`, `SaveFullSFH`/`MH`/`ICS`, `DarkSAGEMode`). The working
+  galaxy array now starts at 10,000 records instead of one per halo, and
+  both arrays grow by 10% when full. A forest needs about 1 KB per halo with
+  everything off, so Shin-Uchuu's largest forest (126 million haloes), which
+  asked for 1.4 TB per array, fits on one node. Output is bit-identical.
+
 - Ram-pressure stripping: a satellite whose whole cold disc was stripped (its
   truncation ratchet at 0) was then immune while it stayed a satellite, even
   after cooling new gas. New cold gas is now an untruncated disc and can be
