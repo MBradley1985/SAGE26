@@ -1004,6 +1004,14 @@ static int32_t generate_field_metadata(char (*field_names)[MAX_STRING_LEN], char
  *
  * Returns EXIT_SUCCESS, or a negative SAGE error code on failure.
  */
+/* The data of a GALAXY output member.  The history and annulus arrays are pointers
+ * into the galaxy's block (galaxy_attach_store() in model_misc.c), so their data is
+ * where they point; any other member (a scalar, or an array held in the record) is
+ * read at its own address. */
+static inline const float *pointed_data(float * const *member) { return *member; }
+static inline const float *own_data(const void *member) { return (const float *) member; }
+#define MEMBER_DATA(g, name) _Generic(&(g)->name, float * const *: pointed_data, default: own_data)(&(g)->name)
+
 static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct save_info *save_info,
                                        const int32_t output_snap_idx,  const struct halo_data *halos,
                                        const int64_t task_forestnr,
@@ -1123,10 +1131,6 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         }
     }
 
-    /* The data of a GALAXY output member.  The annulus arrays are pointers into the galaxy's
-     * history/annulus block (galaxy_attach_store()), so their data is where they point; any
-     * other member -- a scalar or an array held in the record -- is read at its own address. */
-#define MEMBER_DATA(g, name) _Generic(&(g)->name, float * const *: *(float * const *) &(g)->name, default: (const float *) &(g)->name)
     if(run_params->DarkSAGEMode >= 1) {
         // Each field is a float scalar or float array member of GALAXY, copied as `width` floats
 #define DARKSAGE_FIELD_PACK(name, width, desc, unit) \
