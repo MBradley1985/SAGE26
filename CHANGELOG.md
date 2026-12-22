@@ -11,10 +11,11 @@ it says otherwise. See
 ## v1.2.0 -- 2026-12-22
 
 New SED post-processing (`MentariSEDOn`, `MentariICSOn`), output and memory
-options, and small fixes. **The default output changes** through the
-ram-pressure stripping fix below (mini-Millennium z = 0: satellite cold gas
--0.23%, stellar mass -0.003%); the smaller galaxy record leaves the output
-bit-identical.
+options, and small fixes. **The output changes** through the ram-pressure
+stripping fix below (mini-Millennium z = 0: satellite cold gas -0.23%,
+stellar mass -0.003%) and, for every `DustySAGEMode >= 1` run (the default
+par's mode 1 included), the new `DustGrowthTimescale` default of 100 Myr
+(20 Myr before). The smaller galaxy record leaves the output bit-identical.
 
 - Memory: the galaxy record (`struct GALAXY`) is 960 bytes instead of
   11,440. The nine per-snapshot histories (`DustSfh`, the SFH, MH and ICS
