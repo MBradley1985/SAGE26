@@ -262,11 +262,26 @@ static void rescale_capped(float arr[N_BINS], const double target, const double 
 }
 
 /* The bulk moves metals at galaxy-average metallicities, the annuli at their local ones; rescale
- * the annulus metals to the bulk totals, keeping the radial metallicity profiles, no annulus
- * holding more metals than gas (or its stars) */
+ * the annulus gas to ColdGas (float rounding: removing nearly all the gas from both leaves
+ * remainders that differ), then the annulus metals to the bulk totals, keeping the radial
+ * profiles, no annulus holding more metals than gas (or its stars) */
 void darksage_sync_disc_metals(const int p, struct GALAXY *galaxies, const struct params *run_params)
 {
     struct GALAXY *g = &galaxies[p];
+    double gas = 0.0, stars = 0.0;
+    for(int i = 0; i < N_BINS; i++) {
+        gas += g->DiscGas[i];
+        stars += g->DiscStars[i];
+    }
+    const double cold = (g->ColdGas > 0.0f) ? g->ColdGas : 0.0;
+    for(int i = 0; i < N_BINS; i++) {
+        if(gas > 0.0) {
+            g->DiscGas[i] = (float)(g->DiscGas[i] * cold / gas);
+        } else {
+            /* no annulus gas left to keep the shape of: the stars' (else the innermost annulus) */
+            g->DiscGas[i] = (float)((stars > 0.0) ? cold * g->DiscStars[i] / stars : (i == 0 ? cold : 0.0));
+        }
+    }
     double cap[N_BINS];
     for(int i = 0; i < N_BINS; i++) cap[i] = (g->DiscGas[i] > 0.0f) ? g->DiscGas[i] : 0.0;
     rescale_capped(g->DiscGasMetals, g->MetalsColdGas, cap, g->DiscGas);

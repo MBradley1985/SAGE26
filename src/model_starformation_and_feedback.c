@@ -1442,14 +1442,18 @@ static void darksage_mirror_star_formation(const int p, const double gas_used, c
 {
     if(gas_used <= 0.0) return;
     float gas_before[N_BINS], metals_before[N_BINS];
+    double used = gas_used, disc_gas = 0.0;
     for(int i = 0; i < N_BINS; i++) {
         gas_before[i] = galaxies[p].DiscGas[i];
         metals_before[i] = galaxies[p].DiscGasMetals[i];
+        disc_gas += gas_before[i];
     }
+    /* the bulk used all its cold gas: so do the annuli (their sum and the float ColdGas differ by rounding) */
+    if(galaxies[p].ColdGas <= 0.0f && disc_gas > used) used = disc_gas;
     double taken[N_BINS];
-    darksage_remove_disc_gas(p, gas_used, weight, taken, galaxies);
+    darksage_remove_disc_gas(p, used, weight, taken, galaxies);
 
-    const double f_stars = (stars_locked > 0.0) ? stars_locked / gas_used : 0.0;
+    const double f_stars = (stars_locked > 0.0) ? stars_locked / used : 0.0;
     if(f_stars <= 0.0) return;
     double new_stars[N_BINS], new_metals[N_BINS];
     for(int i = 0; i < N_BINS; i++) {

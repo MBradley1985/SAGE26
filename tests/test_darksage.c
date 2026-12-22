@@ -468,6 +468,29 @@ void test_sync_metals_and_dust_within_their_annuli(void) {
     }
 }
 
+void test_sync_gas_to_coldgas(void) {
+    BEGIN_TEST("darksage_sync_disc_metals: the annulus gas sums to ColdGas");
+
+    /* Removing nearly all the gas from the bulk and the annuli leaves float remainders that
+     * differ (a satellite stripped to 2e-4 of its gas kept up to 25% more, or none, in its
+     * annuli); the sync rescales the annuli to ColdGas, keeping the profile, and an empty
+     * profile takes the stars' shape. */
+    struct params rp;
+    setup_params(&rp);
+    rp.DustySAGEMode = 1;
+    struct GALAXY g[1];
+    setup_galaxy(&g[0], &rp);
+    g[0].DiscGas[2] = 3e-8f; g[0].DiscGas[3] = 1e-8f;
+    g[0].ColdGas = 5e-8f;
+    darksage_sync_disc_metals(0, g, &rp);
+    ASSERT_CLOSE(5e-8, sum(g[0].DiscGas), SUM_RTOL, "Annulus gas sums to ColdGas");
+    ASSERT_CLOSE(3.0, g[0].DiscGas[2] / g[0].DiscGas[3], SUM_RTOL, "Keeping its profile");
+    for(int i = 0; i < N_BINS; i++) g[0].DiscGas[i] = 0.0f;
+    g[0].DiscStars[4] = 1.0f;
+    darksage_sync_disc_metals(0, g, &rp);
+    ASSERT_CLOSE(5e-8, g[0].DiscGas[4], SUM_RTOL, "Empty annuli take the stars' shape");
+}
+
 int main(void) {
     BEGIN_TEST_SUITE("DarkSAGEMode annuli");
 
@@ -482,6 +505,7 @@ int main(void) {
     test_gas_sink_conserves_and_flows();
     test_phases_within_hydrogen();
     test_sync_metals_and_dust_within_their_annuli();
+    test_sync_gas_to_coldgas();
 
     END_TEST_SUITE();
     PRINT_TEST_SUMMARY();

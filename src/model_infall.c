@@ -481,7 +481,10 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
     if(annuli) {
         stripped = ram_pressure_strip_annuli(s, P_ram, &metals, &dust, run_params);
         if(stripped <= 0.0) return;
-        if(stripped > s->ColdGas) stripped = s->ColdGas;
+        /* annuli emptied: all the cold gas goes (the float ColdGas and annulus sum differ by rounding) */
+        double left = 0.0;
+        for(int i = 0; i < N_BINS; i++) left += s->DiscGas[i];
+        if(left <= 0.0 || stripped > s->ColdGas) stripped = s->ColdGas;
     } else {
         if(r_d <= 0.0) return;
         /* central restoring pressure of the (possibly already truncated) exponential disc;
@@ -519,6 +522,10 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
     float *hot_metals = to_cgm ? &s->MetalsCGMgas : &s->MetalsHotGas;
     float *hot_dust   = to_cgm ? &s->CGMDust      : &s->HotDust;
     if(stripped >= s->ColdGas) {
+        /* all of it: move exactly what the reservoir holds, so no metals or dust are lost or made */
+        stripped = s->ColdGas;
+        metals = s->MetalsColdGas;
+        dust = s->ColdDust;
         s->ColdGas = s->MetalsColdGas = 0.0f;
         s->ColdDust = 0.0f;
     } else {
@@ -535,7 +542,7 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
 
     /* Step 4: keep the annuli consistent with the bulk reservoirs */
     if(run_params->DarkSAGEMode == 1) {
-        remove_outer_annulus_gas(s, stripped);
+        remove_outer_annulus_gas(s, (s->ColdGas > 0.0f) ? stripped : HUGE_VAL);   /* none left: all of it */
     }
     if(run_params->DarkSAGEMode >= 1) {
         darksage_sync_disc_metals(gal, galaxies, run_params);   /* gas and star metals, and dust */
