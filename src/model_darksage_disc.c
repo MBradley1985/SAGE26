@@ -17,7 +17,7 @@
  * with only the fraction f_support = 1 - exp(-r / RotSupportScaleRadius) of
  * the support in rotation: V_rot^2 = f_support V_circ^2, j = V_rot r.  Annulus
  * edge i sits at the radius where j = DiscBinEdge[i]; the potential, integrated
- * inwards, gives Potential[] at the edges.  Galaxies with no disc (B/T >= 1)
+ * inwards, sets the bulge scale lengths.  Galaxies with no disc (B/T >= 1)
  * keep their last radii, as in DarkSage.
  *
  * The intrahalo stars follow a Hernquist profile whose mass-weighted radius is
@@ -201,7 +201,7 @@ static void update_rotation_support_scale_radius(const int p, struct GALAXY *gal
 }
 
 /*
- * update_disc_radii -- annulus radii and potentials of galaxy p from its rotation curve.
+ * update_disc_radii -- annulus radii of galaxy p from its rotation curve.
  *
  * Algorithm:
  *   1. Disc scale radii and the rotation-support scale radius from the annuli.
@@ -211,8 +211,9 @@ static void update_rotation_support_scale_radius(const int p, struct GALAXY *gal
  *      intrahalo stars, hot gas, black hole), the two discs, V_rot^2 = f_support V_circ^2 and
  *      j = V_rot r.  If the outermost j is below j_max, the radius grows x10.
  *      The potential is integrated inwards with dPhi/dr = V_circ^2 / r.
- *   4. Annulus edges at j = DiscBinEdge[i], their potentials and circular velocities
- *      (V_c, before the rotational support that sets j = sqrt(f_support) V_c r).
+ *   4. Annulus edges at j = DiscBinEdge[i] and their circular velocities DiscVcirc (V_c,
+ *      before the rotational support that sets j = sqrt(f_support) V_c r), by cubic spline.
+ *   5. Bulge scale lengths for the next call, from the potential on the grid.
  */
 void update_disc_radii(const int p, struct GALAXY *galaxies, const struct halo_data *halos,
                        const struct params *run_params)
@@ -316,32 +317,27 @@ void update_disc_radii(const int p, struct GALAXY *galaxies, const struct halo_d
     }
     if(i == 0) gr_phi[0] = gr_phi[1];   /* the potential flattens at the centre */
 
-    /* Step 4: annulus edges and their potentials, by cubic spline (DarkSage gsl_interp_cspline) */
+    /* Step 4: annulus edges and their circular velocities, by cubic spline (DarkSage
+     * gsl_interp_cspline).  The lookup accelerator is a plain struct (gsl_interp_accel_reset()
+     * zeroes it), so it lives on the stack. */
     const int n_grid = N_RC_GRID - first;
-    gsl_interp_accel *acc = gsl_interp_accel_alloc();
+    gsl_interp_accel acc;
+    gsl_interp_accel_reset(&acc);
     gsl_spline *r_of_j = gsl_spline_alloc(gsl_interp_cspline, n_grid);
-    gsl_spline *phi_of_r = gsl_spline_alloc(gsl_interp_cspline, n_grid);
     gsl_spline *vc_of_r = gsl_spline_alloc(gsl_interp_cspline, n_grid);
     gsl_spline_init(r_of_j, &gr_j[first], &gr_r[first], n_grid);
-    gsl_spline_init(phi_of_r, &gr_r[first], &gr_phi[first], n_grid);
     gsl_spline_init(vc_of_r, &gr_r[first], &gr_vc[first], n_grid);
     g->DiscRadii[0] = 0.0f;
     g->DiscVcirc[0] = 0.0f;
     for(int k = 1; k < N_BINS + 1; k++) {
-        g->DiscRadii[k] = (float)spline_clamped(r_of_j, acc, gr_j[first], gr_j[N_RC_GRID - 1], run_params->DiscBinEdge[k]);
+        g->DiscRadii[k] = (float)spline_clamped(r_of_j, &acc, gr_j[first], gr_j[N_RC_GRID - 1], run_params->DiscBinEdge[k]);
         if(g->DiscRadii[k] <= g->DiscRadii[k-1]) g->DiscRadii[k] = 1.0001f * g->DiscRadii[k-1] + 1.0e-9f;
-        g->Potential[k] = (float)spline_clamped(phi_of_r, acc, gr_r[first], gr_r[N_RC_GRID - 1], g->DiscRadii[k]);
-        g->DiscVcirc[k] = (float)spline_clamped(vc_of_r, acc, gr_r[first], gr_r[N_RC_GRID - 1], g->DiscRadii[k]);
+        g->DiscVcirc[k] = (float)spline_clamped(vc_of_r, &acc, gr_r[first], gr_r[N_RC_GRID - 1], g->DiscRadii[k]);
     }
-    g->Potential[0] = (float)gr_phi[first];
-    if(g->Potential[0] >= 0.0f) g->Potential[0] = g->Potential[1];
-
     gsl_spline_free(r_of_j);
-    gsl_spline_free(phi_of_r);
     gsl_spline_free(vc_of_r);
-    gsl_interp_accel_free(acc);
 
-    /* Step 6: bulge scale lengths for the next call, from the potential gradient and each
+    /* Step 5: bulge scale lengths for the next call, from the potential gradient and each
      * bulge's velocity dispersion (and the merger bulge's spin), averaged outwards from the
      * centre until the running mean settles to 1% (DarkSage update_disc_radii()) */
     const double j2_mb = g->SpinClassicalBulge[0] * g->SpinClassicalBulge[0] + g->SpinClassicalBulge[1] * g->SpinClassicalBulge[1]

@@ -62,6 +62,9 @@ void darksage_annulus_rates(const int p, double sfr_bin[N_BINS], double h2_bin[N
     if(galaxies[p].Vvir <= 0.0 || galaxies[p].DiskScaleRadius <= 0.0) return;
     /* Galaxy dynamical time, as the bulk laws */
     const double tdyn = DS_SF_DISK_RADIUS_FRAC * galaxies[p].DiskScaleRadius / galaxies[p].Vvir;
+    /* BR06 stellar scale height: set by the disc scale length alone, the same in every annulus
+     * (calculate_molecular_fraction_BR06() with it worked out once) */
+    const float h_star_br06 = sf_prescription_is_br06(sfp) ? calculate_stellar_scale_height_BR06(rs_pc) : 0.0f;
 
     for(int i = 0; i < N_BINS; i++) {
         const double gas = galaxies[p].DiscGas[i];
@@ -85,7 +88,7 @@ void darksage_annulus_rates(const int p, double sfr_bin[N_BINS], double h2_bin[N
         /* --- molecular fraction --- */
         double f_H2 = 0.0;
         switch(sfp) {
-            case 1: case 3: f_H2 = calculate_molecular_fraction_BR06(Sigma_gas, Sigma_star, rs_pc); break;
+            case 1: case 3: f_H2 = calculate_molecular_fraction_BR06_from_hstar(Sigma_gas, Sigma_star, h_star_br06); break;
             case 4: f_H2 = calculate_H2_fraction_KD12(Sigma_gas, Z, 5.0); break;
             case 5: f_H2 = fH2_kmt09(Sigma_gas, Z); break;
             case 6: f_H2 = calculate_H2_fraction_K13(Sigma_gas, Z, 5.0); break;

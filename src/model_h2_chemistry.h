@@ -18,6 +18,11 @@ extern "C" {
 
     extern double h2_depletion_time_gyr(const double sigma_gas, const double r_pc, const double v_circ, const int mode);
     extern float calculate_molecular_fraction_BR06(float gas_surface_density_msun_pc2, float stellar_surface_density_msun_pc2, float disk_scale_length_pc);
+    /* The same in two parts, for loops over radii at one disc scale length: the stellar scale
+     * height once, then the fraction at each radius */
+    extern float calculate_stellar_scale_height_BR06(float disk_scale_length_pc);
+    extern float calculate_molecular_fraction_BR06_from_hstar(float gas_surface_density_msun_pc2, float stellar_surface_density_msun_pc2,
+                                                              float h_star_pc);
     extern double calculate_molecular_fraction_Leroy08(const double sigma_gas, const double sigma_star, const double l_star_pc);
     extern float calculate_molecular_fraction_radial_integration(const int gal, struct GALAXY *galaxies,
                                                       const struct params *run_params,

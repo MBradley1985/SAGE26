@@ -28,8 +28,8 @@ static const size_t MAX_RECORD_BYTES = 1300;
 /* Snapshots in the test runs: a Millennium-like 64. */
 static const int NSNAP = 64;
 
-/* Floats in the twelve DarkSAGE annulus arrays: nine of N_BINS, three of N_BINS + 1. */
-#define ANNULUS_FLOATS (12 * N_BINS + 3)
+/* Floats in the eleven DarkSAGE annulus arrays: nine of N_BINS, two of N_BINS + 1. */
+#define ANNULUS_FLOATS (11 * N_BINS + 2)
 
 static void set_all_off(struct params *rp)
 {
@@ -46,16 +46,16 @@ static void set_all_on(struct params *rp)
 }
 
 /* Every moved array of galaxy g, in one list, so a test can visit them all. */
-static void moved_arrays(struct GALAXY *g, float *arr[21], int len[21])
+static void moved_arrays(struct GALAXY *g, float *arr[20], int len[20])
 {
-    float *a[21] = {g->DustSfh, g->SFHMassDisk, g->SFHMassBulge, g->MHMetalsDisk, g->MHMetalsBulge,
+    float *a[20] = {g->DustSfh, g->SFHMassDisk, g->SFHMassBulge, g->MHMetalsDisk, g->MHMetalsBulge,
                     g->SFHMassICSDisrupt, g->SFHMassICSAccrete, g->MHMetalsICSDisrupt, g->MHMetalsICSAccrete,
                     g->DiscRadii, g->DiscGas, g->DiscStars, g->DiscGasMetals, g->DiscStarsMetals, g->DiscH2,
-                    g->DiscHI, g->DiscSFR, g->DiscDust, g->Potential, g->DiscVcirc, g->VelDispStars};
-    const int n[21] = {NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP,
+                    g->DiscHI, g->DiscSFR, g->DiscDust, g->DiscVcirc, g->VelDispStars};
+    const int n[20] = {NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP, NSNAP,
                        N_BINS + 1, N_BINS, N_BINS, N_BINS, N_BINS, N_BINS, N_BINS, N_BINS, N_BINS,
-                       N_BINS + 1, N_BINS + 1, N_BINS};
-    for(int k = 0; k < 21; k++) {
+                       N_BINS + 1, N_BINS};
+    for(int k = 0; k < 20; k++) {
         arr[k] = a[k];
         len[k] = n[k];
     }
@@ -64,10 +64,10 @@ static void moved_arrays(struct GALAXY *g, float *arr[21], int len[21])
 /* Fill every moved array of g with value + k + j/1000 (k = array, j = element). */
 static void fill(struct GALAXY *g, const float value)
 {
-    float *arr[21];
-    int len[21];
+    float *arr[20];
+    int len[20];
     moved_arrays(g, arr, len);
-    for(int k = 0; k < 21; k++) {
+    for(int k = 0; k < 20; k++) {
         for(int j = 0; j < len[k]; j++) arr[k][j] = value + k + j / 1000.0f;
     }
 }
@@ -81,10 +81,10 @@ static void attach(struct GALAXY *gals, float *store, const int n, const struct 
 /* 1 if every moved array of g still holds what fill(g, value) wrote. */
 static int holds(struct GALAXY *g, const float value)
 {
-    float *arr[21];
-    int len[21];
+    float *arr[20];
+    int len[20];
     moved_arrays(g, arr, len);
-    for(int k = 0; k < 21; k++) {
+    for(int k = 0; k < 20; k++) {
         for(int j = 0; j < len[k]; j++) {
             if(arr[k][j] != value + k + j / 1000.0f) return 0;
         }
@@ -153,12 +153,12 @@ void test_galaxy_storage_off_is_null(void)
     struct GALAXY *gals = galaxy_array_resize(NULL, &store, 0, 1, &rp);
     attach(gals, store, 1, &rp);
 
-    float *arr[21];
-    int len[21];
+    float *arr[20];
+    int len[20];
     moved_arrays(&gals[0], arr, len);
     int nnull = 0;
-    for(int k = 0; k < 21; k++) nnull += (arr[k] == NULL);
-    ASSERT_EQUAL_INT(21, nnull, "all 21 moved arrays NULL");
+    for(int k = 0; k < 20; k++) nnull += (arr[k] == NULL);
+    ASSERT_EQUAL_INT(20, nnull, "all 20 moved arrays NULL");
 
     myfree(gals);
 }
