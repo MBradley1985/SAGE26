@@ -100,6 +100,7 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     }
 
     galaxies[p].Len = halos[halonr].Len;
+    galaxies[p].PeakLen = halos[halonr].Len;
     galaxies[p].Vmax = halos[halonr].Vmax;
     galaxies[p].Vvir = get_virial_velocity(halonr, halos, run_params);
     galaxies[p].Mvir = get_virial_mass(halonr, halos, run_params);
@@ -183,6 +184,7 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     get_bulge_radius(p, galaxies, run_params);
     galaxies[p].MergTime = 999.9f;
     galaxies[p].Cooling = 0.0;
+    galaxies[p].CoolingRate = 0.0;
     galaxies[p].Heating = 0.0;
     galaxies[p].r_heat = 0.0;
     galaxies[p].QuasarModeBHaccretionMass = 0.0;
@@ -224,7 +226,6 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
         }
         for(int i = 0; i < N_BINS + 1; i++) {
             galaxies[p].DiscRadii[i] = 0.0f;
-            galaxies[p].Potential[i] = 0.0f;
             galaxies[p].DiscVcirc[i] = 0.0f;
         }
     }
@@ -528,8 +529,8 @@ double dmax(const double x, const double y)
  * block and points every record at its slot again.
  * -------------------------------------------------------------------------*/
 
-/* Floats in the twelve annulus arrays: nine of N_BINS, three of N_BINS + 1. */
-static const int ANNULUS_STORE_FLOATS = 12 * N_BINS + 3;
+/* Floats in the eleven annulus arrays: nine of N_BINS, two of N_BINS + 1. */
+static const int ANNULUS_STORE_FLOATS = 11 * N_BINS + 2;
 
 /* Number of floats in one galaxy's slot for the switches in run_params. */
 int galaxy_store_floats(const struct params *run_params)
@@ -585,7 +586,6 @@ void galaxy_attach_store(struct GALAXY *g, float *slot, const struct params *run
     g->DiscHI = take(&next, ann, N_BINS);
     g->DiscSFR = take(&next, ann, N_BINS);
     g->DiscDust = take(&next, ann, N_BINS);
-    g->Potential = take(&next, ann, N_BINS + 1);
     g->DiscVcirc = take(&next, ann, N_BINS + 1);
     g->VelDispStars = take(&next, ann, N_BINS);
 }

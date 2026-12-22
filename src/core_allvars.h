@@ -129,6 +129,7 @@ struct GALAXY
     float Pos[3];        /* comoving position, copied from the host halo [Mpc/h] */
     float Vel[3];        /* peculiar velocity, copied from the host halo [km/s] */
     int   Len;           /* number of simulation particles in the host (sub)halo */
+    int   PeakLen;       /* largest Len the galaxy's halo has had so far (MinResolvedParticles) */
     float Mvir;          /* virial mass [10^10 Msun/h] */
     float deltaMvir;     /* change in virial mass since previous snapshot [10^10 Msun/h] */
     float Rvir;          /* virial radius [Mpc/h] */
@@ -284,7 +285,6 @@ struct GALAXY
     /* DarkSAGEMode: Rotation curve and potential (only used when DarkSAGEOn=1) */
     float HaloScaleRadius;           /* NFW scale radius r_s = Rvir/c */
     float RotSupportScaleRadius;     /* Radius where f_rot = 0.5 */
-    float *Potential;        /* Gravitational potential at each radius */
     float *DiscVcirc;        /* Circular velocity at each annulus edge, from the rotation curve [km/s] */
     float c_beta;                    /* Beta profile parameter for hot gas (init to 0.1) */
 
@@ -596,12 +596,18 @@ struct params
                                           // MHMetalsICSDisrupt/MHMetalsICSAccrete (needs SaveFullSFH = 1)
     int32_t    CompressOutputOn;          // 0 = uncompressed HDF5 output (default); 1 = every galaxy dataset gzip (level 4)
                                           // + shuffle compressed. Values are unchanged; h5py reads either transparently.
+    int32_t    MinResolvedParticles;      // 0 = write every galaxy (default); N > 0 = write only galaxies whose halo has had
+                                          // N particles or more at some snapshot of its history (PeakLen); output only
     int32_t    MentariSEDOn;              // 0 = off (default); 1 = after the run each task writes the light of its galaxies
                                           // (2 = the same, the ISM's dust surface density as Trayford et al. 2020 define it)
                                           // to <FileNameGalaxies>_sed_<task>.hdf5 by Mentari's method (sed/mentari_sed.py;
                                           // needs HDF5 output; tracks the SFH and metal histories itself, see WriteFullSFH)
     int32_t    MentariOutput;             // 0 = absolute AB magnitudes, L_IR and dust depths (default); 1 = also apparent
                                           // magnitudes at the snapshot's redshift; 2 = also rest-frame spectra
+    int32_t    MentariSpectra;            // MentariOutput 2: 0 = Spectrum, SpectrumYoung, SpectrumOld (default); 1 = Spectrum only
+    double     MentariSpectraMinLogMass;  // MentariOutput 2: NaN spectra below 10^x Msun of stars; 0 = every galaxy (default)
+    double     MentariSpectraWaveMin;     // MentariOutput 2: rest-frame window kept [A]; 0 = no limit (default)
+    double     MentariSpectraWaveMax;
     char       MentariBands[MAX_STRING_LEN];  // comma-separated filter names (Mentari's); empty = the default set
     int32_t    MentariICSOn;              // 0 = off (default); 1 = the SED files also hold the light of the intracluster
                                           // stars (MagICS_<band>, no dust), from their history bins (needs MentariSEDOn)

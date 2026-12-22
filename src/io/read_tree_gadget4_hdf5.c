@@ -250,7 +250,9 @@ int setup_forests_io_gadget4_hdf5(struct forest_info *forests_info,
 
         if(end_halonum_for_end_forestnum >= nhalos_so_far && end_halonum_for_end_forestnum <= end_halonum_in_file[filenr]) {
             end_filenum = filenr;
-            num_forests_to_process_per_file[filenr] = end_forestnum - (start_forestnum_to_process_per_file[filenr] + nforests_so_far);
+            /* end_forestnum is inclusive; 0 when the last forest started in an earlier file */
+            const int64_t nlast = end_forestnum - (start_forestnum_to_process_per_file[filenr] + nforests_so_far) + 1;
+            num_forests_to_process_per_file[filenr] = nlast > 0 ? nlast : 0;
         }
 
         nhalos_so_far += nhalos_per_file[filenr];
@@ -314,6 +316,7 @@ int setup_forests_io_gadget4_hdf5(struct forest_info *forests_info,
     for(int64_t i=0;i<totnforests;i++) {
         int numfiles_this_forest = 1;
         int start_filenr = filenr;
+        const int64_t treenr_in_file = file_local_treenum; /* this forest's place in the file it starts in */
         if(i == start_forestnum) {
             file_nhalo_offset_for_start_forestnum = file_nhalo_offset;
 #ifdef DEBUG_PRINT                           
@@ -371,7 +374,7 @@ int setup_forests_io_gadget4_hdf5(struct forest_info *forests_info,
         if(i >= start_forestnum && i <= end_forestnum) {
             g4->num_files_per_forest[i - start_forestnum]  = numfiles_this_forest;
             forests_info->FileNr[i - start_forestnum] = start_filenr;
-            forests_info->original_treenr[i - start_forestnum] = file_local_treenum;
+            forests_info->original_treenr[i - start_forestnum] = treenr_in_file;
         }
 
         nhalos_so_far += nhalos_per_forest[i];

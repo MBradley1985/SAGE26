@@ -106,7 +106,7 @@ void check_disk_instability(const int p, const int centralgal, const int halonr,
             update_instability_bulge_radius(p, unstable_stars, old_disk_radius, galaxies, run_params);
 
             if(annuli) {
-                darksage_instability_stars_to_bulge(p, unstable_stars, star_w, galaxies);
+                darksage_instability_stars_to_bulge(p, unstable_stars, star_w, galaxies, run_params);
             }
         }
 

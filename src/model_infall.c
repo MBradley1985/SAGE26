@@ -538,7 +538,7 @@ void ram_pressure_strip_cold_gas(const int centralgal, const int gal, struct GAL
         remove_outer_annulus_gas(s, stripped);
     }
     if(run_params->DarkSAGEMode >= 1) {
-        darksage_sync_disc_metals(gal, galaxies);   /* gas and star metals, and dust */
+        darksage_sync_disc_metals(gal, galaxies, run_params);   /* gas and star metals, and dust */
         darksage_sync_disc_phases(gal, galaxies);
     }
 }

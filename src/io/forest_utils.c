@@ -239,6 +239,13 @@ int distribute_weighted_forests_over_ntasks(const int64_t totnforests, const int
         curr_cost_target = cost_so_far + target_cost_per_task;
     }
 
+    /* Earlier tasks took every forest (very few forests, or too many tasks) */
+    if(nforests_this_task <= 0) {
+        fprintf(stderr, "Error: task %d of %d has no forests to process: %"PRId64" forests cannot be shared by "
+                        "this ForestDistributionScheme over %d tasks.  Run on fewer MPI tasks.\n",
+                ThisTask, NTasks, totnforests, NTasks);
+        return EXIT_FAILURE;
+    }
 
     /* Now fill up the destination */
     *nforests_thistask = nforests_this_task;

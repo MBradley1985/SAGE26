@@ -71,12 +71,21 @@ So choose what to write:
   use `CompressOutputOn 1` for large runs.
 - Write only the galaxy fields you need with `OutputFields` (for example
   `OutputFields StellarMass,Mvir,Type,SfrDisk,SfrBulge`). `GalaxyIndex` is
-  always written, and with `MentariSEDOn` so are `ColdGas` and `DiskRadius`.
-  The galaxy properties are only ~0.25 kB of a compressed row, so this saves
-  most on runs without histories, annuli or SEDs. The `allresults` scripts
+  always written, and with `MentariSEDOn` so are `ColdGas`, `DiskRadius` and
+  `ColdDust`. The list covers the annulus (`DarkSAGEMode`, ~1 kB of a
+  compressed row), dust and ICS-channel fields too; the histories keep their
+  own switches. The galaxy properties are only ~0.15-0.25 kB of a compressed
+  row, so this saves most on runs without histories or SEDs. The `allresults` scripts
   read such output: plots that need a field it lacks are left empty or skipped,
   and the missing fields are listed at the end.
-- Keep `MentariOutput 2` for small volumes or a few snapshots. Spectra can be
+- Leave out unresolved galaxies with `MinResolvedParticles N`: only galaxies
+  whose halo has had N particles or more at some snapshot are written (most
+  rows are small haloes: on mini-Millennium, N = 100 keeps 21% of them and
+  the stellar mass function above ~10^9.5 Msun unchanged).
+- Keep `MentariOutput 2` for small volumes or a few snapshots, or trim it:
+  `MentariSpectra 1` (the dusty `Spectrum` alone, 3x smaller),
+  `MentariSpectraMinLogMass` (spectra only above a stellar mass, `NaN`
+  below) and `MentariSpectraWaveMin`/`Max` (a rest-frame window). Spectra can be
   rebuilt exactly from the model file later, if it holds the histories
   (`SaveFullSFH 1`, `SaveFullMH 1`; see the SED section).
 
@@ -477,10 +486,10 @@ kept if the post-processing fails, to rerun `sed/mentari_sed.py` by hand with
 | `LIR` | L_sun | The starlight the dust absorbed (longward of 912 A), re-emitted in the infrared. |
 | `TauV_ISM`, `TauV_BC` | -- | V-band optical depths of the diffuse ISM and of the birth clouds. |
 | `EtaISM` | -- | Slope of the ISM's attenuation curve, tau ~ lambda^eta. |
-| `Spectrum`, `Wavelength` | L_sun / A, A | Rest-frame spectrum through the dust with its emission (`MentariOutput = 2`). |
+| `Spectrum`, `Wavelength` | L_sun / A, A | Rest-frame spectrum through the dust with its emission (`MentariOutput = 2`). Only the `MentariSpectraWaveMin`/`Max` window when set; `NaN` rows for galaxies below `MentariSpectraMinLogMass`. |
 | `MagICS_<band>` | AB mag | Absolute magnitude of the intracluster stars (`MentariICSOn = 1`): their own SFH and metal-history bins (`SFHMassICSDisrupt + SFHMassICSAccrete`), no dust, since they lie outside the gas. `NaN` for galaxies without ICS. |
 | `MagAppICS_<band>` | AB mag | The same, apparent at the snapshot's redshift (`MentariICSOn = 1`, `MentariOutput >= 1`). |
-| `SpectrumYoung`, `SpectrumOld` | L_sun / A | The stars younger and older than 10 Myr, no dust, on the same grid (`MentariOutput = 2`). Their sum is the stars alone; with `TauV_BC`, `TauV_ISM` and `EtaISM` they give `Spectrum` without the dust emission (young stars dimmed by exp(-(tau_ISM + tau_BC)), the rest by exp(-tau_ISM), tau = tau_V (lambda / 5500 A)^eta with eta = -1.3 for the clouds), so the dust can be redone, e.g. at a galaxy's own inclination. |
+| `SpectrumYoung`, `SpectrumOld` | L_sun / A | The stars younger and older than 10 Myr, no dust, on the same grid (`MentariOutput = 2`, `MentariSpectra = 0`). Their sum is the stars alone; with `TauV_BC`, `TauV_ISM` and `EtaISM` they give `Spectrum` without the dust emission (young stars dimmed by exp(-(tau_ISM + tau_BC)), the rest by exp(-tau_ISM), tau = tau_V (lambda / 5500 A)^eta with eta = -1.3 for the clouds), so the dust can be redone, e.g. at a galaxy's own inclination. |
 
 `Header` records the bands, `MentariOutput`, the cosmology and
 `RecycleFraction` used, and where the dust came from. With
@@ -683,7 +692,8 @@ array-of-structs.
 | `FileNameGalaxies` | Filename stem; final names are `<stem>_<filenr>` (binary) or `<stem>_<filenr>.hdf5` (HDF5), plus `<stem>.hdf5` master. |
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
 | `CompressOutputOn` | gzip + shuffle compresses every `Snap_<N>` dataset (HDF5 only); values unchanged. |
-| `OutputFields` | Writes only the listed galaxy fields, plus `GalaxyIndex` (HDF5 only); empty writes them all. |
+| `OutputFields` | Writes only the listed galaxy fields (annulus, dust and ICS-channel fields included), plus `GalaxyIndex` (HDF5 only); empty writes them all. |
+| `MinResolvedParticles` | Writes only galaxies whose halo has had at least this many particles at some snapshot; `0` writes them all. |
 | `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
 | `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |

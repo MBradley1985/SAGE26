@@ -411,7 +411,7 @@ def ab_mags(wave, spec, band, z, h, om, ol):
 # -- One snapshot -------------------------------------------------------------
 
 def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.0, level=0, tick=None, method=1,
-          spectra=None):
+          spectra=None, spec_keep=None, spec_win=None):
     """The light of galaxies at a snapshot, from SFH bins of mass formed and
     their metals (Msun, (n, >= snap + 1)), and with dust = (ColdDust,
     ColdGas (Msun), DiskRadius (Mpc), GalaxyIndex) Mentari's dust.  A dict
@@ -419,7 +419,10 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
     more galaxies are done.  With level 2 the spectra go into spectra
     (Spectrum, SpectrumYoung, SpectrumOld: (n, n_wave) arrays or HDF5
     datasets, on spectrum_grid's wavelengths) a chunk at a time, so they
-    are never all in memory; without it they are made and returned."""
+    are never all in memory; without it they are made and returned.  Only
+    the spectra in spectra are written (Spectrum alone with MentariSpectra 1),
+    with spec_win (a mask on spectrum_grid's wavelengths) only that window,
+    and with spec_keep (n,) NaN rows for the galaxies it leaves out."""
     n = len(sfh)
     lookback, mass, metal = histories(sfh, mh, a_list, snap, h, om, ol)
     out = {k: np.full(n, np.nan) for b in bands for k in (f"Mag_{b}", f"MagNoDust_{b}")}
@@ -458,9 +461,16 @@ def light(sfh, mh, a_list, snap, h, om, ol, bands=DEFAULT_BANDS, dust=None, z=0.
                 out[f"MagApp_{b}"][rows] = ab_mags(wave, spec, b, z, h, om, ol)
                 out[f"MagAppNoDust_{b}"][rows] = ab_mags(wave_bc, intrinsic, b, z, h, om, ol)
         if level >= 2:
-            for k, s in zip(SPECTRA, (spec, _on_grid(wave, wave_bc, young), _on_grid(wave, wave_bc, old))):
+            parts = {"Spectrum": spec}
+            if "SpectrumYoung" in spectra:
+                parts.update(SpectrumYoung=_on_grid(wave, wave_bc, young), SpectrumOld=_on_grid(wave, wave_bc, old))
+            for k, s in parts.items():
+                if spec_win is not None:
+                    s = s[:, spec_win]
                 block = np.zeros((hi - lo, s.shape[1]), np.float32)
                 block[rows - lo] = s
+                if spec_keep is not None:
+                    block[~spec_keep[lo:hi]] = np.nan
                 spectra[k][lo:hi] = block
         if tick is not None:
             tick(hi - lo)
@@ -539,16 +549,17 @@ def out_path(path):
     return path.with_name(name + path.suffix)
 
 
-def _spectra_datasets(group, n, wave, compress):
-    """The level 2 spectra of a snapshot as empty gzip datasets that light()
-    fills a chunk at a time, and their wavelengths."""
+def _spectra_datasets(group, n, wave, compress, kinds=SPECTRA, fill=0.0):
+    """The level 2 spectra (kinds) of a snapshot as empty gzip datasets that
+    light() fills a chunk at a time, and their wavelengths.  Rows light()
+    leaves alone (no stars) hold fill: 0, or NaN under a mass cut."""
     _write(group, "Wavelength", wave, compress)
     out = {}
-    for k in SPECTRA:
+    for k in kinds:
         kw = dict(chunks=(min(SPEC_ROWS, n), len(wave)), compression="gzip", compression_opts=GZIP_LEVEL,
                   shuffle=True) if n > 0 else {}
-        out[k] = group.create_dataset(k, shape=(n, len(wave)), dtype=np.float32, fillvalue=0.0, **kw)
-    for k in ("Wavelength",) + SPECTRA:
+        out[k] = group.create_dataset(k, shape=(n, len(wave)), dtype=np.float32, fillvalue=fill, **kw)
+    for k in ("Wavelength",) + tuple(kinds):
         group[k].attrs["Units"] = UNITS[k]
         group[k].attrs["Description"] = DESCRIPTIONS[k]
     return out
@@ -601,10 +612,16 @@ def _history(g, hg, name, path):
 
 
 def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compress=False, progress=False, method=1,
-                 ics=False, history_file=None):
+                 ics=False, history_file=None, spectra_set=0, spectra_min_logmass=0.0, wave_min=0.0, wave_max=0.0):
     """Write the light of every galaxy in a SAGE26 model file to a new file
     beside it, gzip compressed with compress (CompressOutputOn); returns its
-    path.  Prints a line as it starts and ends, and with progress a bar."""
+    path.  Prints a line as it starts and ends, and with progress a bar.
+    The level 2 spectra: spectra_set 0 writes Spectrum, SpectrumYoung and
+    SpectrumOld, 1 Spectrum alone (MentariSpectra); spectra_min_logmass > 0
+    leaves NaN for galaxies below 10^spectra_min_logmass Msun of stars, the
+    sum of their SFH bins, which is StellarMass (MentariSpectraMinLogMass);
+    wave_min, wave_max > 0 keep only that rest-frame window [A]
+    (MentariSpectraWaveMin, MentariSpectraWaveMax)."""
     path = Path(path)
     out = Path(out) if out else out_path(path)
     a_list = _snap_list(path, alist)
@@ -623,6 +640,8 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
             "ModelFile": path.name, "MentariSEDOn": method, "MentariOutput": level, "Bands": ",".join(bands),
             "RecycleFraction": recycle, "hubble_h": h, "omega_matter": om, "omega_lambda": ol,
             "Compressed": int(compress), "MentariICSOn": int(ics),
+            "MentariSpectra": int(spectra_set), "MentariSpectraMinLogMass": float(spectra_min_logmass),
+            "MentariSpectraWaveMin": float(wave_min), "MentariSpectraWaveMax": float(wave_max),
             "DustFrom": "ColdDust" if any("ColdDust" in f[s] for s in f if s.startswith("Snap_")) else "none",
         })
         with h5py.File(TABLES, "r") as t:
@@ -645,8 +664,24 @@ def process_file(path, level=0, bands=DEFAULT_BANDS, alist=None, out=None, compr
             z = float(g.attrs["redshift"])
             og = o.create_group(name)
             og.attrs.update(redshift=z, num_gals=len(sfh))
-            spectra = _spectra_datasets(og, len(sfh), spectrum_grid(dust is not None, method), compress) if level >= 2 else None
-            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level, tick, method, spectra)
+            spectra = keep = win = None
+            if level >= 2:
+                grid = spectrum_grid(dust is not None, method)
+                win = np.ones(len(grid), bool)
+                if wave_min > 0:
+                    win &= grid >= wave_min
+                if wave_max > 0:
+                    win &= grid <= wave_max
+                if not win.any():
+                    raise ValueError(f"no spectrum wavelength in [{wave_min}, {wave_max}] A "
+                                     f"(the grid spans {grid[0]:.3g} to {grid[-1]:.3g} A)")
+                if spectra_min_logmass > 0:
+                    keep = sfh.sum(1) * (1 - recycle) >= 10.0**spectra_min_logmass
+                kinds = SPECTRA if spectra_set == 0 else ("Spectrum",)
+                spectra = _spectra_datasets(og, len(sfh), grid[win], compress, kinds,
+                                            np.nan if keep is not None else 0.0)
+                win = None if win.all() else win
+            res = light(sfh, mh, a_list, snap, h, om, ol, bands, dust, z, level, tick, method, spectra, keep, win)
             _write(og, "GalaxyIndex", g["GalaxyIndex"][:], compress)
             for k, v in res.items():
                 ds = _write(og, k, np.asarray(v, np.float32) if k != "Wavelength" else v, compress)
@@ -682,6 +717,14 @@ def main(argv=None):
     ap.add_argument("--bands", default=",".join(DEFAULT_BANDS), help="comma-separated filter names")
     ap.add_argument("--alist", help="the run's snapshot scale-factor list")
     ap.add_argument("--compress", action="store_true", help="gzip + shuffle every dataset (CompressOutputOn)")
+    ap.add_argument("--spectra-set", type=int, default=0, choices=(0, 1),
+                    help="level 2: 0 Spectrum, SpectrumYoung and SpectrumOld; 1 Spectrum alone (MentariSpectra)")
+    ap.add_argument("--spectra-min-logmass", type=float, default=0.0,
+                    help="level 2: NaN spectra below 10^x Msun of stars; 0 all (MentariSpectraMinLogMass)")
+    ap.add_argument("--spectra-wave-min", type=float, default=0.0,
+                    help="level 2: shortest rest-frame wavelength kept [A]; 0 no limit (MentariSpectraWaveMin)")
+    ap.add_argument("--spectra-wave-max", type=float, default=0.0,
+                    help="level 2: longest rest-frame wavelength kept [A]; 0 no limit (MentariSpectraWaveMax)")
     ap.add_argument("--progress", action="store_true", help="draw a progress bar (SAGE26: task 0)")
     ap.add_argument("--ics", action="store_true", help="also the light of the intracluster stars (MentariICSOn)")
     ap.add_argument("--histories", type=Path,
@@ -693,12 +736,23 @@ def main(argv=None):
         print(f"Mentari SED: unknown bands {bad}; the filters are the groups of {TABLES}",
               file=sys.stderr)
         return 1
+    if args.spectra_wave_min > 0 or args.spectra_wave_max > 0:
+        top = args.spectra_wave_max if args.spectra_wave_max > 0 else np.inf
+        for dusty in (False, True):
+            grid = spectrum_grid(dusty, args.method)
+            if not np.any((grid >= args.spectra_wave_min) & (grid <= top)):
+                print(f"Mentari SED: no spectra wavelength in [{args.spectra_wave_min}, {args.spectra_wave_max}] A "
+                      f"(the grid {'with' if dusty else 'without'} dust spans {grid[0]:.3g} to {grid[-1]:.3g} A)",
+                      file=sys.stderr)
+                return 1
     if args.check:
         return 0
     for m in args.model:
         start = time.time()
         out = process_file(m, args.level, bands, args.alist, compress=args.compress, progress=args.progress,
-                           method=args.method, ics=args.ics, history_file=args.histories)
+                           method=args.method, ics=args.ics, history_file=args.histories,
+                           spectra_set=args.spectra_set, spectra_min_logmass=args.spectra_min_logmass,
+                           wave_min=args.spectra_wave_min, wave_max=args.spectra_wave_max)
         print(f"Mentari SED: {out} written in {time.time() - start:.1f} s", flush=True)
     return 0
 

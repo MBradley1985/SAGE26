@@ -214,7 +214,7 @@ void darksage_instability_sink(const int p, struct GALAXY *galaxies, const struc
  * metals are then rescaled to the bulk disc metals.
  */
 void darksage_instability_stars_to_bulge(const int p, const double unstable_stars, const double star_w[N_BINS],
-                                         struct GALAXY *galaxies)
+                                         struct GALAXY *galaxies, const struct params *run_params)
 {
     struct GALAXY *g = &galaxies[p];
     double taken[N_BINS];
@@ -232,5 +232,5 @@ void darksage_instability_stars_to_bulge(const int p, const double unstable_star
         const double m = (m_old > 0.0) ? m_old : 0.0;
         g->VelDispBulge = (float)sqrt((m * g->VelDispBulge * g->VelDispBulge + msig2_in) / (m + m_in));
     }
-    darksage_sync_disc_metals(p, galaxies);
+    darksage_sync_disc_metals(p, galaxies, run_params);
 }

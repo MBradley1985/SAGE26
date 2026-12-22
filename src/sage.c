@@ -84,6 +84,8 @@ int run_sage(const int ThisTask, const int NTasks, const char *param_file, void 
     }
     run_params->ThisTask = ThisTask;
     run_params->NTasks = NTasks;
+    /* freed after each forest; only allocated when a history or annulus array is on */
+    run_params->GalStore = run_params->HaloGalStore = NULL;
     *params = run_params;
 
     int32_t status = read_parameter_file(param_file, run_params);
@@ -330,18 +332,21 @@ int32_t finalize_sage(void *params)
 
 /*
  * mentari_options -- the options both Mentari calls share: the method
- * (MentariSEDOn 1 or 2), the output level,
+ * (MentariSEDOn 1 or 2), the output level, the spectra controls,
  * compression with CompressOutputOn, and, when set, the bands.
  */
 static void mentari_options(const struct params *run_params, char *buf, const size_t len)
 {
     const char *compress = run_params->CompressOutputOn ? (run_params->MentariICSOn ? " --compress --ics" : " --compress")
                                                         : (run_params->MentariICSOn ? " --ics" : "");
-    if(run_params->MentariBands[0] != '\0') {
-        snprintf(buf, len, " --method %d --level %d%s --bands %s", run_params->MentariSEDOn, run_params->MentariOutput,
-                 compress, run_params->MentariBands);
-    } else {
-        snprintf(buf, len, " --method %d --level %d%s", run_params->MentariSEDOn, run_params->MentariOutput, compress);
+    const int n = snprintf(buf, len,
+                           " --method %d --level %d%s --spectra-set %d --spectra-min-logmass %.17g"
+                           " --spectra-wave-min %.17g --spectra-wave-max %.17g",
+                           run_params->MentariSEDOn, run_params->MentariOutput, compress, run_params->MentariSpectra,
+                           run_params->MentariSpectraMinLogMass, run_params->MentariSpectraWaveMin,
+                           run_params->MentariSpectraWaveMax);
+    if(run_params->MentariBands[0] != '\0' && n > 0 && (size_t) n < len) {
+        snprintf(buf + n, len - n, " --bands %s", run_params->MentariBands);
     }
 }
 

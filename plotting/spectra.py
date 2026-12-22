@@ -111,9 +111,10 @@ def select(files, snap, args, h):
     return rows
 
 
-def spectra(files, snap, chosen, rebuild, method_arg):
+def spectra(files, snap, chosen, rebuild, method_arg, no_dust=False):
     """Wavelength, and the spectra through the dust and of the stars alone, of the chosen
-    galaxies (in their order).  Read from the SED files when they hold spectra, else built."""
+    galaxies (in their order).  Read from the SED files when they hold spectra (and, with
+    no_dust, the stars-alone ones), else built."""
     wave, dusty, stars, source = None, {}, {}, set()
     for i, path in enumerate(files):
         rows = sorted(r for fi, r, _, _ in chosen if fi == i)
@@ -126,13 +127,18 @@ def spectra(files, snap, chosen, rebuild, method_arg):
             if sed and not rebuild:
                 with h5py.File(sed, "r") as s:
                     sg = s[f"Snap_{snap}"] if f"Snap_{snap}" in s else None
-                    if sg is not None and all(k in sg for k in ms.SPECTRA + ("Wavelength",)):
-                        wave = sg["Wavelength"][:]
-                        d, y, o = sg["Spectrum"][rows], sg["SpectrumYoung"][rows], sg["SpectrumOld"][rows]
-                        for k, r in enumerate(rows):
-                            dusty[(i, r)], stars[(i, r)] = d[k].astype(float), (y[k] + o[k]).astype(float)
-                        stored = True
-                        source.add("read from the SED files (MentariOutput 2)")
+                    # MentariSpectra 1 stores Spectrum alone (no stars-alone line), and
+                    # MentariSpectraMinLogMass leaves NaN rows: those are built instead
+                    both = sg is not None and "SpectrumYoung" in sg
+                    if sg is not None and "Spectrum" in sg and (both or not no_dust):
+                        d = sg["Spectrum"][rows]
+                        if not np.isnan(d).all(axis=1).any():
+                            wave = sg["Wavelength"][:]
+                            y, o = (sg["SpectrumYoung"][rows], sg["SpectrumOld"][rows]) if both else (d * np.nan, d * 0)
+                            for k, r in enumerate(rows):
+                                dusty[(i, r)], stars[(i, r)] = d[k].astype(float), (y[k] + o[k]).astype(float)
+                            stored = True
+                            source.add("read from the SED files (MentariOutput 2)")
             if stored:
                 continue
             missing = [k for k in HISTORIES if k not in g]
@@ -193,7 +199,7 @@ def main(argv=None):
         if not chosen:
             print(f"Snap_{snap} (z = {z_of[snap]:.2f}): no galaxies selected")
             continue
-        wave, dusty, stars, source = spectra(files, snap, chosen, args.rebuild, args.method)
+        wave, dusty, stars, source = spectra(files, snap, chosen, args.rebuild, args.method, args.no_dust)
         sources |= source
         spec = stars if args.no_dust else dusty
         lam_l = wave * spec

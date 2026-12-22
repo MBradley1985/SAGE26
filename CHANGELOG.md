@@ -8,8 +8,75 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
-## Unreleased
+## v1.3.0 -- 2026-12-23
 
+Faster `DustySAGEMode` and `DarkSAGEMode` runs, and output options for large
+boxes. **The output is bit-identical** to v1.2.0 with the new options
+at their defaults (checked on mini-Millennium for the base model,
+`DustySAGEMode` 1 and 2, `DarkSAGEMode` 1 + `DustySAGEMode` 1 and
+`DarkSAGEMode` 3 + `DustySAGEMode` 2, every field at every snapshot) except
+that `DarkSAGEMode` runs change through the annulus metal and dust fix below
+(galaxy totals to rounding), and `GalaxyIndex` changes for LHalo binary files
+of more than a million forests (last entry).
+
+- Speed, `DustySAGEMode`: the yields no longer set up and free a GSL spline
+  for each of their 26 integrals per galaxy per substep (the same integral is
+  summed as trapezoids), the stellar lifetimes and IMF weights on the fixed
+  mass grids are worked out once in `dust_init()`, and mode 1 skips the
+  yields when its caps would make them zero. mini-Millennium: mode 1
+  82 s -> 16 s, mode 2 83 s -> 17 s (base model 10 s).
+- Speed, `DarkSAGEMode`: the annulus potential `Potential[]`, splined in
+  every call of `update_disc_radii()` but never read, is gone (each galaxy
+  record holds N_BINS + 1 fewer floats), and the per-annulus BR06 molecular
+  fraction works out the stellar scale height once per galaxy instead of
+  once per annulus. mini-Millennium: `DarkSAGEMode` 1 + `DustySAGEMode` 1
+  199 s -> 105 s, `DarkSAGEMode` 3 + `DustySAGEMode` 2 178 s -> 118 s.
+- `OutputFields` now also covers the `DarkSAGEMode` annulus fields, the
+  `DustySAGEMode` dust fields and the `SaveFullICS` channel fields: they are
+  written only if listed (empty `OutputFields` still writes everything).
+  With `MentariSEDOn`, `ColdDust` is kept with `ColdGas` and `DiskRadius`.
+  A DarkSAGE + Dusty galaxy: 1223 -> 304 stored bytes with a nine-field list.
+- New `MinResolvedParticles` (default 0): write only galaxies whose halo has
+  had at least this many particles at some snapshot of its history (the new
+  `PeakLen`, so stripped satellites stay). Output only; a `mergeIntoID`
+  naming a galaxy left out is -1. mini-Millennium: 100 particles keeps 21%
+  of the rows and the stellar mass function above ~10^9.5 Msun.
+- New spectra controls for `MentariOutput 2`: `MentariSpectra` (1: the dusty
+  `Spectrum` alone), `MentariSpectraMinLogMass` (spectra only for galaxies
+  with at least 10^x Msun of stars, `NaN` rows below; magnitudes kept for
+  all) and `MentariSpectraWaveMin`/`MentariSpectraWaveMax` (a rest-frame
+  window, A). All 0 by default: the SED files are unchanged. mini-Millennium
+  file 0 with `MentariSpectra 1`, 10^9.5 Msun and 900-30000 A: SED file
+  1.36 GB -> 39 MB, the kept values identical.
+- Fixes from a code review:
+  - DarkSAGEMode annuli: no annulus holds more metals than its gas, nor
+    (`DustySAGEMode 1`) more dust than its metals. The syncs to the bulk
+    totals rescaled every annulus by one factor, after the yields landed
+    where star formation had just taken the gas (mini-Millennium file 0,
+    `DarkSAGEMode 2` + `DustySAGEMode 1`: annuli with Z > 1 2 -> 0, with dust >
+    metals 76 -> 0, D/Z up to 179 before).
+  - `mergeIntoID` named the next galaxy when an orphan came before its host
+    in the working array (1 of 45,654 mini-Millennium mergers, at a
+    snapshot not written by default).
+  - GADGET-4 trees: two forests of a file could share a tree number, and so
+    `GalaxyIndex`, when one ran into the next file; `frac_volume_processed`
+    was too low for small trees (0.5 for one file of 2 forests).
+  - A task left with no forests by the weighted distribution now stops with
+    a clear error instead of failing in `malloc`.
+  - With every history and annulus array off, the end of the first forest
+    could free an unset pointer (`run_params` from reused memory).
+  - `CoolingRate` starts at 0 for galaxies born at the first snapshot.
+  - `KarpovModeOn`: the parameter comment and docs had 0 and 1 the wrong way
+    round (0 is off; 1 is the Karpov et al. 2020 feedback, whose Eq. 5 form is
+    still a placeholder).
+  - `--check` refuses a `MentariSpectraWaveMin`/`Max` window with no
+    wavelength in it; `plotting/spectra.py` reads `MentariSpectra 1` files
+    and builds the spectra below `MentariSpectraMinLogMass`.
+- Tests: new `tests/test_min_resolved.sh`; four spectra-control tests in
+  `tests/test_mentari_sed.py`; `tests/test_output_fields.sh`
+  covers the annulus and dust fields and sets `MentariICSOn 0`;
+  `tests/test_compression.sh` allows the SED file's `Compressed` flag to
+  differ between its two runs.
 - LHalo binary trees (`lhalo_binary`, `mimic_lhalo_binary`) with more than a
   million forests in a file stopped at the first galaxy written: the fixed
   `GalaxyIndex` file factor (1e15) had no room for 1e9 IDs per forest. The

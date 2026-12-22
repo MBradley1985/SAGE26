@@ -46,7 +46,7 @@ static const double GD14_S_PARAM_UMW1 = 0.101;
 
 
 /* Stellar disk scale height from disk scale length (Blitz & Rosolowsky 2006 eq. 9). */
-static float calculate_stellar_scale_height_BR06(float disk_scale_length_pc)
+float calculate_stellar_scale_height_BR06(float disk_scale_length_pc)
 {
     // BR06 equation (9): log h* = -0.23 - 0.8 log R*
     // where h* and R* are measured in parsecs
@@ -63,10 +63,10 @@ static float calculate_stellar_scale_height_BR06(float disk_scale_length_pc)
 /*
  * Core of the BR06 molecular fraction with the stellar scale height already
  * computed. The scale height depends only on the disk scale length, so the
- * radial-integration loop hoists it out and calls this variant per bin;
+ * radial-integration and DarkSAGEMode annulus loops hoist it out and call this variant per bin;
  * results are bit-identical to computing it in place.
  */
-static float calculate_molecular_fraction_BR06_from_hstar(float gas_surface_density_msun_pc2, float stellar_surface_density_msun_pc2,
+float calculate_molecular_fraction_BR06_from_hstar(float gas_surface_density_msun_pc2, float stellar_surface_density_msun_pc2,
                                                           float h_star_pc)
 {
     float pressure = 0.0;

@@ -25,6 +25,7 @@
  * SAGE26 -- released under MIT (see LICENSE).
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -234,6 +235,11 @@ static void check_variant(const char *fname, const int wide)
     if(status == EXIT_SUCCESS) {
         ASSERT_TRUE(forests_info.totnforests == NFORESTS, "totnforests == 2");
         ASSERT_TRUE(forests_info.totnhalos == NHALOS_TOTAL, "totnhalos == 5");
+        /* GalaxyIndex is built from (FileNr, original_treenr): each forest its own place in its file */
+        ASSERT_TRUE(forests_info.original_treenr[0] == 0 && forests_info.original_treenr[1] == 1,
+                    "original_treenr is each forest's place in its file (0, 1)");
+        ASSERT_TRUE(fabs(forests_info.frac_volume_processed - 1.0) < 1e-12,
+                    "one task reading the only file processes the whole volume");
 
         int g = 0;
         int all_links = 1, all_len = 1, all_snap = 1, all_subnr = 1, all_id = 1;

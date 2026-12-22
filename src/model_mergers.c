@@ -1032,7 +1032,7 @@ void collisional_starburst_recipe(const double mass_ratio, const int merger_cent
         add_metals_to_hot_reservoir(&galaxies[centralgal], run_params, all_metals);
     }
 
-    if(run_params->DarkSAGEMode >= 1) darksage_sync_disc_metals(merger_centralgal, galaxies);
+    if(run_params->DarkSAGEMode >= 1) darksage_sync_disc_metals(merger_centralgal, galaxies, run_params);
 }
 
 // ============================================================================

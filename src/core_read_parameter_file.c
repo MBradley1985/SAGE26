@@ -15,6 +15,7 @@
 #include <string.h>
 #include <math.h>
 #include <ctype.h> /* for isblank()*/
+#include <limits.h> /* INT_MAX */
 
 #include "core_allvars.h"
 #include "core_mymalloc.h"
@@ -110,8 +111,13 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->SaveFullMH                 = 0;
     run_params->SaveFullICS                = 0;
     run_params->CompressOutputOn           = 0;
+    run_params->MinResolvedParticles       = 0;
     run_params->MentariSEDOn               = 0;
     run_params->MentariOutput              = 0;
+    run_params->MentariSpectra             = 0;
+    run_params->MentariSpectraMinLogMass   = 0.0; /* 0: spectra for every galaxy */
+    run_params->MentariSpectraWaveMin      = 0.0; /* 0: no limit */
+    run_params->MentariSpectraWaveMax      = 0.0;
     run_params->MentariBands[0]            = '\0'; /* empty: the default bands of sed/mentari_sed.py */
     run_params->OutputFields[0]            = '\0'; /* empty: every galaxy field */
     run_params->MentariICSOn               = 0;
@@ -140,7 +146,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->ThresholdSatDisruption     = 1.0;
     run_params->MergerTimeFactor           = 2.0;  /* as input/millennium.par (published value 2.0) */
     run_params->Exponent_Forest_Dist_Scheme = 0.7;
-    run_params->KarpovModeOn               = 0; /* 0: full Karpov+2023 recipe, 1: low-metallicity floor (Z/Z_sun = 0.01) for reheated and ejected gas */
+    run_params->KarpovModeOn               = 0; /* 0: off; 1: Karpov et al. (2020) SN feedback (SupernovaRecipeOn 1), see sn_ejected_mass() */
 
     // DarkSAGEMode: 0 = standard SAGE26; 1, 2 = SAGE26 with radially resolved discs (1: bulk recipes shared over the annuli; 2: recipes per annulus)
     run_params->DarkSAGEMode               = 0; /* default: standard SAGE behavior */
@@ -206,8 +212,13 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("SaveFullMH",            &(run_params->SaveFullMH),           INT, 0);
     REG("SaveFullICS",           &(run_params->SaveFullICS),          INT, 0);
     REG("CompressOutputOn",      &(run_params->CompressOutputOn),     INT, 0);
+    REG("MinResolvedParticles",  &(run_params->MinResolvedParticles), INT, 0);
     REG("MentariSEDOn",          &(run_params->MentariSEDOn),         INT, 0);
     REG("MentariOutput",         &(run_params->MentariOutput),        INT, 0);
+    REG("MentariSpectra",        &(run_params->MentariSpectra),       INT, 0);
+    REG("MentariSpectraMinLogMass", &(run_params->MentariSpectraMinLogMass), DOUBLE, 0);
+    REG("MentariSpectraWaveMin", &(run_params->MentariSpectraWaveMin), DOUBLE, 0);
+    REG("MentariSpectraWaveMax", &(run_params->MentariSpectraWaveMax), DOUBLE, 0);
     REG("MentariBands",          run_params->MentariBands,            STRING, 0);
     REG("OutputFields",          run_params->OutputFields,            STRING, 0);
     REG("MentariICSOn",          &(run_params->MentariICSOn),         INT, 0);
@@ -578,8 +589,10 @@ int read_parameter_file(const char *fname, struct params *run_params)
             {"SaveFullMH",             run_params->SaveFullMH,             0, 1},
             {"SaveFullICS",            run_params->SaveFullICS,            0, 1},
             {"CompressOutputOn",       run_params->CompressOutputOn,       0, 1},
+            {"MinResolvedParticles",   run_params->MinResolvedParticles,   0, INT_MAX},
             {"MentariSEDOn",           run_params->MentariSEDOn,           0, 2},
             {"MentariOutput",          run_params->MentariOutput,          0, 2},
+            {"MentariSpectra",         run_params->MentariSpectra,         0, 1},
             {"MentariICSOn",           run_params->MentariICSOn,           0, 1},
             {"RamPressureStrippingOn", run_params->RamPressureStrippingOn, 0, 1},
             {"UseM200c",               run_params->UseM200c,               0, 1},
@@ -600,6 +613,18 @@ int read_parameter_file(const char *fname, struct params *run_params)
                 ABORT(EXIT_FAILURE);
             }
         }
+    }
+
+    /* The spectra controls of MentariOutput 2: 0 is off for each; a window must have width. */
+    if(run_params->MentariSpectraMinLogMass < 0.0 || run_params->MentariSpectraWaveMin < 0.0
+       || run_params->MentariSpectraWaveMax < 0.0
+       || (run_params->MentariSpectraWaveMax > 0.0
+           && run_params->MentariSpectraWaveMax <= run_params->MentariSpectraWaveMin)) {
+        fprintf(stderr, "Error: MentariSpectraMinLogMass = %g, MentariSpectraWaveMin = %g and MentariSpectraWaveMax = %g "
+                        "are not valid; each must be >= 0 (0 = off), and WaveMax > WaveMin when both are set.\n",
+                run_params->MentariSpectraMinLogMass, run_params->MentariSpectraWaveMin,
+                run_params->MentariSpectraWaveMax);
+        ABORT(EXIT_FAILURE);
     }
 
     /* A dust-to-metals ceiling is a fraction of the metals. */

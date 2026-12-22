@@ -492,6 +492,88 @@ def test_level_2_spectra_let_the_dust_be_redone(tmp_path):
         assert np.all(young[:, w > ms.tables().wave[-1]] == 0)
 
 
+def test_spectra_total_only_writes_spectrum_alone(tmp_path):
+    """spectra_set=1 (MentariSpectra 1): only the dusty Spectrum, the same values
+    as with all three; SpectrumYoung and SpectrumOld are not written."""
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    full = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "full.hdf5")
+    total = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "total.hdf5", spectra_set=1)
+    with h5py.File(full, "r") as a, h5py.File(total, "r") as b:
+        assert b["Header"].attrs["MentariSpectra"] == 1
+        for snap in ("Snap_63", "Snap_32"):
+            assert "SpectrumYoung" not in b[snap] and "SpectrumOld" not in b[snap]
+            np.testing.assert_array_equal(b[snap]["Spectrum"][:], a[snap]["Spectrum"][:])
+            np.testing.assert_array_equal(b[snap]["Mag_Sdss_r"][:], a[snap]["Mag_Sdss_r"][:])
+
+
+def test_spectra_mass_cut_leaves_nan_below_it(tmp_path):
+    """spectra_min_logmass (MentariSpectraMinLogMass): galaxies whose stellar mass
+    (the SFH bins, as StellarMass) is below 10^cut Msun get NaN spectra, the
+    others the same spectra as without the cut; the magnitudes are all kept.
+    The cut is set between the galaxies' masses so both sides are tested."""
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    with h5py.File(model, "r") as f:
+        mstar = f["Snap_32/StellarMass"][:] * 1e10 / H
+    cut = np.log10(np.median(mstar[mstar > 0]))
+    full = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "full.hdf5")
+    part = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "cut.hdf5", spectra_min_logmass=cut)
+    with h5py.File(full, "r") as a, h5py.File(part, "r") as b:
+        assert b["Header"].attrs["MentariSpectraMinLogMass"] == pytest.approx(cut)
+        below = ~(mstar >= 10**cut)
+        assert below.any() and (~below).any()
+        for k in ms.SPECTRA:
+            got, want = b["Snap_32"][k][:], a["Snap_32"][k][:]
+            assert np.all(np.isnan(got[below])), k
+            np.testing.assert_array_equal(got[~below], want[~below])
+        np.testing.assert_array_equal(b["Snap_32"]["Mag_Sdss_r"][:], a["Snap_32"]["Mag_Sdss_r"][:])
+
+
+def test_spectra_wavelength_window(tmp_path):
+    """wave_min, wave_max (MentariSpectraWaveMin/Max, rest-frame A): Wavelength
+    and the spectra keep only that window, with the values of the full grid
+    there; a window with no wavelength in it is refused."""
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    full = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "full.hdf5")
+    win = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "win.hdf5", wave_min=3000.0, wave_max=1e4)
+    with h5py.File(full, "r") as a, h5py.File(win, "r") as b:
+        w = a["Snap_32/Wavelength"][:]
+        keep = (w >= 3000.0) & (w <= 1e4)
+        np.testing.assert_array_equal(b["Snap_32/Wavelength"][:], w[keep])
+        for k in ms.SPECTRA:
+            np.testing.assert_array_equal(b["Snap_32"][k][:], a["Snap_32"][k][:][:, keep])
+    only_max = ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "max.hdf5", wave_max=5000.0)
+    with h5py.File(only_max, "r") as f:
+        assert f["Snap_32/Wavelength"][:].max() <= 5000.0 and f["Snap_32/Wavelength"][:].min() == w.min()
+    with pytest.raises(ValueError):
+        ms.process_file(model, level=2, bands=("Sdss_r",), out=tmp_path / "none.hdf5", wave_min=2e9)
+
+
+def test_check_refuses_an_empty_spectra_window(capsys):
+    """--check (run before the trees) refuses a window with no wavelength of the
+    spectra grid in it, so the run does not fail only at the end."""
+    assert ms.main(["--check", "--bands", "Sdss_r", "--spectra-wave-min", "3000", "--spectra-wave-max", "9000"]) == 0
+    assert ms.main(["--check", "--bands", "Sdss_r", "--spectra-wave-min", "5e8"]) == 1
+    assert "spectra" in capsys.readouterr().err
+
+
+def test_spectra_options_from_the_command_line(tmp_path):
+    """The options SAGE26 passes (--spectra-set, --spectra-min-logmass,
+    --spectra-wave-min, --spectra-wave-max) reach the file."""
+    model = tmp_path / "model_0.hdf5"
+    write_model(model)
+    assert ms.main([str(model), "--level", "2", "--bands", "Sdss_r", "--spectra-set", "1",
+                    "--spectra-min-logmass", "9.5", "--spectra-wave-min", "3000", "--spectra-wave-max", "9000"]) == 0
+    with h5py.File(ms.out_path(model), "r") as f:
+        hd = f["Header"].attrs
+        assert hd["MentariSpectra"] == 1 and hd["MentariSpectraMinLogMass"] == 9.5
+        assert hd["MentariSpectraWaveMin"] == 3000.0 and hd["MentariSpectraWaveMax"] == 9000.0
+        w = f["Snap_32/Wavelength"][:]
+        assert w.min() >= 3000.0 and w.max() <= 9000.0 and "SpectrumOld" not in f["Snap_32"]
+
+
 # -- What the terminal shows ---------------------------------------------------
 
 def test_progress_is_reported(tmp_path, capsys):

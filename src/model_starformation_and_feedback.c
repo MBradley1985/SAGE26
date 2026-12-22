@@ -1704,7 +1704,7 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
     }
 
     if(mirror) {
-        darksage_sync_disc_metals(p, galaxies);
+        darksage_sync_disc_metals(p, galaxies, run_params);
         darksage_set_phases(p, sf_prescription_tracks_h2(run_params->SFprescription) ? h2_shape : NULL, galaxies, run_params);
     }
 }
@@ -2031,7 +2031,7 @@ void starformation_ffb(const int p, const int centralgal, const double dt, const
     }
 
     if(run_params->DarkSAGEMode >= 1) {
-        darksage_sync_disc_metals(p, galaxies);
+        darksage_sync_disc_metals(p, galaxies, run_params);
         darksage_set_phases(p, NULL, galaxies, run_params);
     }
 
