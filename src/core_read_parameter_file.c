@@ -146,7 +146,7 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->ThresholdSatDisruption     = 1.0;
     run_params->MergerTimeFactor           = 2.0;  /* as input/millennium.par (published value 2.0) */
     run_params->Exponent_Forest_Dist_Scheme = 0.7;
-    run_params->KarpovModeOn               = 0; /* 0: full Karpov+2023 recipe, 1: low-metallicity floor (Z/Z_sun = 0.01) for reheated and ejected gas */
+    run_params->KarpovModeOn               = 0; /* 0: off; 1: Karpov et al. (2020) SN feedback (SupernovaRecipeOn 1), see sn_ejected_mass() */
 
     // DarkSAGEMode: 0 = standard SAGE26; 1, 2 = SAGE26 with radially resolved discs (1: bulk recipes shared over the annuli; 2: recipes per annulus)
     run_params->DarkSAGEMode               = 0; /* default: standard SAGE behavior */
