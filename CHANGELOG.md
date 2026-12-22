@@ -47,6 +47,21 @@ forests (last entry).
   window, A). All 0 by default: the SED files are unchanged. mini-Millennium
   file 0 with `MentariSpectra 1`, 10^9.5 Msun and 900-30000 A: SED file
   1.36 GB -> 39 MB, the kept values identical.
+- Fixes from a code review:
+  - `mergeIntoID` named the next galaxy when an orphan came before its host
+    in the working array (1 of 45,654 mini-Millennium mergers, at a
+    snapshot not written by default).
+  - GADGET-4 trees: two forests of a file could share a tree number, and so
+    `GalaxyIndex`, when one ran into the next file; `frac_volume_processed`
+    was too low for small trees (0.5 for one file of 2 forests).
+  - A task left with no forests by the weighted distribution now stops with
+    a clear error instead of failing in `malloc`.
+  - With every history and annulus array off, the end of the first forest
+    could free an unset pointer (`run_params` from reused memory).
+  - `CoolingRate` starts at 0 for galaxies born at the first snapshot.
+  - `--check` refuses a `MentariSpectraWaveMin`/`Max` window with no
+    wavelength in it; `plotting/spectra.py` reads `MentariSpectra 1` files
+    and builds the spectra below `MentariSpectraMinLogMass`.
 - Tests: new `tests/test_min_resolved.sh`; four spectra-control tests in
   `tests/test_mentari_sed.py`; `tests/test_output_fields.sh`
   covers the annulus and dust fields and sets `MentariICSOn 0`;
