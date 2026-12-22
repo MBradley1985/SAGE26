@@ -168,7 +168,7 @@ run_test_if_exists 19 "DustySAGEMode Dust" "./test_build/test_dust" \
     "Testing dust bookkeeping and conservation..." 17
 
 run_test_if_exists 20 "Mimic L-Halo Reader" "./test_build/test_mimic_lhalo_reader" \
-    "Testing the 88-byte record conversion and malformed-file rejection..." 97
+    "Testing the 88-byte record conversion, malformed-file rejection and the GalaxyIndex file factor..." 103
 
 run_test_if_exists 21 "Galaxy Storage" "./test_build/test_galaxy_storage" \
     "Testing the history and annulus block: size, copies and growth..." 16

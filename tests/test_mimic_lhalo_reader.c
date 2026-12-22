@@ -10,7 +10,8 @@
  * fields the format lacks), cleanup, and rejection of files whose size does
  * not match header + 88-byte records (too short, too long, or written with
  * the 104-byte SAGE record) or whose per-forest counts do not sum to the
- * header total. The binary is built with MIMIC_LHALO_RECORDS_PER_READ=2 so
+ * header total, and the GalaxyIndex file factor for files with many forests
+ * (lhalo_binary_file_mulfac, shared with lhalo_binary). The binary is built with MIMIC_LHALO_RECORDS_PER_READ=2 so
  * the 5-halo forest is read in three chunks, exercising the chunked read path.
  *
  * The test writes its own tree files into a private temporary directory,
@@ -33,6 +34,7 @@
 #include "../src/core_allvars.h"
 #include "../src/core_mymalloc.h"
 #include "../src/io/read_tree_mimic_lhalo_binary.h"
+#include "../src/io/read_tree_lhalo_binary.h"
 #include "test_framework.h"
 
 /* The chunked read path is only exercised when the reader is compiled with a
@@ -378,6 +380,36 @@ static void test_wrong_file_size_rejected(void)
 /* ========================================================================
    main
    ======================================================================== */
+static void test_file_mulfac_follows_forests_per_file(void)
+{
+    /*
+     * Asserts: lhalo_binary_file_mulfac() keeps 1e15 while a file holds at most 1e6
+     *          forests, rises to the next power of ten above that, and returns -1 when
+     *          the last file's IDs would not fit in 64 bits.
+     * Setup: ForestNr_Mulfac 1e9 (the LHalo readers' value); Millennium-sized files
+     *        (8 files, 1e4 forests), Uchuu's (384 files, 8.4e6 forests), and too many.
+     * Why: Uchuu's 3.2e9 forests in 384 files put 8.4e6 forests in a file, so
+     *      forestnr * 1e9 passed the fixed 1e15 file factor and the run stopped in
+     *      generate_galaxy_indices().  Millennium's IDs must not change.
+     */
+    BEGIN_TEST("GalaxyIndex file factor follows the forests per file");
+    const int64_t forest_mulfac = 1000000000LL;
+
+    ASSERT_TRUE(lhalo_binary_file_mulfac(10000, forest_mulfac, 8) == 1000000000000000LL,
+                "Millennium-sized files keep 1e15");
+    ASSERT_TRUE(lhalo_binary_file_mulfac(1000000, forest_mulfac, 8) == 1000000000000000LL,
+                "1e6 forests per file still fit 1e15");
+
+    const int64_t f = lhalo_binary_file_mulfac(8400000, forest_mulfac, 384);
+    ASSERT_TRUE(f == 10000000000000000LL, "Uchuu (8.4e6 forests per file, 384 files) gets 1e16");
+    ASSERT_TRUE(8399999 * forest_mulfac + (forest_mulfac - 1) < f,
+                "the last forest's last galaxy stays below the next file");
+    ASSERT_TRUE(f <= INT64_MAX / 384, "384 files of 1e16 fit in int64");
+
+    ASSERT_TRUE(lhalo_binary_file_mulfac(8400000, forest_mulfac, 1000) == -1,
+                "1000 files of 1e16 overflow int64: refused");
+}
+
 int main(void)
 {
     BEGIN_TEST_SUITE("MIMIC LHALO-BINARY TREE READER");
@@ -392,6 +424,7 @@ int main(void)
 
     test_valid_file_setup_and_load();
     test_wrong_file_size_rejected();
+    test_file_mulfac_follows_forests_per_file();
 
     rmdir(tmp_dir);
 

@@ -27,6 +27,8 @@ extern "C" {
                                                    const size_t record_size);
     extern int64_t load_forest_lht_binary(const int64_t forestnr, struct halo_data **halos, struct forest_info *forests_info);
     extern void cleanup_forests_io_lht_binary(struct forest_info *forests_info);
+    extern int64_t lhalo_binary_file_mulfac(const int64_t max_forests_per_file, const int64_t forest_mulfac,
+                                            const int nfiles);
 
 #ifdef __cplusplus
 }
