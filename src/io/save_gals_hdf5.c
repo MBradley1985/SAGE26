@@ -39,6 +39,36 @@
 
 #define NUM_GALS_PER_BUFFER 8192
 
+
+/* The optional fields, written only when their option is on (DARKSAGE_OUTPUT_FIELDS: DarkSAGEMode,
+ * DUSTY_OUTPUT_FIELDS: DustySAGEMode, DARK_DUSTY_OUTPUT_FIELDS: both, ICS_CHANNEL_OUTPUT_FIELDS:
+ * SaveFullICS): name, description, units, width (1: a 1-D dataset, else [rows, width]) and option */
+enum { OPT_DARK, OPT_DUSTY, OPT_BOTH, OPT_ICS };
+#define OPT_NAME(name, width, desc, unit) #name,
+#define OPT_DESC(name, width, desc, unit) desc,
+#define OPT_UNIT(name, width, desc, unit) unit,
+#define OPT_WIDTH(name, width, desc, unit) (width),
+#define OPT_IS_DARK(name, width, desc, unit) OPT_DARK,
+#define OPT_IS_DUSTY(name, width, desc, unit) OPT_DUSTY,
+#define OPT_IS_BOTH(name, width, desc, unit) OPT_BOTH,
+#define OPT_IS_ICS(name, width, desc, unit) OPT_ICS,
+#define OPT_TABLE(X) DARKSAGE_OUTPUT_FIELDS(X) DUSTY_OUTPUT_FIELDS(X) DARK_DUSTY_OUTPUT_FIELDS(X) ICS_CHANNEL_OUTPUT_FIELDS(X)
+static const char *OPT_NAMES[] = { OPT_TABLE(OPT_NAME) };
+static const char *OPT_DESCS[] = { OPT_TABLE(OPT_DESC) };
+static const char *OPT_UNITS[] = { OPT_TABLE(OPT_UNIT) };
+static const int OPT_WIDTHS[] = { OPT_TABLE(OPT_WIDTH) };
+static const int OPT_OPTION[] = { DARKSAGE_OUTPUT_FIELDS(OPT_IS_DARK) DUSTY_OUTPUT_FIELDS(OPT_IS_DUSTY)
+                                  DARK_DUSTY_OUTPUT_FIELDS(OPT_IS_BOTH) ICS_CHANNEL_OUTPUT_FIELDS(OPT_IS_ICS) };
+#undef OPT_NAME
+#undef OPT_DESC
+#undef OPT_UNIT
+#undef OPT_WIDTH
+#undef OPT_IS_DARK
+#undef OPT_IS_DUSTY
+#undef OPT_IS_BOTH
+#undef OPT_IS_ICS
+#define NUM_OPTIONAL_FIELDS ((int) (sizeof(OPT_WIDTHS) / sizeof(OPT_WIDTHS[0])))
+
 // Local Proto-Types //
 static int32_t generate_field_metadata(char (*field_names)[MAX_STRING_LEN], char (*field_descriptions)[MAX_STRING_LEN],
                                        char (*field_units)[MAX_STRING_LEN], hsize_t *field_dtypes);
@@ -1460,23 +1490,26 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
 #undef EXTEND_AND_WRITE_GALAXY_DATASET
 
 /*
- * create_darksage_datasets -- create the empty, extensible DarkSAGEMode, DustySAGEMode and
- * SaveFullICS datasets (DARKSAGE_OUTPUT_FIELDS, DUSTY_OUTPUT_FIELDS, DARK_DUSTY_OUTPUT_FIELDS,
- * ICS_CHANNEL_OUTPUT_FIELDS) of the options that are on, in one snapshot group: 1-D for width 1,
- * else [0, width].
- */
-/*
  * set_output_filters -- with CompressOutputOn = 1, add shuffle + gzip to a chunked
  * dataset-creation property list.  Shuffle groups the bytes of each value, so the
  * mostly-empty history bins compress well; gzip level 4 is as fast as level 1 here
  * and close to level 6 in size.  Lossless: the stored values are unchanged.
  */
+static herr_t set_output_filters(hid_t prop, const struct params *run_params)
+{
+    if(!run_params->CompressOutputOn) return 0;
+    herr_t status = H5Pset_shuffle(prop);
+    if(status < 0) return status;
+    return H5Pset_deflate(prop, OUTPUT_GZIP_LEVEL);
+}
+
 /*
  * select_output_fields -- set field_on[] from OutputFields.
  *
  * Empty OutputFields writes every galaxy field.  Otherwise only the listed
  * ones (comma-separated), plus GalaxyIndex, which every row needs, and, with
  * MentariSEDOn, ColdGas and DiskRadius, which the SED post-processing reads.
+ * A name may also be one of the optional fields (optional_field_on()).
  * Returns EXIT_SUCCESS, or INVALID_OPTION_IN_PARAMS for an empty or unknown name.
  */
 static int32_t select_output_fields(char (*field_names)[MAX_STRING_LEN], int32_t *field_on,
@@ -1499,6 +1532,10 @@ static int32_t select_output_fields(char (*field_names)[MAX_STRING_LEN], int32_t
                 field_on[i] = 1;
                 found = 1;
             }
+        }
+        /* the optional fields are names too; optional_field_on() reads the list for them */
+        for(int32_t k = 0; k < NUM_OPTIONAL_FIELDS && len > 0; k++) {
+            if(strlen(OPT_NAMES[k]) == len && strncmp(OPT_NAMES[k], start, len) == 0) found = 1;
         }
         if(!found) {
             fprintf(stderr, "Error: OutputFields = '%s': '%.*s' is not a galaxy field. The fields are the dataset "
@@ -1541,92 +1578,64 @@ static void history_files(const struct params *run_params, int track[8], int to_
 }
 
 
-static herr_t set_output_filters(hid_t prop, const struct params *run_params)
+
+/*
+ * optional_field_on -- whether optional field k is written: its option is on, and OutputFields is
+ * empty or lists it.  With MentariSEDOn, ColdDust is kept as ColdGas and DiskRadius are
+ * (select_output_fields()): the SED post-processing reads it when the file has it.
+ */
+static int optional_field_on(const int k, const struct params *run_params)
 {
-    if(!run_params->CompressOutputOn) return 0;
-    herr_t status = H5Pset_shuffle(prop);
-    if(status < 0) return status;
-    return H5Pset_deflate(prop, OUTPUT_GZIP_LEVEL);
+    const int dark = (run_params->DarkSAGEMode >= 1), dusty = (run_params->DustySAGEMode >= 1);
+    const int option[4] = {dark, dusty, dark && dusty, run_params->WriteFullICS == 1};
+    if(!option[OPT_OPTION[k]]) return 0;
+
+    const char *list = run_params->OutputFields;
+    if(list[0] == '\0') return 1;
+    if(run_params->MentariSEDOn && strcmp(OPT_NAMES[k], "ColdDust") == 0) return 1;
+    const size_t n = strlen(OPT_NAMES[k]);
+    for(const char *start = list; ; ) {
+        const size_t len = strcspn(start, ",");
+        if(len == n && strncmp(start, OPT_NAMES[k], n) == 0) return 1;
+        if(start[len] == '\0') return 0;
+        start += len + 1;
+    }
 }
 
+/*
+ * create_darksage_datasets -- create the empty, extensible optional datasets that are written
+ * (optional_field_on()) in one snapshot group: 1-D for width 1, else [0, width].
+ */
 static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, const struct params *run_params)
 {
-    const char *names[] = {
-#define DS_NAME(name, width, desc, unit) #name,
-        DARKSAGE_OUTPUT_FIELDS(DS_NAME)
-        DUSTY_OUTPUT_FIELDS(DS_NAME)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_NAME)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_NAME)
-#undef DS_NAME
-    };
-    const char *descs[] = {
-#define DS_DESC(name, width, desc, unit) desc,
-        DARKSAGE_OUTPUT_FIELDS(DS_DESC)
-        DUSTY_OUTPUT_FIELDS(DS_DESC)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_DESC)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_DESC)
-#undef DS_DESC
-    };
-    const char *units[] = {
-#define DS_UNIT(name, width, desc, unit) unit,
-        DARKSAGE_OUTPUT_FIELDS(DS_UNIT)
-        DUSTY_OUTPUT_FIELDS(DS_UNIT)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_UNIT)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_UNIT)
-#undef DS_UNIT
-    };
-    const int widths[] = {
-#define DS_WIDTH(name, width, desc, unit) (width),
-        DARKSAGE_OUTPUT_FIELDS(DS_WIDTH)
-        DUSTY_OUTPUT_FIELDS(DS_WIDTH)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_WIDTH)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_WIDTH)
-#undef DS_WIDTH
-    };
-    /* which mode each field belongs to: written only if that mode is on */
-    const int on[] = {
-#define DS_ON_DARK(name, width, desc, unit) (run_params->DarkSAGEMode >= 1),
-#define DS_ON_DUSTY(name, width, desc, unit) (run_params->DustySAGEMode >= 1),
-#define DS_ON_BOTH(name, width, desc, unit) (run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode >= 1),
-#define DS_ON_ICS(name, width, desc, unit) (run_params->WriteFullICS == 1),
-        DARKSAGE_OUTPUT_FIELDS(DS_ON_DARK)
-        DUSTY_OUTPUT_FIELDS(DS_ON_DUSTY)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_ON_BOTH)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_ON_ICS)
-#undef DS_ON_DARK
-#undef DS_ON_DUSTY
-#undef DS_ON_BOTH
-#undef DS_ON_ICS
-    };
-
-    for(size_t k = 0; k < sizeof(widths) / sizeof(widths[0]); k++) {
-        if(!on[k]) continue;
+    for(int k = 0; k < NUM_OPTIONAL_FIELDS; k++) {
+        if(!optional_field_on(k, run_params)) continue;
         char full_name[2*MAX_STRING_LEN];
-        snprintf(full_name, 2*MAX_STRING_LEN - 1, "Snap_%d/%s", run_params->ListOutputSnaps[snap_idx], names[k]);
+        snprintf(full_name, 2*MAX_STRING_LEN - 1, "Snap_%d/%s", run_params->ListOutputSnaps[snap_idx], OPT_NAMES[k]);
 
-        const int rank = (widths[k] > 1) ? 2 : 1;
-        hsize_t dims[2] = {0, (hsize_t) widths[k]};
-        hsize_t maxdims[2] = {H5S_UNLIMITED, (hsize_t) widths[k]};
-        hsize_t chunk[2] = {NUM_GALS_PER_BUFFER, (hsize_t) widths[k]};
+        const int rank = (OPT_WIDTHS[k] > 1) ? 2 : 1;
+        hsize_t dims[2] = {0, (hsize_t) OPT_WIDTHS[k]};
+        hsize_t maxdims[2] = {H5S_UNLIMITED, (hsize_t) OPT_WIDTHS[k]};
+        hsize_t chunk[2] = {NUM_GALS_PER_BUFFER, (hsize_t) OPT_WIDTHS[k]};
 
         hid_t prop = H5Pcreate(H5P_DATASET_CREATE);
-        CHECK_STATUS_AND_RETURN_ON_FAIL(prop, (int32_t) prop, "Could not create the property list for %s", names[k]);
+        CHECK_STATUS_AND_RETURN_ON_FAIL(prop, (int32_t) prop, "Could not create the property list for %s", OPT_NAMES[k]);
         herr_t status = H5Pset_chunk(prop, rank, chunk);
-        CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not set chunking for %s", names[k]);
+        CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not set chunking for %s", OPT_NAMES[k]);
         status = set_output_filters(prop, run_params);
-        CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not set the compression filters for %s", names[k]);
+        CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not set the compression filters for %s", OPT_NAMES[k]);
         hid_t space = H5Screate_simple(rank, dims, maxdims);
-        CHECK_STATUS_AND_RETURN_ON_FAIL(space, (int32_t) space, "Could not create the dataspace for %s", names[k]);
+        CHECK_STATUS_AND_RETURN_ON_FAIL(space, (int32_t) space, "Could not create the dataspace for %s", OPT_NAMES[k]);
         hid_t dset = H5Dcreate2(file_id, full_name, H5T_NATIVE_FLOAT, space, H5P_DEFAULT, prop, H5P_DEFAULT);
         CHECK_STATUS_AND_RETURN_ON_FAIL(dset, (int32_t) dset, "Could not create the dataset %s", full_name);
 
         // Attribute strings are staged in zeroed MAX_STRING_LEN buffers (H5Awrite reads that many bytes)
         char attr_buf[MAX_STRING_LEN];
         memset(attr_buf, 0, sizeof(attr_buf));
-        snprintf(attr_buf, sizeof(attr_buf), "%s", descs[k]);
+        snprintf(attr_buf, sizeof(attr_buf), "%s", OPT_DESCS[k]);
         CREATE_STRING_ATTRIBUTE(dset, "Description", attr_buf, MAX_STRING_LEN);
         memset(attr_buf, 0, sizeof(attr_buf));
-        snprintf(attr_buf, sizeof(attr_buf), "%s", units[k]);
+        snprintf(attr_buf, sizeof(attr_buf), "%s", OPT_UNITS[k]);
         CREATE_STRING_ATTRIBUTE(dset, "Units", attr_buf, MAX_STRING_LEN);
 
         H5Dclose(dset);
@@ -1638,58 +1647,24 @@ static int32_t create_darksage_datasets(hid_t file_id, const int32_t snap_idx, c
 }
 
 /*
- * write_darksage_datasets -- extend each optional dataset (DarkSAGEMode, DustySAGEMode,
- * SaveFullICS) by num_to_write rows and write the buffered galaxies for one snapshot.
+ * write_darksage_datasets -- extend each optional dataset that is written (optional_field_on())
+ * by num_to_write rows and write the buffered galaxies for one snapshot.
  */
 static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num_to_write,
                                        struct save_info *save_info, const struct params *run_params)
 {
-    const char *names[] = {
-#define DS_NAME(name, width, desc, unit) #name,
-        DARKSAGE_OUTPUT_FIELDS(DS_NAME)
-        DUSTY_OUTPUT_FIELDS(DS_NAME)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_NAME)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_NAME)
-#undef DS_NAME
-    };
-    const int widths[] = {
-#define DS_WIDTH(name, width, desc, unit) (width),
-        DARKSAGE_OUTPUT_FIELDS(DS_WIDTH)
-        DUSTY_OUTPUT_FIELDS(DS_WIDTH)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_WIDTH)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_WIDTH)
-#undef DS_WIDTH
-    };
-    /* which mode each field belongs to: written only if that mode is on */
-    const int on[] = {
-#define DS_ON_DARK(name, width, desc, unit) (run_params->DarkSAGEMode >= 1),
-#define DS_ON_DUSTY(name, width, desc, unit) (run_params->DustySAGEMode >= 1),
-#define DS_ON_BOTH(name, width, desc, unit) (run_params->DarkSAGEMode >= 1 && run_params->DustySAGEMode >= 1),
-#define DS_ON_ICS(name, width, desc, unit) (run_params->WriteFullICS == 1),
-        DARKSAGE_OUTPUT_FIELDS(DS_ON_DARK)
-        DUSTY_OUTPUT_FIELDS(DS_ON_DUSTY)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_ON_BOTH)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_ON_ICS)
-#undef DS_ON_DARK
-#undef DS_ON_DUSTY
-#undef DS_ON_BOTH
-#undef DS_ON_ICS
-    };
     float *buffers[] = {
 #define DS_BUF(name, width, desc, unit) save_info->buffer_output_gals[snap_idx].ds_##name,
-        DARKSAGE_OUTPUT_FIELDS(DS_BUF)
-        DUSTY_OUTPUT_FIELDS(DS_BUF)
-        DARK_DUSTY_OUTPUT_FIELDS(DS_BUF)
-        ICS_CHANNEL_OUTPUT_FIELDS(DS_BUF)
+        OPT_TABLE(DS_BUF)
 #undef DS_BUF
     };
 
-    for(size_t k = 0; k < sizeof(widths) / sizeof(widths[0]); k++) {
-        if(!on[k]) continue;
+    for(int k = 0; k < NUM_OPTIONAL_FIELDS; k++) {
+        if(!optional_field_on(k, run_params)) continue;
         char full_name[2*MAX_STRING_LEN];
-        snprintf(full_name, 2*MAX_STRING_LEN - 1, "Snap_%d/%s", run_params->ListOutputSnaps[snap_idx], names[k]);
+        snprintf(full_name, 2*MAX_STRING_LEN - 1, "Snap_%d/%s", run_params->ListOutputSnaps[snap_idx], OPT_NAMES[k]);
 
-        const int rank = (widths[k] > 1) ? 2 : 1;
+        const int rank = (OPT_WIDTHS[k] > 1) ? 2 : 1;
         hid_t dset = H5Dopen2(save_info->file_id, full_name, H5P_DEFAULT);
         CHECK_STATUS_AND_RETURN_ON_FAIL(dset, (int32_t) dset, "Could not open the dataset %s", full_name);
 
@@ -1698,13 +1673,13 @@ static int32_t write_darksage_datasets(const int32_t snap_idx, const int32_t num
         H5Sget_simple_extent_dims(space, cur, NULL);
         H5Sclose(space);
 
-        hsize_t new_dims[2] = {cur[0] + num_to_write, (hsize_t) widths[k]};
+        hsize_t new_dims[2] = {cur[0] + num_to_write, (hsize_t) OPT_WIDTHS[k]};
         herr_t status = H5Dset_extent(dset, new_dims);
         CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not extend the dataset %s", full_name);
 
         hid_t filespace = H5Dget_space(dset);
         hsize_t offset[2] = {cur[0], 0};
-        hsize_t count[2] = {(hsize_t) num_to_write, (hsize_t) widths[k]};
+        hsize_t count[2] = {(hsize_t) num_to_write, (hsize_t) OPT_WIDTHS[k]};
         status = H5Sselect_hyperslab(filespace, H5S_SELECT_SET, offset, NULL, count, NULL);
         CHECK_STATUS_AND_RETURN_ON_FAIL(status, (int32_t) status, "Could not select the hyperslab for %s", full_name);
         hid_t memspace = H5Screate_simple(rank, count, NULL);

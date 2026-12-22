@@ -71,9 +71,11 @@ So choose what to write:
   use `CompressOutputOn 1` for large runs.
 - Write only the galaxy fields you need with `OutputFields` (for example
   `OutputFields StellarMass,Mvir,Type,SfrDisk,SfrBulge`). `GalaxyIndex` is
-  always written, and with `MentariSEDOn` so are `ColdGas` and `DiskRadius`.
-  The galaxy properties are only ~0.25 kB of a compressed row, so this saves
-  most on runs without histories, annuli or SEDs. The `allresults` scripts
+  always written, and with `MentariSEDOn` so are `ColdGas`, `DiskRadius` and
+  `ColdDust`. The list covers the annulus (`DarkSAGEMode`, ~1 kB of a
+  compressed row), dust and ICS-channel fields too; the histories keep their
+  own switches. The galaxy properties are only ~0.15-0.25 kB of a compressed
+  row, so this saves most on runs without histories or SEDs. The `allresults` scripts
   read such output: plots that need a field it lacks are left empty or skipped,
   and the missing fields are listed at the end.
 - Keep `MentariOutput 2` for small volumes or a few snapshots. Spectra can be
@@ -683,7 +685,7 @@ array-of-structs.
 | `FileNameGalaxies` | Filename stem; final names are `<stem>_<filenr>` (binary) or `<stem>_<filenr>.hdf5` (HDF5), plus `<stem>.hdf5` master. |
 | `NumOutputs` | Number of snapshots to write, followed by a `->` line listing them in the parameter file. `-1` writes every snapshot. Each selected snap becomes either its own binary file or a `Snap_<N>` HDF5 group. |
 | `CompressOutputOn` | gzip + shuffle compresses every `Snap_<N>` dataset (HDF5 only); values unchanged. |
-| `OutputFields` | Writes only the listed galaxy fields, plus `GalaxyIndex` (HDF5 only); empty writes them all. |
+| `OutputFields` | Writes only the listed galaxy fields (annulus, dust and ICS-channel fields included), plus `GalaxyIndex` (HDF5 only); empty writes them all. |
 | `SaveFullSFH` | Enables the per-snapshot `SFHMassDisk` / `SFHMassBulge` 2-D HDF5 datasets. |
 | `SaveFullICS` | Enables `ICS_disrupt`, `ICS_accrete`, `ICS_sum_mt` and the per-snapshot `SFHMassICSDisrupt` / `SFHMassICSAccrete` (and, with `SaveFullMH`, `MHMetalsICSDisrupt` / `MHMetalsICSAccrete`) HDF5 datasets. |
 | `ConcentrationOn` | Populates the `Concentration` field (otherwise 0). |

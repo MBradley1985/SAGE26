@@ -89,7 +89,7 @@ SaveFullSFH                 0   %0: switch off; 1: also save the stellar mass fo
 SaveFullMH                  0   %0: switch off; 1: also save stellar metal mass per SFH bin (needs SaveFullSFH = 1)
 SaveFullICS                 0   %0: switch off; 1: also save ICS_disrupt/ICS_accrete and their histories per SFH bin, and metals with SaveFullMH (needs SaveFullSFH = 1)
 CompressOutputOn            0   %0: switch off; 1: gzip + shuffle compress the HDF5 galaxy datasets (lossless, ~10x smaller with full histories)
-%OutputFields               StellarMass,Mvir,Type,SfrDisk,SfrBulge   %HDF5 only: write just these galaxy fields (comma-separated, no spaces) plus GalaxyIndex; left out = every field
+%OutputFields               StellarMass,Mvir,Type,SfrDisk,SfrBulge   %HDF5 only: write just these galaxy fields, annulus and dust fields included (comma-separated, no spaces) plus GalaxyIndex; left out = every field
 
 %------------------------------------------
 %----- SAGE model parameters --------------
