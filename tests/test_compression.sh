@@ -55,8 +55,9 @@ bad = []
 def attrs_equal(a, b):
     if sorted(a.keys()) != sorted(b.keys()):
         return False
-    # Header/Runtime/OutputDir names each run's own folder
-    return all(np.array_equal(np.asarray(a[k]), np.asarray(b[k])) for k in a.keys() if k != "OutputDir")
+    # Header/Runtime/OutputDir names each run's own folder, and the SED file's Header/Compressed
+    # records the setting under test (0 or 1)
+    return all(np.array_equal(np.asarray(a[k]), np.asarray(b[k])) for k in a.keys() if k not in ("OutputDir", "Compressed"))
 
 size_off = size_on = 0
 n_checked = 0
