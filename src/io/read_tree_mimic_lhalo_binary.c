@@ -144,7 +144,8 @@ static inline void convert_record(const struct mimic_lhalo_record *rec, struct h
  * the 88-byte record size. That pass reads every file's header, distributes
  * the forests over tasks, records each forest's file and byte offset, checks
  * that each opened file is exactly header plus one record per halo, and sets
- * the GalaxyIndex multipliers (FileNr_Mulfac 10^15, ForestNr_Mulfac 10^9).
+ * the GalaxyIndex multipliers (ForestNr_Mulfac 10^9; FileNr_Mulfac 10^15, or the
+ * next power of ten that holds the largest file's forests, lhalo_binary_file_mulfac()).
  *
  * Returns EXIT_SUCCESS or the shared setup's error code.
  */

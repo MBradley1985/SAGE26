@@ -118,6 +118,36 @@ int setup_forests_io_lht_binary(struct forest_info *forests_info,
     return setup_forests_io_lht_binary_recsize(forests_info, ThisTask, NTasks, run_params, sizeof(struct halo_data));
 }
 
+/* GalaxyIndex factors for the LHalo binary readers: galaxies per forest stay below
+ * LHALO_FOREST_MULFAC, and a file's forests below the file factor, which is at least
+ * LHALO_MIN_FILE_MULFAC (the value every earlier run used, so their IDs are unchanged). */
+static const int64_t LHALO_FOREST_MULFAC = 1000000000LL;
+static const int64_t LHALO_MIN_FILE_MULFAC = 1000000000000000LL;
+
+/*
+ * lhalo_binary_file_mulfac -- the FileNr_Mulfac that keeps every GalaxyIndex unique.
+ *
+ * The galaxies of forest f in a file take IDs f * forest_mulfac + GalaxyNr, so a
+ * file with n forests spans n * forest_mulfac IDs.  The factor is the smallest
+ * power of ten, at least LHALO_MIN_FILE_MULFAC, that is not below that span: 1e15
+ * up to 1e6 forests per file (Millennium, microUchuu), 1e16 for Uchuu's 8.4e6.
+ *
+ * Returns the factor, or -1 when nfiles files of it would not fit in int64.
+ */
+int64_t lhalo_binary_file_mulfac(const int64_t max_forests_per_file, const int64_t forest_mulfac, const int nfiles)
+{
+    if(max_forests_per_file > INT64_MAX / forest_mulfac) return -1;
+    const int64_t span = max_forests_per_file * forest_mulfac;
+
+    int64_t file_mulfac = LHALO_MIN_FILE_MULFAC;
+    while(file_mulfac < span) {
+        if(file_mulfac > INT64_MAX / 10) return -1;
+        file_mulfac *= 10;
+    }
+    if(nfiles > 0 && file_mulfac > INT64_MAX / nfiles) return -1;
+    return file_mulfac;
+}
+
 /*
  * setup_forests_io_lht_binary_recsize -- the setup pass for any lhalo-binary layout.
  *
@@ -383,15 +413,23 @@ int setup_forests_io_lht_binary_recsize(struct forest_info *forests_info,
     }
     forests_info->frac_volume_processed /= (double) run_params->NumSimulationTreeFiles;
 
+    /* Finally setup the multiplication factors necessary to generate
+       unique galaxy indices (across all files, all trees and all tasks) for this run*/
+    int64_t max_forests_per_file = 0;
+    for(int32_t filenr = firstfile; filenr <= lastfile; filenr++) {
+        if(totnforests_per_file[filenr] > max_forests_per_file) max_forests_per_file = totnforests_per_file[filenr];
+    }
+    run_params->ForestNr_Mulfac = LHALO_FOREST_MULFAC;
+    run_params->FileNr_Mulfac = lhalo_binary_file_mulfac(max_forests_per_file, LHALO_FOREST_MULFAC, lastfile + 1);
+
     free(num_forests_to_process_per_file);
     free(start_forestnum_to_process_per_file);
     free(totnforests_per_file);
     free(totnhalos_per_file);
 
-    /* Finally setup the multiplication factors necessary to generate
-       unique galaxy indices (across all files, all trees and all tasks) for this run*/
-    run_params->FileNr_Mulfac = 1000000000000000LL;
-    run_params->ForestNr_Mulfac = 1000000000LL;
+    XRETURN(run_params->FileNr_Mulfac > 0, EXIT_FAILURE,
+            "Error: %d tree files with up to %"PRId64" forests each give GalaxyIndex values beyond 64 bits "
+            "(ForestNr_Mulfac %"PRId64").\n", lastfile + 1, max_forests_per_file, LHALO_FOREST_MULFAC);
 
     return EXIT_SUCCESS;
 }

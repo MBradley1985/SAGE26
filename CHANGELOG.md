@@ -8,6 +8,16 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## Unreleased
+
+- LHalo binary trees (`lhalo_binary`, `mimic_lhalo_binary`) with more than a
+  million forests in a file stopped at the first galaxy written: the fixed
+  `GalaxyIndex` file factor (1e15) had no room for 1e9 IDs per forest. The
+  factor is now the next power of ten that holds the largest file's forests
+  (Uchuu, 8.4 million forests per file: 1e16), and the run stops at setup if
+  the IDs would not fit in 64 bits. Files of up to a million forests keep
+  1e15, so mini-Millennium output, `GalaxyIndex` included, is bit-identical.
+
 ## v1.2.0 -- 2026-12-22
 
 New SED post-processing (`MentariSEDOn`, `MentariICSOn`), output and memory
