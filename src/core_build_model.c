@@ -40,13 +40,25 @@
 #include "model_darksage_sf.h"
 #include "model_dust.h"
 #include "model_starformation_and_feedback.h"
-
 #include "model_cooling_heating.h"
+
+/*
+ * grown_size -- the next size of a galaxy array that is full: 10% more, and at
+ * least MIN_GALAXY_ARRAY more.  Growing in proportion keeps the number of
+ * reallocations (each re-points every record at its history/annulus slot)
+ * small even for a forest of 10^8 haloes.
+ */
+static int grown_size(const int current)
+{
+    const int step = current / 10;
+    return current + ((step > MIN_GALAXY_ARRAY) ? step : MIN_GALAXY_ARRAY);
+}
+
 
 
 static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *maxgals, struct halo_data *halos,
                            struct halo_aux_data *haloaux, struct GALAXY **ptr_to_galaxies, struct GALAXY **ptr_to_halogal, struct params *run_params);
-static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, int *galaxycounter, int *maxgals, struct halo_data *halos,
+static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, int *galaxycounter, struct halo_data *halos,
                                         struct halo_aux_data *haloaux, struct GALAXY **ptr_to_galaxies, struct GALAXY **ptr_to_halogal, struct params *run_params);
 
 /* Conversion from Mpc (code length unit) to km, used for dynamical time calculation. */
@@ -114,7 +126,7 @@ int construct_galaxies(const int halonr, int *numgals, int *galaxycounter, int *
       haloaux[fofhalo].HaloFlag = 2;
 
       while(fofhalo >= 0) {
-          ngal = join_galaxies_of_progenitors(fofhalo, ngal, galaxycounter, maxgals, halos, haloaux, ptr_to_galaxies, ptr_to_halogal, run_params);
+          ngal = join_galaxies_of_progenitors(fofhalo, ngal, galaxycounter, halos, haloaux, ptr_to_galaxies, ptr_to_halogal, run_params);
           if(ngal < 0) {
               return EXIT_FAILURE;
           }
@@ -143,7 +155,7 @@ int construct_galaxies(const int halonr, int *numgals, int *galaxycounter, int *
  * (reallocating via myrealloc) if the active count approaches maxgals.
  * Returns EXIT_SUCCESS or a negative SAGE error code.
  */
-static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, int *galaxycounter, int *maxgals, struct halo_data *halos,
+static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, int *galaxycounter, struct halo_data *halos,
                                  struct halo_aux_data *haloaux, struct GALAXY **ptr_to_galaxies, struct GALAXY **ptr_to_halogal, struct params *run_params)
 {
     int ngal, prog,  first_occupied, lenmax, lenoccmax;
@@ -184,26 +196,27 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
 
     while(prog >= 0) {
         for(int i = 0; i < haloaux[prog].NGalaxies; i++) {
-            if(ngal == (*maxgals - 1)) {
-                *maxgals += 10000;
-
-                *ptr_to_galaxies = myrealloc(*ptr_to_galaxies, *maxgals * sizeof(struct GALAXY));
-                *ptr_to_halogal  = myrealloc(*ptr_to_halogal, *maxgals * sizeof(struct GALAXY));
+            /* grow the working array (it starts small, see sage_per_forest()) */
+            if(ngal == (run_params->MaxWorkingGals - 1)) {
+                const int newmax = grown_size(run_params->MaxWorkingGals);
+                *ptr_to_galaxies = galaxy_array_resize(*ptr_to_galaxies, &run_params->GalStore,
+                                                       run_params->MaxWorkingGals, newmax, run_params);
+                run_params->MaxWorkingGals = newmax;
                 galaxies = *ptr_to_galaxies;
-                halogal = *ptr_to_halogal;
             }
 
-            XRETURN(ngal < *maxgals, -1,
+            XRETURN(ngal < run_params->MaxWorkingGals, -1,
                     "Error: ngal = %d exceeds the number of galaxies allocated = %d\n"
                     "This would result in invalid memory access...exiting\n",
-                    ngal, *maxgals);
+                    ngal, run_params->MaxWorkingGals);
 
             // This is the crucial line in which the properties of the progenitor galaxies
             // are copied over (as a whole) to the (temporary) galaxies galaxies[xxx] in the current snapshot
             // After updating their properties and evolving them
             // they are copied to the end of the list of permanent galaxies halogal[xxx]
 
-            galaxies[ngal] = halogal[haloaux[prog].FirstGalaxy + i];
+            galaxy_copy(&galaxies[ngal], galaxy_slot(run_params->GalStore, ngal, run_params),
+                        &halogal[haloaux[prog].FirstGalaxy + i], run_params);
             galaxies[ngal].HaloNr = halonr;
 
             galaxies[ngal].dT = -1.0;
@@ -365,6 +378,7 @@ static int join_galaxies_of_progenitors(const int halonr, const int ngalstart, i
 
     if(ngal == 0) {
         // We have no progenitors with galaxies. This means we create a new galaxy.
+        galaxy_attach_store(&galaxies[ngal], galaxy_slot(run_params->GalStore, ngal, run_params), run_params);
         init_galaxy(ngal, halonr, galaxycounter, halos, galaxies, run_params);
         ngal++;
     }
@@ -739,11 +753,9 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
         if(galaxies[p].mergeType == 0) {
             /* realloc if needed */
             if(*numgals == (*maxgals - 1)) {
-                *maxgals += 10000;
-
-                *ptr_to_galaxies = myrealloc(*ptr_to_galaxies, *maxgals * sizeof(struct GALAXY));
-                *ptr_to_halogal  = myrealloc(*ptr_to_halogal, *maxgals * sizeof(struct GALAXY));
-                galaxies = *ptr_to_galaxies;
+                const int newmax = grown_size(*maxgals);
+                *ptr_to_halogal = galaxy_array_resize(*ptr_to_halogal, &run_params->HaloGalStore, *maxgals, newmax, run_params);
+                *maxgals = newmax;
                 halogal = *ptr_to_halogal;
             }
 
@@ -753,7 +765,8 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
                     *numgals, *maxgals);
 
             galaxies[p].SnapNum = halos[currenthalo].SnapNum;
-            halogal[*numgals] = galaxies[p];
+            galaxy_copy(&halogal[*numgals], galaxy_slot(run_params->HaloGalStore, *numgals, run_params),
+                        &galaxies[p], run_params);
             (*numgals)++;
             haloaux[currenthalo].NGalaxies++;
         }

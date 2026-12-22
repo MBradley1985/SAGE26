@@ -24,6 +24,7 @@
 #include "../src/model_mergers.h"
 #include "../src/model_misc.h"
 #include "test_framework.h"
+#include "test_galaxy_store.h"
 
 // ============================================================================
 // TEST 1: Mass Ratio Calculation
@@ -115,6 +116,7 @@ void test_mass_conservation_merger() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(gal, 2, &run_params);
     
     // Central galaxy
     gal[0].StellarMass = 10.0;
@@ -177,6 +179,7 @@ void test_metal_history_transfer() {
 
     struct GALAXY gal[2];
     memset(gal, 0, 2 * sizeof(struct GALAXY));
+    give_storage(gal, 2, &run_params);
 
     gal[0].SFHMassDisk[5] = 4.0;
     gal[0].MHMetalsDisk[5] = 0.04;
@@ -242,6 +245,7 @@ void test_minor_merger_disk_survival() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(gal, 2, &run_params);
     
     // Disk-dominated central
     gal[0].StellarMass = 10.0;
@@ -302,6 +306,7 @@ void test_black_hole_merger_growth() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(gal, 1, &run_params);
     run_params.BlackHoleGrowthRate = 0.03;  // 3% accretion efficiency
     
     // Galaxy with cold gas, bulge, and black hole

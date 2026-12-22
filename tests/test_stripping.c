@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "test_framework.h"
+#include "test_galaxy_store.h"
 #include "../src/core_allvars.h"
 #include "../src/model_misc.h"
 #include "../src/model_infall.h"
@@ -31,6 +32,7 @@ void test_stripping_removes_gas_from_satellite() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -75,6 +77,7 @@ void test_stripping_conserves_mass() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -121,6 +124,7 @@ void test_regime_dependent_stripping() {
     {
         struct GALAXY galaxies[2];
         memset(galaxies, 0, sizeof(struct GALAXY) * 2);
+        give_storage(galaxies, 2, &run_params);
         
         galaxies[0].Regime = 0;
         galaxies[0].CGMgas = 5.0;
@@ -153,6 +157,7 @@ void test_regime_dependent_stripping() {
     {
         struct GALAXY galaxies[2];
         memset(galaxies, 0, sizeof(struct GALAXY) * 2);
+        give_storage(galaxies, 2, &run_params);
         
         galaxies[0].Regime = 1;
         galaxies[0].HotGas = 10.0;
@@ -190,6 +195,7 @@ void test_no_stripping_if_gas_balanced() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -227,6 +233,7 @@ void test_stripping_transfers_metals() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -272,6 +279,7 @@ void test_environmental_quenching() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -317,6 +325,7 @@ void test_no_stripping_below_mass_threshold() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -356,6 +365,7 @@ void test_stripping_timescale() {
     
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -400,6 +410,7 @@ static double strip_hotgas(int nsteps, int ncalls) {
 
     struct params run_params;
     memset(&run_params, 0, sizeof(struct params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 0;
     run_params.BaryonFrac = 0.17;
     run_params.ReionizationOn = 0;
@@ -464,6 +475,7 @@ void test_stripping_conserves_metals_at_metallicity_cap() {
     memset(galaxies, 0, sizeof(galaxies));
     struct params run_params;
     memset(&run_params, 0, sizeof(run_params));
+    give_storage(galaxies, 2, &run_params);
     run_params.CGMrecipeOn = 1;
     run_params.BaryonFrac = 0.17;
 
@@ -490,6 +502,7 @@ static const double STRIP_MODE_TOL = 1e-6;
 static void setup_mode_satellite(struct GALAXY *galaxies, struct params *run_params)
 {
     memset(galaxies, 0, 2 * sizeof(struct GALAXY));
+    give_storage(galaxies, 2, run_params);
     memset(run_params, 0, sizeof(*run_params));
     run_params->CGMrecipeOn = 1;
     run_params->BaryonFrac = 0.17;
@@ -539,6 +552,7 @@ void test_stripping_independent_of_substeps() {
 static void setup_rps_satellite(struct GALAXY *galaxies, struct params *run_params, const double v_rel)
 {
     memset(galaxies, 0, 2 * sizeof(struct GALAXY));
+    give_storage(galaxies, 2, run_params);
     memset(run_params, 0, sizeof(*run_params));
     run_params->CGMrecipeOn = 1;
     run_params->RamPressureStrippingOn = 1;

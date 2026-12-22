@@ -99,12 +99,12 @@ extern "C" {
     static inline void move_ics_history(struct GALAXY *dst, struct GALAXY *src, const struct params *run_params)
     {
         if(!run_params->SaveFullICS) return;
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             dst->SFHMassICSAccrete[snap] += src->SFHMassICSDisrupt[snap] + src->SFHMassICSAccrete[snap];
             src->SFHMassICSDisrupt[snap] = src->SFHMassICSAccrete[snap] = 0.0f;
         }
         if(run_params->SaveFullMH) {
-            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+            for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
                 dst->MHMetalsICSAccrete[snap] += src->MHMetalsICSDisrupt[snap] + src->MHMetalsICSAccrete[snap];
                 src->MHMetalsICSDisrupt[snap] = src->MHMetalsICSAccrete[snap] = 0.0f;
             }
@@ -120,11 +120,11 @@ extern "C" {
     static inline void add_stars_to_ics_history(struct GALAXY *dst, const struct GALAXY *src, const struct params *run_params)
     {
         if(!run_params->SaveFullICS) return;
-        for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+        for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
             dst->SFHMassICSDisrupt[snap] += src->SFHMassDisk[snap] + src->SFHMassBulge[snap];
         }
         if(run_params->SaveFullMH) {
-            for(int snap = 0; snap < ABSOLUTEMAXSNAPS; snap++) {
+            for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
                 dst->MHMetalsICSDisrupt[snap] += src->MHMetalsDisk[snap] + src->MHMetalsBulge[snap];
             }
         }
@@ -237,6 +237,12 @@ extern "C" {
     extern double get_disk_radius(const int halonr, const int p, const struct halo_data *halos, const struct GALAXY *galaxies);
     extern double get_bulge_radius(const int p, struct GALAXY *galaxies, const struct params *run_params);
     extern double dmax(const double x, const double y);
+    extern int galaxy_store_floats(const struct params *run_params);
+    extern void galaxy_attach_store(struct GALAXY *g, float *slot, const struct params *run_params);
+    extern float *galaxy_slot(float *store, const int i, const struct params *run_params);
+    extern void galaxy_copy(struct GALAXY *dst, float *dst_slot, const struct GALAXY *src, const struct params *run_params);
+    extern struct GALAXY *galaxy_array_resize(struct GALAXY *gals, float **store, const int oldmax, const int newmax,
+                                              const struct params *run_params);
     extern void update_instability_bulge_radius(const int p, const double delta_mass,
                                      const double old_disk_radius,
                                      struct GALAXY *galaxies, const struct params *run_params);

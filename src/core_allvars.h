@@ -163,7 +163,8 @@ struct GALAXY
     float HotDust;
     float CGMDust;
     float EjectedDust;
-    float DustSfh[ABSOLUTEMAXSNAPS]; /* snapshot-mean SFR history the delayed yields read [code units] */
+    float *Store;    /* start of this galaxy's slot of the history/annulus block (NULL if none) */
+    float *DustSfh;  /* snapshot-mean SFR history the delayed yields read [code units] */
     float DustStarsStep;             /* stars formed in the current substep (destruction, SFH) */
     int DustSubsteps;                /* substeps of the current snapshot so far (dust_evolve()) */
     float DustMetalsStep;            /* metals SAGE26 put into the cold gas this substep (mode 1 cap) */
@@ -183,20 +184,25 @@ struct GALAXY
                                           so the output average must divide by this, not by STEPS. Equals
                                           STEPS whenever the adaptive path does not fire (see evolve_galaxies). */
 
+    /* The histories (DustSfh above, the SFH, MH and ICS arrays below) and the DarkSAGE annulus
+     * arrays further down are not stored in the record: each points at this galaxy's slot of a
+     * float block kept beside the galaxy array (galaxy_array_resize() in model_misc.c).  A history
+     * has SimMaxSnaps entries, an annulus array N_BINS (or N_BINS + 1).  An array whose switch is
+     * off (galaxy_store_floats()) is NULL.  Copy a galaxy with galaxy_copy(), never with "=". */
     /* full star formation history - tracks stellar mass formed at each snapshot */
-    float SFHMassDisk[ABSOLUTEMAXSNAPS];   /* stellar mass formed in disk at each snapshot [10^10 Msun/h] */
-    float SFHMassBulge[ABSOLUTEMAXSNAPS];  /* stellar mass formed in bulge (starbursts) at each snapshot [10^10 Msun/h] */
+    float *SFHMassDisk;    /* stellar mass formed in disk at each snapshot [10^10 Msun/h] */
+    float *SFHMassBulge;   /* stellar mass formed in bulge (starbursts) at each snapshot [10^10 Msun/h] */
     /* full metallicity history - metal mass locked into the stars of SFHMassDisk/SFHMassBulge */
-    float MHMetalsDisk[ABSOLUTEMAXSNAPS];  /* metals in stars formed in disk at each snapshot [10^10 Msun/h] */
-    float MHMetalsBulge[ABSOLUTEMAXSNAPS]; /* metals in stars formed in bulge (starbursts) at each snapshot [10^10 Msun/h] */
+    float *MHMetalsDisk;   /* metals in stars formed in disk at each snapshot [10^10 Msun/h] */
+    float *MHMetalsBulge;  /* metals in stars formed in bulge (starbursts) at each snapshot [10^10 Msun/h] */
     /* full ICS history (SaveFullICS) - the intracluster stars by the snapshot bin in which they formed,
      * split like ICS_disrupt / ICS_accrete (channels of last transfer): Disrupt holds the disk and bulge
      * histories of satellites disrupted straight into this ICS, Accrete the histories of ICS carried in
      * by infalling or merging satellites.  Disrupt + Accrete sums to ICS. */
-    float SFHMassICSDisrupt[ABSOLUTEMAXSNAPS];   /* ICS_disrupt by formation bin [10^10 Msun/h] */
-    float SFHMassICSAccrete[ABSOLUTEMAXSNAPS];   /* ICS_accrete by formation bin [10^10 Msun/h] */
-    float MHMetalsICSDisrupt[ABSOLUTEMAXSNAPS];  /* metals in those stars (also needs SaveFullMH) [10^10 Msun/h] */
-    float MHMetalsICSAccrete[ABSOLUTEMAXSNAPS];  /* metals in those stars (also needs SaveFullMH) [10^10 Msun/h] */
+    float *SFHMassICSDisrupt;    /* ICS_disrupt by formation bin [10^10 Msun/h] */
+    float *SFHMassICSAccrete;    /* ICS_accrete by formation bin [10^10 Msun/h] */
+    float *MHMetalsICSDisrupt;   /* metals in those stars (also needs SaveFullMH) [10^10 Msun/h] */
+    float *MHMetalsICSAccrete;   /* metals in those stars (also needs SaveFullMH) [10^10 Msun/h] */
     /* ICS assembly tracking.  These are channels of LAST TRANSFER into this
        halo's reservoir, not channels of origin: every gram of ICS is created by
        disrupt_satellite_to_ICS(), but ICS assembled in a progenitor group is
@@ -254,15 +260,15 @@ struct GALAXY
     double g_max; /* peak NFW gravitational acceleration for the BK25 FFB threshold, code units (UnitLength/UnitTime^2) */
 
     /* DarkSAGEMode: radially-resolved disk structure (only used when DarkSAGEOn=1) */
-    float DiscRadii[N_BINS+1];       /* Physical radius of each annulus boundary [Mpc/h] */
-    float DiscGas[N_BINS];           /* Cold gas mass in each annulus */
-    float DiscStars[N_BINS];         /* Stellar mass in each annulus */
-    float DiscGasMetals[N_BINS];     /* Gas-phase metals in each annulus */
-    float DiscStarsMetals[N_BINS];   /* Stellar metals in each annulus */
-    float DiscH2[N_BINS];            /* H2 mass in each annulus */
-    float DiscHI[N_BINS];            /* HI mass in each annulus */
-    float DiscSFR[N_BINS];           /* Star formation rate in each annulus */
-    float DiscDust[N_BINS];          /* Dust mass in each annulus (if DustOn=1) */
+    float *DiscRadii;        /* Physical radius of each annulus boundary [Mpc/h] */
+    float *DiscGas;            /* Cold gas mass in each annulus */
+    float *DiscStars;          /* Stellar mass in each annulus */
+    float *DiscGasMetals;      /* Gas-phase metals in each annulus */
+    float *DiscStarsMetals;    /* Stellar metals in each annulus */
+    float *DiscH2;             /* H2 mass in each annulus */
+    float *DiscHI;             /* HI mass in each annulus */
+    float *DiscSFR;            /* Star formation rate in each annulus */
+    float *DiscDust;           /* Dust mass in each annulus (if DustOn=1) */
 
     /* DarkSAGEMode: angular momentum tracking */
     float SpinGas[3];                /* Gas disk spin vector */
@@ -278,13 +284,13 @@ struct GALAXY
     /* DarkSAGEMode: Rotation curve and potential (only used when DarkSAGEOn=1) */
     float HaloScaleRadius;           /* NFW scale radius r_s = Rvir/c */
     float RotSupportScaleRadius;     /* Radius where f_rot = 0.5 */
-    float Potential[N_BINS+1];       /* Gravitational potential at each radius */
-    float DiscVcirc[N_BINS+1];       /* Circular velocity at each annulus edge, from the rotation curve [km/s] */
+    float *Potential;        /* Gravitational potential at each radius */
+    float *DiscVcirc;        /* Circular velocity at each annulus edge, from the rotation curve [km/s] */
     float c_beta;                    /* Beta profile parameter for hot gas (init to 0.1) */
 
     /* DarkSAGEMode: Enhanced disk physics */
     float ICSMeanRadius;             /* mass-weighted radius at which the intrahalo stars were deposited [Mpc/h] (DarkSage R_ICS_av) */
-    float VelDispStars[N_BINS];      /* Stellar velocity dispersion per annulus [km/s] */
+    float *VelDispStars;       /* Stellar velocity dispersion per annulus [km/s] */
     float VelDispBulge;              /* Instability-built (secular) bulge velocity dispersion [km/s] */
     float VelDispMergerBulge;        /* Merger (classical) bulge velocity dispersion [km/s] */
     float SpinClassicalBulge[3];     /* Merger (classical) bulge specific angular momentum vector */
@@ -681,6 +687,11 @@ struct params
     int32_t nsnapshots;
     int32_t LastSnapshotNr;
     int32_t SimMaxSnaps;
+    /* float blocks holding the histories and annuli of the working (Gal) and saved (HaloGal)
+       galaxy arrays of the current forest; see galaxy_array_resize() in model_misc.c */
+    float *GalStore;
+    float *HaloGalStore;
+    int32_t MaxWorkingGals;   /* records allocated in the working array Gal (HaloGal uses maxgals) */
     int32_t NumSnapOutputs;
     int32_t Snaplistlen;
     enum Valid_TreeTypes TreeType;

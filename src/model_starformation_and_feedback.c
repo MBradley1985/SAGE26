@@ -1388,7 +1388,7 @@ static void darksage_form_stars(const int p, const int centralgal, const double 
     if(dt > 0.0) galaxies[p].SfrDisk[step] += stars_sum / dt;
     if(run_params->SaveFullSFH) {
         const int snapnum = galaxies[p].SnapNum;
-        if(snapnum >= 0 && snapnum < ABSOLUTEMAXSNAPS) {
+        if(snapnum >= 0 && snapnum < run_params->SimMaxSnaps) {
             galaxies[p].SFHMassDisk[snapnum] += new_stars_sum;
             if(run_params->SaveFullMH) {
                 galaxies[p].MHMetalsDisk[snapnum] += new_metals_sum + ((run_params->DustySAGEMode == 2) ? locked_dust : 0.0);
@@ -1645,7 +1645,7 @@ void starformation_and_feedback(const int p, const int centralgal, const double 
     // Note: RecycleFraction * stars is instantly recycled, so actual stellar mass added is (1 - RecycleFraction) * stars
     if(run_params->SaveFullSFH) {
         const int snapnum = galaxies[p].SnapNum;
-        if(snapnum >= 0 && snapnum < ABSOLUTEMAXSNAPS) {
+        if(snapnum >= 0 && snapnum < run_params->SimMaxSnaps) {
             galaxies[p].SFHMassDisk[snapnum] += (1.0 - run_params->RecycleFraction) * stars;
             if(run_params->SaveFullMH) {
                 galaxies[p].MHMetalsDisk[snapnum] += metallicity * (1.0 - run_params->RecycleFraction) * stars + locked_dust;
@@ -1980,7 +1980,7 @@ void starformation_ffb(const int p, const int centralgal, const double dt, const
 
     if(run_params->SaveFullSFH) {
         const int snapnum = galaxies[p].SnapNum;
-        if(snapnum >= 0 && snapnum < ABSOLUTEMAXSNAPS) {
+        if(snapnum >= 0 && snapnum < run_params->SimMaxSnaps) {
             galaxies[p].SFHMassDisk[snapnum] += (1.0 - run_params->RecycleFraction) * stars;
             if(run_params->SaveFullMH) {
                 galaxies[p].MHMetalsDisk[snapnum] += metallicity * (1.0 - run_params->RecycleFraction) * stars + locked_dust;

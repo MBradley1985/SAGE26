@@ -39,7 +39,8 @@ PROJECT_SOURCES = \
 	$(SRC_DIR)/model_darksage_instability.c \
 	$(SRC_DIR)/model_darksage_mergers.c \
 	$(SRC_DIR)/model_dust.c \
-	$(SRC_DIR)/core_cool_func.c
+	$(SRC_DIR)/core_cool_func.c \
+	$(SRC_DIR)/core_mymalloc.c
 
 # Extra sources for the Mimic tree-reader test. It exercises only the I/O layer
 # (no model physics, no HDF5, no MPI), so it links these instead of PROJECT_SOURCES.
@@ -87,7 +88,8 @@ TEST_SOURCES = \
 	test_darksage.c \
 	test_dust.c \
 	test_mimic_lhalo_reader.c \
-	test_gadget4_reader.c
+	test_gadget4_reader.c \
+	test_galaxy_storage.c
 
 # Function to check if all dependencies exist for a test
 # Usage: $(call check_test_deps,test_name)

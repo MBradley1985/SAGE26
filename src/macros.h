@@ -17,6 +17,7 @@
 #define  STEPS            10         /* Number of integration intervals between two snapshots */
 #define  MAX_STEPS        30         /* Maximum adaptive substeps; SFR arrays are sized to STEPS, adaptive substeps map back */
 #define  MAXGALFAC        1
+#define  MIN_GALAXY_ARRAY 10000      /* smallest galaxy array, and the step it grows by */
 #define  ABSOLUTEMAXSNAPS 256  /* The largest number of snapshots for any simulation */
 
 /* DustySAGEMode stellar yield tables (Dusty-SAGE macros.h, core_init.c) */

@@ -1004,6 +1004,14 @@ static int32_t generate_field_metadata(char (*field_names)[MAX_STRING_LEN], char
  *
  * Returns EXIT_SUCCESS, or a negative SAGE error code on failure.
  */
+/* The data of a GALAXY output member.  The history and annulus arrays are pointers
+ * into the galaxy's block (galaxy_attach_store() in model_misc.c), so their data is
+ * where they point; any other member (a scalar, or an array held in the record) is
+ * read at its own address. */
+static inline const float *pointed_data(float * const *member) { return *member; }
+static inline const float *own_data(const void *member) { return (const float *) member; }
+#define MEMBER_DATA(g, name) _Generic(&(g)->name, float * const *: pointed_data, default: own_data)(&(g)->name)
+
 static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct save_info *save_info,
                                        const int32_t output_snap_idx,  const struct halo_data *halos,
                                        const int64_t task_forestnr,
@@ -1127,7 +1135,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         // Each field is a float scalar or float array member of GALAXY, copied as `width` floats
 #define DARKSAGE_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
-               (const float *) &g->name, (width) * sizeof(float));
+               MEMBER_DATA(g, name), (width) * sizeof(float));
         DARKSAGE_OUTPUT_FIELDS(DARKSAGE_FIELD_PACK)
 #undef DARKSAGE_FIELD_PACK
         // DiscSFR accumulates code-unit rates over the substeps: convert to Msun/yr and average like SfrDisk
@@ -1139,7 +1147,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
     if(run_params->DustySAGEMode >= 1) {
 #define DUSTY_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
-               (const float *) &g->name, (width) * sizeof(float));
+               MEMBER_DATA(g, name), (width) * sizeof(float));
         DUSTY_OUTPUT_FIELDS(DUSTY_FIELD_PACK)
         if(run_params->DarkSAGEMode >= 1) {
             DARK_DUSTY_OUTPUT_FIELDS(DUSTY_FIELD_PACK)
@@ -1150,7 +1158,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         // ICS assembly fields (same packing as the DarkSAGE/Dusty fields)
 #define ICS_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
-               (const float *) &g->name, (width) * sizeof(float));
+               MEMBER_DATA(g, name), (width) * sizeof(float));
         ICS_CHANNEL_OUTPUT_FIELDS(ICS_FIELD_PACK)
 #undef ICS_FIELD_PACK
     }

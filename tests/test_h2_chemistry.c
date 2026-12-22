@@ -25,6 +25,7 @@
 #include <string.h>
 #include <math.h>
 #include "test_framework.h"
+#include "test_galaxy_store.h"
 #include "../src/core_allvars.h"
 #include "../src/model_misc.h"
 #include "../src/model_starformation_and_feedback.h"
@@ -202,6 +203,7 @@ void test_radial_integration_budget() {
             for(size_t k = 0; k < sizeof(mstar_vals)/sizeof(mstar_vals[0]); k++) {
                 struct GALAXY gal[1];
                 memset(gal, 0, sizeof(gal));
+                give_storage(gal, 1, &rp);
                 gal[0].ColdGas = coldgas_vals[i];
                 gal[0].DiskScaleRadius = rs_vals[j];
                 gal[0].StellarMass = mstar_vals[k];
@@ -224,6 +226,7 @@ void test_radial_integration_reference() {
 
     struct GALAXY gal[1];
     memset(gal, 0, sizeof(gal));
+    give_storage(gal, 1, &rp);
     gal[0].ColdGas = 0.1;            /* 10^9 Msun/h */
     gal[0].StellarMass = 0.5;
     gal[0].BulgeMass = 0.1;
@@ -240,9 +243,10 @@ void test_radial_integration_reference() {
  * sliver of the disk: the post-SF budget clamp in update_from_star_formation
  * (which rescales H1/H2 to the depleted ColdGas, and fires routinely for
  * gas-devouring steps) must not mask the partition being tested. */
-static void run_sf_driver(struct GALAXY *gal, const struct params *rp,
+static void run_sf_driver(struct GALAXY *gal, struct params *rp,
                           double coldgas, double rs, double mstar) {
     memset(gal, 0, 2 * sizeof(*gal));
+    give_storage(gal, 2, rp);
     gal[0].ColdGas = coldgas;
     gal[0].MetalsColdGas = 0.02 * coldgas;
     gal[0].StellarMass = mstar;
@@ -441,6 +445,7 @@ void test_leroy08_annulus() {
     const double gyr_to_code = SEC_PER_GIGAYEAR * rp.Hubble_h / rp.UnitTime_in_s;
     struct GALAXY gal[1];
     memset(gal, 0, sizeof(gal));
+    give_storage(gal, 1, &rp);
     gal[0].Vvir = 200.0;
     gal[0].DiskScaleRadius = 0.003;
     gal[0].DiscGas[0] = 0.1;
