@@ -82,7 +82,10 @@ So choose what to write:
   whose halo has had N particles or more at some snapshot are written (most
   rows are small haloes: on mini-Millennium, N = 100 keeps 21% of them and
   the stellar mass function above ~10^9.5 Msun unchanged).
-- Keep `MentariOutput 2` for small volumes or a few snapshots. Spectra can be
+- Keep `MentariOutput 2` for small volumes or a few snapshots, or trim it:
+  `MentariSpectra 1` (the dusty `Spectrum` alone, 3x smaller),
+  `MentariSpectraMinLogMass` (spectra only above a stellar mass, `NaN`
+  below) and `MentariSpectraWaveMin`/`Max` (a rest-frame window). Spectra can be
   rebuilt exactly from the model file later, if it holds the histories
   (`SaveFullSFH 1`, `SaveFullMH 1`; see the SED section).
 
@@ -483,10 +486,10 @@ kept if the post-processing fails, to rerun `sed/mentari_sed.py` by hand with
 | `LIR` | L_sun | The starlight the dust absorbed (longward of 912 A), re-emitted in the infrared. |
 | `TauV_ISM`, `TauV_BC` | -- | V-band optical depths of the diffuse ISM and of the birth clouds. |
 | `EtaISM` | -- | Slope of the ISM's attenuation curve, tau ~ lambda^eta. |
-| `Spectrum`, `Wavelength` | L_sun / A, A | Rest-frame spectrum through the dust with its emission (`MentariOutput = 2`). |
+| `Spectrum`, `Wavelength` | L_sun / A, A | Rest-frame spectrum through the dust with its emission (`MentariOutput = 2`). Only the `MentariSpectraWaveMin`/`Max` window when set; `NaN` rows for galaxies below `MentariSpectraMinLogMass`. |
 | `MagICS_<band>` | AB mag | Absolute magnitude of the intracluster stars (`MentariICSOn = 1`): their own SFH and metal-history bins (`SFHMassICSDisrupt + SFHMassICSAccrete`), no dust, since they lie outside the gas. `NaN` for galaxies without ICS. |
 | `MagAppICS_<band>` | AB mag | The same, apparent at the snapshot's redshift (`MentariICSOn = 1`, `MentariOutput >= 1`). |
-| `SpectrumYoung`, `SpectrumOld` | L_sun / A | The stars younger and older than 10 Myr, no dust, on the same grid (`MentariOutput = 2`). Their sum is the stars alone; with `TauV_BC`, `TauV_ISM` and `EtaISM` they give `Spectrum` without the dust emission (young stars dimmed by exp(-(tau_ISM + tau_BC)), the rest by exp(-tau_ISM), tau = tau_V (lambda / 5500 A)^eta with eta = -1.3 for the clouds), so the dust can be redone, e.g. at a galaxy's own inclination. |
+| `SpectrumYoung`, `SpectrumOld` | L_sun / A | The stars younger and older than 10 Myr, no dust, on the same grid (`MentariOutput = 2`, `MentariSpectra = 0`). Their sum is the stars alone; with `TauV_BC`, `TauV_ISM` and `EtaISM` they give `Spectrum` without the dust emission (young stars dimmed by exp(-(tau_ISM + tau_BC)), the rest by exp(-tau_ISM), tau = tau_V (lambda / 5500 A)^eta with eta = -1.3 for the clouds), so the dust can be redone, e.g. at a galaxy's own inclination. |
 
 `Header` records the bands, `MentariOutput`, the cosmology and
 `RecycleFraction` used, and where the dust came from. With

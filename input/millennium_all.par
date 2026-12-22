@@ -81,6 +81,10 @@ DustGrowthTimescale         100 %DustySAGEMode: grain-growth time at Z = 0.02 [M
 
 MentariSEDOn                0   %0: switch off; 1: after the run, each galaxy's light (Mentari: Triani+20,23) to <FileNameGalaxies>_sed_<task>.hdf5; 2: as 1, the ISM's dust surface density as Trayford+20 define it (HDF5 output; tracks the SFH/MH bins itself, written only with SaveFullSFH/MH)
 MentariOutput               0   %0: absolute AB mags with/without dust, L_IR, dust depths; 1: also apparent mags at each snapshot's redshift; 2: also rest-frame spectra
+MentariSpectra              0   %MentariOutput 2: 0: Spectrum, SpectrumYoung, SpectrumOld; 1: Spectrum alone
+MentariSpectraMinLogMass    0   %MentariOutput 2: spectra only for galaxies with >= 10^x Msun of stars (NaN below); 0: all
+MentariSpectraWaveMin       0   %MentariOutput 2: shortest rest-frame wavelength kept [A]; 0: no limit
+MentariSpectraWaveMax       0   %MentariOutput 2: longest rest-frame wavelength kept [A]; 0: no limit
 MentariICSOn                0   %0: switch off; 1: also the light of the intracluster stars, no dust (MagICS_<band>; needs MentariSEDOn; tracks the ICS bins itself, written only with SaveFullICS)
 %MentariBands               Sdss_u,Sdss_g,Sdss_r,Sdss_i,Sdss_z   %comma-separated filter names, no spaces; left out = the default 20 bands (GALEX to SPIRE)
 

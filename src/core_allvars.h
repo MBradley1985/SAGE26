@@ -604,6 +604,10 @@ struct params
                                           // needs HDF5 output; tracks the SFH and metal histories itself, see WriteFullSFH)
     int32_t    MentariOutput;             // 0 = absolute AB magnitudes, L_IR and dust depths (default); 1 = also apparent
                                           // magnitudes at the snapshot's redshift; 2 = also rest-frame spectra
+    int32_t    MentariSpectra;            // MentariOutput 2: 0 = Spectrum, SpectrumYoung, SpectrumOld (default); 1 = Spectrum only
+    double     MentariSpectraMinLogMass;  // MentariOutput 2: NaN spectra below 10^x Msun of stars; 0 = every galaxy (default)
+    double     MentariSpectraWaveMin;     // MentariOutput 2: rest-frame window kept [A]; 0 = no limit (default)
+    double     MentariSpectraWaveMax;
     char       MentariBands[MAX_STRING_LEN];  // comma-separated filter names (Mentari's); empty = the default set
     int32_t    MentariICSOn;              // 0 = off (default); 1 = the SED files also hold the light of the intracluster
                                           // stars (MagICS_<band>, no dust), from their history bins (needs MentariSEDOn)

@@ -1780,6 +1780,11 @@ static int32_t write_header(hid_t file_id, const struct forest_info *forest_info
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullSFH", run_params->WriteFullSFH, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariSEDOn", run_params->MentariSEDOn, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariOutput", run_params->MentariOutput, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariSpectra", run_params->MentariSpectra, H5T_NATIVE_INT);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariSpectraMinLogMass", run_params->MentariSpectraMinLogMass,
+                            H5T_NATIVE_DOUBLE);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariSpectraWaveMin", run_params->MentariSpectraWaveMin, H5T_NATIVE_DOUBLE);
+    CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "MentariSpectraWaveMax", run_params->MentariSpectraWaveMax, H5T_NATIVE_DOUBLE);
     CREATE_STRING_ATTRIBUTE(runtime_group_id, "MentariBands", &run_params->MentariBands, strlen(run_params->MentariBands) + 1);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullMH", run_params->WriteFullMH, H5T_NATIVE_INT);
     CREATE_SINGLE_ATTRIBUTE(runtime_group_id, "SaveFullICS", run_params->WriteFullICS, H5T_NATIVE_INT);
