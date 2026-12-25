@@ -1103,6 +1103,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
     save_info->buffer_output_gals[output_snap_idx].EjectedMass[gals_in_buffer] = g->EjectedMass;
     save_info->buffer_output_gals[output_snap_idx].BlackHoleMass[gals_in_buffer] = g->BlackHoleMass;
     save_info->buffer_output_gals[output_snap_idx].ICS[gals_in_buffer] = g->ICS;
+    save_info->buffer_output_gals[output_snap_idx].ICS_lost[gals_in_buffer] = g->ICS_lost;
     save_info->buffer_output_gals[output_snap_idx].CGMgas[gals_in_buffer] = g->CGMgas;
     save_info->buffer_output_gals[output_snap_idx].MassLoading[gals_in_buffer] = g->MassLoading;
     save_info->buffer_output_gals[output_snap_idx].H2gas[gals_in_buffer] = g->H2gas;

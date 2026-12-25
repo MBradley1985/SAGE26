@@ -172,6 +172,7 @@ void init_galaxy(const int p, const int halonr, int *galaxycounter, const struct
     galaxies[p].ICS_disrupt = 0.0;
     galaxies[p].ICS_accrete = 0.0;
     galaxies[p].ICS_sum_mt = 0.0;
+    galaxies[p].ICS_lost = 0.0;
 
     /* Seed the smoothed spin with this halo's spin so the running mean in get_disk_radius()
      * is a no-op on the first call (DiskRadiusOn >= 2); harmless otherwise. */

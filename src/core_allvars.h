@@ -213,6 +213,8 @@ struct GALAXY
     float ICS_accrete;                     /* ex-situ: already-formed ICS carried in by infalling/merging satellites [10^10 Msun/h] */
     float ICS_sum_mt;                      /* mass-weighted accumulator [10^10 Msun/h * code time]: sum of m*t at ICS deposition;
                                               mean ICS-assembly lookback = ICS_sum_mt / (ICS_disrupt + ICS_accrete) */
+    float ICS_lost;                        /* part of ICS from satellites disrupted after the halo finder lost their subhalo
+                                              (orphans, Type 2); carried with the ICS, so ICS_lost <= ICS [10^10 Msun/h] */
 
     /* misc */
     float DiskScaleRadius; /* exponential disk scale radius [Mpc/h] */

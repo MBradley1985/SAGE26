@@ -170,6 +170,9 @@
     X(IntraClusterStars, ICS, float, H5T_NATIVE_FLOAT, \
       "Mass of intra-cluster stars.", \
       "1.0e10 Msun/h") \
+    X(ICS_lost, ICS_lost, float, H5T_NATIVE_FLOAT, \
+      "Part of IntraClusterStars from satellites disrupted after the halo finder lost their subhalo (orphans); the rest is from satellites whose subhalo-to-baryonic mass ratio fell below ThresholdSatDisruption.", \
+      "1.0e10 Msun/h") \
     X(MetalsColdGas, MetalsColdGas, float, H5T_NATIVE_FLOAT, \
       "Mass of metals in the cold reservoir.", \
       "1.0e10 Msun/h") \

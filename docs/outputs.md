@@ -263,6 +263,7 @@ section below) and the unit actually written.
 | `EjectedMass` | 1.0e10 Msun / h | Mass of gas ejected from the halo by SN feedback. |
 | `BlackHoleMass` | 1.0e10 Msun / h | Mass of the central black hole. |
 | `IntraClusterStars` / `ICS` | 1.0e10 Msun / h | Total ICS mass (HDF5 name `IntraClusterStars`; binary field `ICS`). |
+| `ICS_lost` | 1.0e10 Msun / h | Part of `IntraClusterStars` from satellites disrupted after the halo finder lost their subhalo (orphans); the rest is from satellites whose subhalo-to-baryonic mass ratio fell below `ThresholdSatDisruption`. HDF5 only. |
 | `CGMgas` | 1.0e10 Msun / h | Mass of gas in the circum-galactic medium (Regime 0 reservoir). |
 | `H2gas` | 1.0e10 Msun / h | Mass of molecular hydrogen in the cold gas. |
 | `H1gas` | 1.0e10 Msun / h | Mass of atomic hydrogen in the cold gas. |

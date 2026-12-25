@@ -570,6 +570,8 @@ void add_galaxies_together(const int t, const int p, struct GALAXY *galaxies, co
 
     galaxies[t].ICS += galaxies[p].ICS;
     galaxies[t].MetalsICS += galaxies[p].MetalsICS;
+    galaxies[t].ICS_lost += galaxies[p].ICS_lost;
+    galaxies[p].ICS_lost = 0.0;
     move_ics_history(&galaxies[t], &galaxies[p], run_params);
 
     // The assembly history now belongs to the central; clear it on the satellite
@@ -1084,6 +1086,15 @@ void disrupt_satellite_to_ICS(const int centralgal, const int gal, const double 
     // with SaveFullICS its disk and bulge histories become ICS history
     galaxies[centralgal].ICS += galaxies[gal].StellarMass;
     galaxies[centralgal].MetalsICS += galaxies[gal].MetalsStellarMass;
+
+    // Record the destruction route: a Type 2 satellite is an orphan whose subhalo
+    // the halo finder lost (core_build_model.c sets its Mvir to 0); otherwise its
+    // subhalo-to-baryonic mass ratio fell below ThresholdSatDisruption.  The
+    // satellite's own ICS_lost comes with its ICS.
+    galaxies[centralgal].ICS_lost += galaxies[gal].ICS_lost;
+    if(galaxies[gal].Type == 2) {
+        galaxies[centralgal].ICS_lost += galaxies[gal].StellarMass;
+    }
     add_stars_to_ics_history(&galaxies[centralgal], &galaxies[gal], run_params);
 
     // Track ICS assembly: newly disrupted stellar mass goes to ICS_disrupt.
@@ -1120,6 +1131,7 @@ void disrupt_satellite_to_ICS(const int centralgal, const int gal, const double 
     galaxies[gal].ICS             = galaxies[gal].MetalsICS         = 0.0f;
     galaxies[gal].ICS_disrupt     = galaxies[gal].ICS_accrete       = 0.0f;
     galaxies[gal].ICS_sum_mt      = 0.0f;
+    galaxies[gal].ICS_lost        = 0.0f;
     galaxies[gal].StellarMass     = galaxies[gal].MetalsStellarMass = 0.0f;
     galaxies[gal].BulgeMass       = galaxies[gal].MetalsBulgeMass   = 0.0f;
     galaxies[gal].BlackHoleMass   = 0.0f;

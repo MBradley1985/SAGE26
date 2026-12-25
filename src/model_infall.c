@@ -132,6 +132,9 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
                 }
                 galaxies[i].ICSMeanRadius = 0.0f;
             }
+            // the part from lost subhaloes goes with the ICS
+            galaxies[centralgal].ICS_lost += galaxies[i].ICS_lost;
+            galaxies[i].ICS_lost = 0.0;
             galaxies[i].ICS = galaxies[i].MetalsICS = 0.0;
 
             // Satellite CGM handling: when CGMrecipeOn==1, satellites retain
@@ -242,6 +245,7 @@ double infall_recipe(const int centralgal, const int ngal, const double Zcurr, s
 
     if(galaxies[centralgal].ICS < 0.0) {
         galaxies[centralgal].ICS = galaxies[centralgal].MetalsICS = 0.0;
+        galaxies[centralgal].ICS_lost = 0.0;
         if(run_params->SaveFullICS) {
             for(int snap = 0; snap < run_params->SimMaxSnaps; snap++) {
                 galaxies[centralgal].SFHMassICSDisrupt[snap] = galaxies[centralgal].SFHMassICSAccrete[snap] = 0.0f;
