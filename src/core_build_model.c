@@ -724,7 +724,16 @@ static int evolve_galaxies(const int halonr, const int ngal, int *numgals, int *
          * p: an orphan whose host's halo was not the first progenitor). */
         int offset = 0;
         if(galaxies[p].mergeType > 0) {
-            const int target = galaxies[p].mergeIntoID - numgals_before;
+            /* The target can itself merge later in this snapshot (an orphan whose host
+             * satellite merges after it), and is then not output: follow the chain to the
+             * galaxy that is. */
+            int target = galaxies[p].mergeIntoID - numgals_before;
+            for(int hops = 0; galaxies[target].mergeType > 0 && hops < ngal; hops++) {
+                target = galaxies[target].mergeIntoID - numgals_before;
+            }
+            XRETURN(galaxies[target].mergeType == 0, EXIT_FAILURE,
+                    "Error: galaxy %d merges into a chain with no surviving galaxy\n", p);
+            galaxies[p].mergeIntoID = numgals_before + target;
             for(int j = 0; j < target; j++) {
                 offset += (galaxies[j].mergeType > 0);
             }
