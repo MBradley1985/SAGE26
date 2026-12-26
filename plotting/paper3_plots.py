@@ -1010,7 +1010,7 @@ def plot_1_fics(data):
         if nc >= MIN_CLUSTERS and zz - zlast > gap:       # no overlapping labels
             first = zlast < 0
             gap = 0.3 if first else 0.15                  # the first carries 'N ='
-            rbx.text(zz, 1.25, (r'$N = $' if first else '') + f'{nc}', ha='left' if first else 'center',
+            rbx.text(zz, 1.45, (r'$N = $' if first else '') + f'{nc}', ha='left' if first else 'center',
                      va='center', fontsize=9, color='0.3')
             zlast = zz
     # thin lines: SAGE26 with a shorter merger clock, and without its CGM treatment
@@ -1044,6 +1044,7 @@ def plot_1_fics(data):
     bx.set_xlim(-0.05, 2.2)
     bx.set_ylim(0.0, 1.0)
     _strip_axis(rbx, ref)
+    rbx.set_ylim(0.3, 2.3)                           # room for the cluster counts
 
     # the cluster medians of the two terms of f_ICS against redshift
     for name in names:
