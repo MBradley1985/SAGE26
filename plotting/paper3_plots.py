@@ -708,6 +708,9 @@ def reduce_run(name, directory, pool):
         z0 = prev
         prog = _progenitors(files, order[1:], conv, snaps[z0]['tr_bcg_id'], pool)
         prog[z0] = snaps[z0]['tr_prog']
+        for s, pr in prog.items():           # the per-snapshot copies follow the new z = 0
+            if s in snaps:
+                snaps[s]['prog'] = pr
     print(f'  {name}: done, {snaps[z0]["n_cl"]} clusters at z = 0 ({time.time() - t0:.0f} s)')
     return dict(name=name, directory=directory, hdr={k: v for k, v in hdr.items() if k != 'files'},
                 z0=z0, snaps=snaps, prog=prog)
