@@ -402,7 +402,7 @@ def read_header(directory):
     return hdr
 
 
-OPTIONAL_FIELDS = ('ICS_lost',)      # written only by the exp-ics-lost-route branch
+OPTIONAL_FIELDS = ('ICS_lost', 'ICS_accrete')   # written only by the ics-lost-output branch
 
 
 def _read(files, snap, fields):
@@ -507,7 +507,7 @@ def reduce_snapshot(args):
     files, snap, conv, ids = args
     t0 = time.time()
     d = _read(files, snap, ('StellarMass', 'IntraClusterStars', 'Mvir', 'Type',
-                            'CentralGalaxyIndex', 'GalaxyIndex', 'ICS_lost'))
+                            'CentralGalaxyIndex', 'GalaxyIndex', 'ICS_lost', 'ICS_accrete'))
     r = dict(snap=snap, ngal=int(d['StellarMass'].size))
     if d['StellarMass'].size:                   # galaxy stellar mass function (counts per SMF_BW dex)
         with np.errstate(divide='ignore'):
@@ -536,6 +536,9 @@ def reduce_snapshot(args):
     # ICS from satellites whose subhalo the halo finder lost (branch runs only)
     lost = (np.bincount(idx, weights=d['ICS_lost'], minlength=n) * conv
             if d['ICS_lost'].size == d['StellarMass'].size else None)
+    # ICS that arrived already formed with infalling haloes (branch runs only)
+    acc = (np.bincount(idx, weights=d['ICS_accrete'], minlength=n) * conv
+           if d['ICS_accrete'].size == d['StellarMass'].size else None)
     del d, idx, cen
 
     ok = np.isfinite(mvir) & (mstar + ics > 0)
@@ -548,6 +551,18 @@ def reduce_snapshot(args):
         r['lost_share'] = np.array([[a, lost[s].sum() / ics[s].sum() if ics[s].sum() > 0 else np.nan,
                                      int(s.sum())] for a in np.arange(10.0, 15.6, 0.5)
                                     for s in [(lmv_all >= a) & (lmv_all < a + 0.5)]])
+    if acc is not None:
+        acc = acc[ok]
+        la = np.log10(mvir)
+        # share of the ICS that arrived with infalling haloes: summed and median per halo,
+        # for groups and clusters
+        r['acc_share'] = {}
+        for key, lo, hi in (('gr', 13.0, 14.0), ('cl', 14.0, 16.0)):
+            s_ = (la >= lo) & (la < hi) & (ics > 0)
+            if s_.any():
+                q = acc[s_] / ics[s_]
+                r['acc_share'][key] = (acc[s_].sum() / ics[s_].sum(), np.median(q),
+                                       np.percentile(q, 16), np.percentile(q, 84), int(s_.sum()))
     lmv = np.log10(mvir)
     # per-halo values for the halo-by-halo figures: every halo in a 0.1 dex bin
     # of Mvir with at most HALO_PER_BIN of them, a random HALO_PER_BIN otherwise
@@ -576,6 +591,12 @@ def reduce_snapshot(args):
     r['mf'] = np.array([np.histogram(lic[(lmh >= a) & (lmh < b)], MF_EDGES)[0]
                         for a, b in zip(MF_HALO_BINS[:-1], MF_HALO_BINS[1:])]
                        + [np.histogram(lic, MF_EDGES)[0]])
+    # BCG + ICS mass function counts, the same host-mass bins
+    bi = np.nan_to_num(bcg) + ics
+    hb = bi > 0
+    lbi, lmb = np.log10(bi[hb]), lmv[hb]
+    r['mf_bi'] = np.array([np.histogram(lbi[(lmb >= a) & (lmb < b)], MF_EDGES)[0]
+                           for a, b in zip(MF_HALO_BINS[:-1], MF_HALO_BINS[1:])])
     # everything below uses only haloes on the f_ICS mass axis
     big = lmv >= MVIR_BINS[0]
     mvir, mstar, ics, bcg, bcg_id, lmv = (x[big] for x in (mvir, mstar, ics, bcg, bcg_id, lmv))
@@ -727,13 +748,17 @@ def save(fig, name):
 
 def label(name):
     beta = RUNS[name][3]
-    return name if name in MAIN else rf'{name.split("_")[0]}, $\beta_{{\rm clock}} = {beta:g}$'
+    if name in MAIN:
+        return name
+    if name.endswith('_noCGM'):
+        return f'{name.split("_")[0]}, no CGM'
+    return rf'{name.split("_")[0]}, $\beta_{{\rm clock}} = {beta:g}$'
 
 
 def style(name, **kw):
-    """Median lines: black, the model told apart by line style (bands keep its colour)."""
+    """Median lines: the model's colour (SAGE16 purple, SAGE26 blue) and line style."""
     ls = RUNS[name][2]
-    return dict(color='k', ls=ls, lw=1.8 if name == 'SAGE26' else 1.4, **kw)
+    return dict(color=RUNS[name][1], ls=ls, lw=1.8 if name == 'SAGE26' else 1.4, **kw)
 
 
 def main_and_strip(fig, spec):
@@ -836,7 +861,7 @@ def obs_label(p):
 OBS_Z = 50                            # observations are drawn above everything else
 
 
-def obs_mark(ax, e, x, marker, colour, ms=5, zorder=OBS_Z, k=1.0):
+def obs_mark(ax, e, x, marker, colour, ms=6.5, zorder=OBS_Z, k=1.0):
     """One observed system at x: open marker, the mass range of a sample as a
     bar (the range times k, as the mass is), an arrow for a lower limit."""
     xerr = None
@@ -850,7 +875,7 @@ def obs_mark(ax, e, x, marker, colour, ms=5, zorder=OBS_Z, k=1.0):
                 zorder=zorder)
 
 
-OBS_ZCMAP = plt.get_cmap('viridis')
+OBS_ZCMAP = plt.get_cmap('plasma')
 OBS_ZNORM = matplotlib.colors.Normalize(0.0, 2.0)
 
 
@@ -908,9 +933,9 @@ def plot_1_fics(data):
     z0 = data[names[0]]['z0']
     ax.text(0.97, 0.96, rf'$z = {redshift(data[names[0]], z0):.2f}$', transform=ax.transAxes,
             ha='right', va='top')
-    ax.legend(handles=ho, loc='upper left', ncol=1, fontsize=7.2, handletextpad=0.3,
-                    borderaxespad=0.25, labelspacing=0.12)  # the runs' legend is in the lower panel
-    cax = ax.inset_axes([0.70, 0.83, 0.26, 0.025])      # observed redshift, below z = 0.02
+    ax.legend(handles=ho, loc='upper left', ncol=1, fontsize=7.9, handletextpad=0.3,
+                    borderaxespad=0.25, labelspacing=0.1, markerscale=1.15)  # the runs' legend is in the lower panel
+    cax = ax.inset_axes([0.70, 0.86, 0.26, 0.025])      # observed redshift, below z = 0.02
     cb = fig.colorbar(matplotlib.cm.ScalarMappable(OBS_ZNORM, OBS_ZCMAP), cax=cax,
                       orientation='horizontal', ticks=[0, 0.5, 1, 1.5, 2])
     cb.ax.tick_params(labelsize=7, length=2)
@@ -956,6 +981,20 @@ def plot_1_fics(data):
             rbx.text(zz, 1.75, (r'$N = $' if first else '') + f'{nc}', ha='left' if first else 'center',
                      va='center', fontsize=9, color='0.3')
             zlast = zz
+    # thin lines: SAGE26 with a shorter merger clock, and without its CGM treatment
+    for name, lab in (('SAGE26_beta1.0', r'SAGE26, $\beta_{\rm clock}=1$'),
+                      ('SAGE26_beta0.5', r'SAGE26, $\beta_{\rm clock}=0.5$'),
+                      ('SAGE26_noCGM', 'SAGE26, no CGM')):
+        if name not in data:
+            continue
+        R = data[name]
+        ss = sorted(R['snaps'])
+        z = np.array([redshift(R, s) for s in ss])
+        F = np.array([R['snaps'][s]['f_cl'] for s in ss])
+        g = np.isfinite(F[:, 0, 1])
+        nocgm = name.endswith('noCGM')
+        bx.plot(z[g], F[g, 0, 1], color='0.45' if nocgm else RUNS[name][1],
+                ls='-' if nocgm else '-.', lw=0.9, alpha=0.9 if nocgm else 0.8, label=lab)
     for name in names:                                # main progenitors of the z = 0 clusters
         z, f = prog_fics(data[name])
         bx.plot(z, f, color=RUNS[name][1], ls=':', lw=1.4, marker='o', ms=3,
@@ -987,7 +1026,7 @@ def plot_1_fics(data):
             mc.append(np.median(cen))
             msat.append(np.median(tot - ics - cen))
         st = style(name)
-        cx.plot(z, mi, **st)
+        cx.plot(z, mi, **dict(st, color='k'))
         cx.plot(z, mc, **dict(st, color=CENTRAL_COLOUR))
         cx.plot(z, msat, **dict(st, color='0.6'))
     cx.legend(handles=[Line2D([], [], color='k', lw=1.6, label=r'ICS'),
@@ -1044,68 +1083,129 @@ def prog_fics(R, n_min=MIN_CLUSTERS):
 
 # ========================== FIGURE 2: ICS MASS FUNCTION ==========================
 
+MF_MIN_N = 10       # ratio strips: only bins with at least this many haloes in both models
+
+
+def mf_bcg_ics(r):
+    """BCG + ICS mass function counts per host-mass bin.  Exact if the reduction
+    has them ('mf_bi'); otherwise estimated from the stored haloes, which are all
+    kept up to HALO_PER_BIN per 0.1 dex of Mvir: each 0.1 dex bin is weighted by its
+    halo count, interpolated from the counts per 0.5 dex in 'lost_share'."""
+    if 'mf_bi' in r:
+        return r['mf_bi'].astype(float)
+    if 'lost_share' not in r or 'h_bcg' not in r:
+        return None
+    ls = np.asarray(r['lost_share'], float)                 # rows: [lo edge, share, N]
+    c5, n5 = ls[:, 0] + 0.25, np.maximum(ls[:, 2], 0.5)
+    lmv = r['h_lmv'].astype(float)
+    kb = np.floor(lmv * 10 + 1e-6).astype(int)
+    w = np.ones(lmv.size)
+    for k in np.unique(kb):
+        sel = kb == k
+        n_kept = sel.sum()
+        if n_kept < HALO_PER_BIN:
+            continue                                        # complete bin
+        lo = k / 10.0
+        # dN/dlogM from the 0.5 dex counts, log-linear in log Mvir
+        dens = 10 ** np.interp(lo + 0.05, c5, np.log10(n5 / 0.5))
+        w[sel] = dens * 0.1 / n_kept
+    bi = r['h_bcg'].astype(float) + r['h_ics'].astype(float)
+    ok = bi > 0
+    return np.array([np.histogram(np.log10(bi[ok & (lmv >= a) & (lmv < b)]), MF_EDGES,
+                                  weights=w[ok & (lmv >= a) & (lmv < b)])[0]
+                     for a, b in zip(MF_HALO_BINS[:-1], MF_HALO_BINS[1:])])
+
+
+def _mf_panel(ax, rax, data, names, ref, snap, kind):
+    """One row of Figure 2: the ICS ('ics') or BCG + ICS ('bi') mass function by
+    host-mass bin, with the ratio strip of each model to the reference."""
+    centres = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
+    def counts(R):
+        r = R['snaps'][snap]
+        return r['mf'][:len(MF_HALO_COLOURS)].astype(float) if kind == 'ics' else mf_bcg_ics(r)
+    nr = counts(data[ref]) if ref is not None else None
+    for name in names:
+        R = data[name]
+        n_h = counts(R)
+        if n_h is None:
+            continue
+        phi = n_h / R['hdr']['volume'] / MF_BW
+        cen = centres[:phi.shape[1]]
+        # all haloes together, thin and light, so the host-mass cuts can be seen
+        r_ = R['snaps'][snap]
+        n_all = (r_['mf'][len(MF_HALO_COLOURS)].astype(float) if kind == 'ics'
+                 else n_h.sum(axis=0))
+        p_all = n_all / R['hdr']['volume'] / MF_BW
+        g = p_all > 0
+        ax.plot(centres[:p_all.size][g], p_all[g], color='k', ls=RUNS[name][2], lw=0.8,
+                alpha=0.45, zorder=1)
+        for b, c in enumerate(MF_HALO_COLOURS):
+            g = phi[b] > 0
+            ax.plot(cen[g], phi[b][g], color=c, ls=RUNS[name][2],
+                    lw=1.5 if name == 'SAGE26' else 1.1, alpha=0.55 if b == 0 else 1.0)
+            if b == len(MF_HALO_COLOURS) - 1:                 # clusters: Poisson errors
+                e = np.sqrt(n_h[b]) / R['hdr']['volume'] / MF_BW
+                ax.fill_between(cen[g], np.maximum(phi[b][g] - e[g], 1e-9), phi[b][g] + e[g],
+                                color=c, alpha=0.18, lw=0)
+            if nr is not None and name != ref:
+                r = ratio(n_h[b], nr[b])                    # same volume: ratio of counts
+                r = np.where((n_h[b] < MF_MIN_N) | (nr[b] < MF_MIN_N), np.nan, r)
+                rax.plot(cen, np.log10(r), color=c, ls=RUNS[name][2], lw=1.1,
+                         alpha=0.55 if b == 0 else 1.0)
+
+
 def plot_2_ics_mf(data):
-    print('Figure 2: ICS mass function')
+    """Rows: redshifts; left column the ICS mass function, right column the BCG + ICS
+    mass function of the same host-mass bins."""
+    print('Figure 2: ICS and BCG + ICS mass functions')
     names = [n for n in MAIN if n in data]
     ref = REFERENCE if REFERENCE in data else None
     R0 = data[names[0]]
     snaps = []
-    for zt in MF_TARGET_Z:
-        s = snap_near(R0, zt)
-        if s not in snaps:
-            snaps.append(s)
-    ncols, nrows = 2, (len(snaps) + 1) // 2
-    fig = plt.figure(figsize=(9.0, 3.4 * nrows))
-    # pairs of rows, the lower of each pair with the m_ICS axis labelled
+    for zt in MF_TARGET_Z[::2]:
+        s_ = snap_near(R0, zt)
+        if s_ not in snaps:
+            snaps.append(s_)
+    nrows = len(snaps)
+    fig = plt.figure(figsize=(9.0, 3.05 * nrows))
     outer = fig.add_gridspec((nrows + 1) // 2, 1, hspace=0.06)
-    blocks = [outer[k].subgridspec(2, ncols, hspace=0.07, wspace=0.05)
-              for k in range((nrows + 1) // 2)]
-    gs = {(r, c): blocks[r // 2][r % 2, c] for r in range(nrows) for c in range(ncols)}
-    centres = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
+    blocks = [outer[k].subgridspec(2, 2, hspace=0.07, wspace=0.05) for k in range((nrows + 1) // 2)]
     for i, snap in enumerate(snaps):
-        ax, rax = main_and_strip(fig, gs[(i // ncols, i % ncols)])
-        for name in names:
-            R = data[name]
-            phi = R['snaps'][snap]['mf'] / R['hdr']['volume'] / MF_BW
-            if ref is not None:
-                Rr = data[ref]
-                phr = Rr['snaps'][snap]['mf'] / Rr['hdr']['volume'] / MF_BW
-            cen = centres[:phi.shape[1]]          # older reductions: fewer m_ICS bins
-            for b, c in enumerate(MF_HALO_COLOURS):
-                g = phi[b] > 0
-                ax.plot(cen[g], phi[b][g], color=c, ls=RUNS[name][2],
-                        lw=1.5 if name == 'SAGE26' else 1.1,
-                        alpha=0.55 if b == 0 else 1.0)        # 10^10-12: not converged
-                if ref is not None and name != ref:
-                    r = ratio(phi[b], phr[b])
-                    rax.plot(cen, np.log10(r), color=c, ls=RUNS[name][2], lw=1.1,
-                             alpha=0.55 if b == 0 else 1.0)
-        ax.set_yscale('log')
-        ax.set_xlim(5.5, 13.6)
-        ax.set_ylim(1e-6, 1e-1)
-        ax.set_yticks([1e-5, 1e-4, 1e-3, 1e-2, 1e-1])   # no label at the strip's edge
-        ax.text(0.95, 0.93, rf'$z = {redshift(R0, snap):.2f}$', transform=ax.transAxes,
-                ha='right', va='top')
-        rax.axhline(0.0, color='0.6', lw=0.7, zorder=0)
-        rax.set_ylim(-1.5, 1.5)
-        rax.set_yticks([-1, 0, 1])
-        if i % ncols == 0:
-            ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$')
-            rax.set_ylabel(r'$\log_{10}$ ratio')         # log10 of phi / phi_ref
-        else:
-            ax.tick_params(labelleft=False)
-            rax.tick_params(labelleft=False)
-        if i // ncols == nrows - 1:
-            rax.set_xlabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$')
-        elif i // ncols % 2 == 0:                     # values, no label, halfway down
-            rax.tick_params(labelbottom=False)
+        for col, kind in enumerate(('ics', 'bi')):
+            ax, rax = main_and_strip(fig, blocks[i // 2][i % 2, col])
+            _mf_panel(ax, rax, data, names, ref, snap, kind)
+            if i == nrows - 1 and kind == 'ics':
+                legend_ax = ax
+            ax.set_yscale('log')
+            ax.set_xlim(5.5, 13.6)
+            ax.set_ylim(1e-6, 1e-1)
+            ax.set_yticks([1e-5, 1e-4, 1e-3, 1e-2, 1e-1])
+            ax.text(0.95, 0.93, rf'$z = {redshift(R0, snap):.2f}$', transform=ax.transAxes,
+                    ha='right', va='top')
+            if i == 0:
+                ax.set_title('ICS' if kind == 'ics' else 'BCG + ICS', fontsize=11)
+            rax.axhline(0.0, color='0.6', lw=0.7, zorder=0)
+            rax.set_ylim(-1.5, 1.5)
+            rax.set_yticks([-1, 0, 1])
+            if col == 0:
+                ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$')
+                rax.set_ylabel(r'$\log_{10}$ ratio')
+            else:
+                ax.tick_params(labelleft=False)
+                rax.tick_params(labelleft=False)
+            if i == nrows - 1:
+                rax.set_xlabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$' if kind == 'ics' else
+                               r'$\log_{10}((m_{\rm ICS} + m_{\star,\rm BCG})\ [{\rm M}_\odot])$')
+            elif i % 2 == 0:
+                rax.tick_params(labelbottom=False)
     handles = [Line2D([], [], color=c, lw=1.5, alpha=0.55 if i == 0 else 1.0,
                       label=l + (' (not converged)' if i == 0 else ''))
                for i, (c, l) in enumerate(zip(MF_HALO_COLOURS, MF_HALO_LABELS))]
+    handles += [Line2D([], [], color='k', lw=0.8, alpha=0.45, label='all haloes')]
     handles += [Line2D([], [], color='0.3', lw=1.5, ls=RUNS[n][2], label=label(n)) for n in names]
-    ax.legend(handles=handles, loc='upper right', bbox_to_anchor=(0.99, 0.885), fontsize=7, labelspacing=0.25,
-              handlelength=2.2)                       # the last panel, below its redshift
-    fig.subplots_adjust(bottom=0.06)
+    legend_ax.legend(handles=handles, loc='upper left', fontsize=7,
+                     labelspacing=0.25, handlelength=2.2)
+    fig.subplots_adjust(bottom=0.06, top=0.97)
     save(fig, 'fig2_ics_mass_function')
 
 
@@ -1433,6 +1533,15 @@ VIEWS = (
 # surface-brightness cut and 52% with a double-Sersic fit (their sample of 49
 # BCGs, log Mvir 14.5-15 as in ICL_CAT).
 KLUGE_BCG_ICL = ((0.34, 'Kluge+21, SB cut'), (0.52, 'Kluge+21, double S\u00e9rsic'))
+# Observed (BCG + ICL) share of all the stars: Gonzalez+07 (ApJ 666 147) 40% within
+# r500 for M500 = 6e13-1e15 (log M500 given here, converted to Mvir in the panel);
+# Kluge+21 28 +/- 17% for their clusters (log Mvir 14.5-15).
+BCG_ICL_SHARE_OBS = ((0.40, None, np.log10(6e13), 15.0, 's', 'Gonzalez+07, BCG + ICL'),
+                     (0.28, 0.17, 14.5, 15.0, 'D', 'Kluge+21, BCG + ICL'),
+                     # Zhang+19 (ApJ 874, 165): CG + ICL, 44 +/- 17% of the light within 1 Mpc;
+                     # mean mass ~2.5e14 Msun from richness (definition not stated), drawn
+                     # as given; x range = mean masses of their richness bins (h = 0.7)
+                     (0.44, 0.17, 14.24, 14.77, 'o', 'Zhang+19, BCG + ICL'))
 
 
 def matched_residuals(data, names, view, kind='f'):
@@ -1506,25 +1615,34 @@ def _definitions_panel(ax, data, names):
     edges = MVIR_BINS
     c = 0.5 * (edges[:-1] + edges[1:])
     for name in names:
-        lmv, f, fb, _ = _bcg_ics_fraction(data[name])
+        lmv, f, fb, share = _bcg_ics_fraction(data[name])
         k = np.digitize(lmv, edges) - 1
-        for y, ls, lw in ((f, '-', 1.5), (fb, ':', 1.5)):
+        for y, ls, lw in ((f, '-', 1.5), (fb, ':', 1.5), (f + share, '--', 1.3)):
             med = np.array([np.nanmedian(y[k == i]) if np.isfinite(y[k == i]).sum() >= MIN_COUNT
                             else np.nan for i in range(c.size)])
             ax.plot(c, med, color=RUNS[name][1], ls=ls, lw=lw)
-    for (y, lab), ls in zip(KLUGE_BCG_ICL, ('--', '-.')):   # lines, not the catalogue's markers
-        ax.hlines(y, 14.5, 15.0, color='0.25', ls=ls, lw=1.6, label=lab, zorder=OBS_Z)
+    for (y, lab), mk in zip(KLUGE_BCG_ICL, ('v', '^')):     # ICL / (BCG + ICL)
+        ax.errorbar([14.70], [y], xerr=[0.20], fmt=mk, ms=6, mfc='white', mec='0.25',
+                    ecolor='0.25', lw=1.0, label=lab, zorder=OBS_Z)
+    k5 = np.log10(to_mvir('500c', 0.1))
+    for (y, ey, lo, hi, mk, lab) in BCG_ICL_SHARE_OBS:       # (BCG + ICL) / all stars
+        lo, hi = (lo + k5, hi + k5) if lab.startswith('Gonzalez') else (lo, hi)
+        x = 14.82 if lab.startswith('Kluge') else 14.40 if lab.startswith('Zhang') else 0.5 * (lo + hi)
+        ax.errorbar([x], [y], xerr=[[x - lo], [hi - x]], yerr=[ey] if ey else None,
+                    fmt=mk, ms=6, color='0.25', lw=1.0, label=lab, zorder=OBS_Z)
     h = [Line2D([], [], color='0.3', ls='-', lw=2,
                 label=r'$m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm halo})$'),
          Line2D([], [], color='0.3', ls=':', lw=2,
-                label=r'$m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm BCG})$')]
-    leg = ax.legend(handles=h, loc='upper left', bbox_to_anchor=(0.0, 0.88), fontsize=7.5)
+                label=r'$m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm BCG})$'),
+         Line2D([], [], color='0.3', ls='--', lw=2,
+                label=r'$(m_{\rm ICS} + m_{\star,\rm BCG})/(m_{\rm ICS} + m_{\star,\rm halo})$')]
+    leg = ax.legend(handles=h, loc='upper left', bbox_to_anchor=(0.0, 0.92), fontsize=7.5)
     ax.add_artist(leg)
-    ax.legend(loc='lower right', fontsize=7.5)
+    ax.legend(loc='lower left', bbox_to_anchor=(0.26, 0.0), fontsize=7.5)
     ax.set_xlim(12.4, 15.7)
     ax.set_ylim(0.0, 1.0)
-    ax.set_ylabel('ICS fraction')
-    ax.set_title('two definitions of the ICS fraction', fontsize=9.5)
+    ax.set_ylabel('fraction of stars')
+    ax.set_title('definitions of the ICS fraction, and the BCG + ICS share', fontsize=9.5)
 
 
 # Brough+24 (MNRAS 528 771): mock observations of their simulated clusters give
@@ -1550,14 +1668,14 @@ def _conversion_panel(ax, data, names):
         f = ics / (ics + h_bcg(r)[cl])                # of BCG + ICS, as the kinematic fraction
         a, m, b = np.percentile(f, (16, 50, 84))
         ax.axvspan(a, b, color=RUNS[name][1], alpha=0.2, lw=0, zorder=0)
-        ax.axvline(m, color='k', ls=RUNS[name][2], lw=1.0, zorder=2)
+        ax.axvline(m, color=RUNS[name][1], ls=RUNS[name][2], lw=1.3, zorder=2)
     ax.errorbar([BROUGH_KIN[0]], [BROUGH_OBS[0]], xerr=[BROUGH_KIN[1]], yerr=[BROUGH_OBS[1]],
                 fmt='o', mfc='white', mec='k', ecolor='k', ms=6, lw=0.9, zorder=6)
     h = [Line2D([], [], color='k', lw=1.3, label='Brough+24 conversion'),
          Line2D([], [], marker='o', mfc='white', mec='k', ls='none',
                 label='Brough+24 simulated clusters'),
-         Line2D([], [], color='k', ls='--', lw=1.0, label='SAGE16 clusters (median)'),
-         Line2D([], [], color='k', ls='-', lw=1.0, label='SAGE26 clusters (median)')]
+         Line2D([], [], color=RUNS['SAGE16'][1], ls=RUNS['SAGE16'][2], lw=1.3, label='SAGE16 clusters (median)'),
+         Line2D([], [], color=RUNS['SAGE26'][1], ls=RUNS['SAGE26'][2], lw=1.3, label='SAGE26 clusters (median)')]
     ax.legend(handles=h, loc='upper left', fontsize=7.2)
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 0.4)
@@ -1571,11 +1689,11 @@ def plot_3_observer(data):
     unchanged and converted and the definitions, joined on one Mvir axis."""
     print('Figure 3: what an observer would see')
     names = [n for n in MAIN if n in data]
-    fig = plt.figure(figsize=(5.4, 11.5))
-    gs = fig.add_gridspec(2, 1, height_ratios=(1, 3.1), hspace=0.17,
+    fig = plt.figure(figsize=(5.4, 12.0))
+    gs = fig.add_gridspec(2, 1, height_ratios=(1, 3.3), hspace=0.15,
                           top=0.975, bottom=0.045, left=0.16, right=0.97)
     _conversion_panel(fig.add_subplot(gs[0]), data, names)
-    low = gs[1].subgridspec(3, 1, hspace=0.0)
+    low = gs[1].subgridspec(3, 1, hspace=0.0, height_ratios=(1, 1, 1.25))
     axes = [fig.add_subplot(low[0])]
     axes += [fig.add_subplot(low[k], sharex=axes[0]) for k in (1, 2)]
     for ax, (title, view, kind), top in zip(axes[:2], VIEWS, (False, True)):
@@ -1584,7 +1702,7 @@ def plot_3_observer(data):
         ax.set_ylim(-0.35, 0.85)
         ax.set_yticks([-0.2, 0.0, 0.2, 0.4, 0.6])
     _definitions_panel(axes[2], data, names)
-    axes[2].set_ylim(0.0, 1.12)
+    axes[2].set_ylim(0.0, 1.3)
     axes[2].set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
     for ax in axes:
         t = ax.get_title()
@@ -1626,6 +1744,9 @@ def report_round6(data):
                 f'{a:.1f}: {f:.3f} (N={int(n)})' for a, f, n in z0['lost_share'] if n))
         else:
             print(f'{name}: no ICS_lost in the output (run the exp-ics-lost-route branch)')
+        if 'acc_share' in z0:
+            print(f'{name}: ICS arrived with infalling haloes (summed, median [16-84], N): ' + '; '.join(
+                f'{k}: {a:.3f}, {m:.3f} [{lo:.2f}-{hi:.2f}], {N}' for k, (a, m, lo, hi, N) in z0['acc_share'].items()))
         z, f = prog_fics(R)
         print('  progenitor f_ICS: ' + ', '.join(f'z={a:.2f}: {b:.3f}' for a, b in zip(z, f)))
     # central galaxies of clusters matched to DeMaio+20 at z ~ 1.5 (M500c 1.4-5.7e14),
@@ -1656,6 +1777,102 @@ def report_round6(data):
         r = a['smf'] / np.maximum(b[data[base]['z0']]['smf'], 1)
         print(f'{name} / {base} z = 0 SMF: ' + ', '.join(
             f'log m* {x:.1f}: {r[np.argmin(np.abs(c - x))]:.2f}' for x in (10.0, 10.5, 11.0, 11.5, 12.0)))
+        print('    galaxies above log m* 11 | 11.5 | 12: ' + ' | '.join(
+            f"{int(b[data[base]['z0']]['smf'][c > x].sum())} -> {int(a['smf'][c > x].sum())}"
+            for x in (11.0, 11.5, 12.0)))
+
+
+TABLE_MASS_BINS = ((14.0, 14.2), (14.9, 15.1))   # "10^14" and "10^15" in the text
+
+
+def report_table(data):
+    """The summary table of the paper, as LaTeX rows: medians over groups and
+    clusters of f_ICS, ICS/(ICS+BCG) and the (BCG+ICS) share, and the median
+    log BCG, BCG + ICS, satellite and total stellar mass at Mvir = 10^14 and 10^15."""
+    print('\nSummary table (groups | clusters; masses at log Mvir 14.0-14.2 and 14.9-15.1):')
+    for name in data:
+        r = data[name]['snaps'][data[name]['z0']]
+        with np.errstate(all='ignore'):
+            ics, bcg, f = (r[k].astype(float) for k in ('h_ics', 'h_bcg', 'h_f'))
+            tot = ics / f                                   # ICS + all the halo's stars
+            kin, share, sat = ics / (ics + bcg), (bcg + ics) / tot, tot - ics - bcg
+        cells = []
+        for q in (f, kin, share):
+            for lo, hi in ((13.0, 14.0), (14.0, 16.0)):
+                s = (r['h_lmv'] >= lo) & (r['h_lmv'] < hi)
+                cells.append(f'{np.nanmedian(q[s]):.2f}')
+        for q in (bcg, bcg + ics, sat, tot):
+            for lo, hi in TABLE_MASS_BINS:
+                s = (r['h_lmv'] >= lo) & (r['h_lmv'] < hi) & (q > 0)
+                cells.append(f'{np.log10(np.median(q[s])):.2f}')
+        print(f'{label(name)} & ' + ' & '.join(cells) + r' \\')
+
+
+def report_mf_table(data):
+    """The appendix table: log10 phi [Mpc^-3 dex^-1] of the ICS mass function of
+    all haloes, per MF_EDGES bin, for each model at the redshifts of Figure 2."""
+    names = [n for n in MAIN if n in data]
+    R0 = data[names[0]]
+    snaps = []
+    for zt in MF_TARGET_Z[::2]:
+        s_ = snap_near(R0, zt)
+        if s_ not in snaps:
+            snaps.append(s_)
+    cen = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
+    cols = []
+    for snap in snaps:
+        for name in names:
+            R = data[name]
+            n_all = R['snaps'][snap]['mf'][len(MF_HALO_COLOURS)].astype(float)
+            with np.errstate(divide='ignore'):
+                cols.append(np.log10(n_all / R['hdr']['volume'] / MF_BW))
+    cols = np.array(cols)
+    keep = np.isfinite(cols).any(axis=0) & (cen >= 5.5)
+    print('\nICS mass function table (all haloes; columns: ' + ', '.join(
+        f'z={redshift(R0, s):.2f} {n}' for s in snaps for n in names) + '):')
+    for j in np.flatnonzero(keep):
+        print(f'{cen[j]:.3f} & ' + ' & '.join(f'{c:.2f}' if np.isfinite(c) else '--'
+                                              for c in cols[:, j]) + r' \\')
+
+
+# BCG + ICS within 100 kpc, as Contini & Gu (2020, ApJ 901, 128) do it: the ICS follows an
+# NFW profile with c_ICS = gamma c_DM, truncated at R200c; the BCG lies within 100 kpc.
+# c_DM from Diemer & Joyce (2019) via COLOSSUS (ours).  Compared with DeMaio+20 (MNRAS 491,
+# 3751, Chabrier): r < 100 kpc at z = 0.40, log M* = 0.37 log(M500c / 2e14) + 11.92 (their
+# Fig. 4), and the z ~ 1.5 clusters of M500c = 1.4-5.7e14 Msun.
+M100_GAMMA = (3.0, 5.0)
+
+
+def report_m100(data):
+    """Model BCG + ICS within 100 kpc against DeMaio+20."""
+    from colossus.cosmology import cosmology
+    from colossus.halo import mass_adv
+    cosmology.setCosmology('planck15')
+    mu = lambda y: np.log1p(y) - y / (1 + y)
+    print('\nBCG + ICS within 100 kpc (Contini & Gu 2020 profile) against DeMaio+20:')
+    for name, R in data.items():
+        hh = R['hdr']['hubble_h']
+        for zt in (0.4, 1.55):
+            s_ = snap_near(R, zt)
+            z, r = redshift(R, s_), R['snaps'][s_]
+            sel = r['h_lmv'] >= 13.9
+            mv = 10 ** r['h_lmv'][sel].astype(float) * hh
+            _, r200, c200 = mass_adv.changeMassDefinitionCModel(mv, z, 'vir', '200c', c_model='diemer19')
+            m500, _, _ = mass_adv.changeMassDefinitionCModel(mv, z, 'vir', '500c', c_model='diemer19')
+            m500 = m500 / hh
+            x = np.minimum(100.0 / (r200 / hh), 1.0)
+            b, i = r['h_bcg'][sel].astype(float), r['h_ics'][sel].astype(float)
+            out = []
+            for g in M100_GAMMA:
+                m = b + i * mu(g * c200 * x) / mu(g * c200)
+                if zt < 1:
+                    w = (m500 >= 1e14) & (m500 < 1e15)
+                    res = np.median(np.log10(m[w]) - (0.37 * np.log10(m500[w] / 2e14) + 11.92))
+                    out.append(f'gamma {g:.0f}: x{10 ** res:.2f} of the relation (N={w.sum()})')
+                else:
+                    w = (m500 >= 1.4e14) & (m500 < 5.7e14)
+                    out.append(f'gamma {g:.0f}: {np.median(m[w]):.2g} (N={w.sum()})')
+            print(f'  {name} z={z:.2f}: ' + '; '.join(out))
 
 
 def report_fates(data):
@@ -1739,10 +1956,11 @@ def report_more(data):
 # output directories and writes a SLURM array that runs them all.  Each run writes
 # only what this script reads: the snapshots nearest NEEDED_Z (plus z = 0.19, the
 # fallback before z = 0), the fields below, no histories, no Mentari, compressed,
-# over the full volume.  The binary must include the ICS_lost field.
+# over the full volume.  The binary must include the ICS_lost field, and write
+# ICS_accrete when OutputFields names it (both on the ics-lost-output branch).
 PAR_TEMPLATES = {'SAGE26': 'input/miniuchuu.par', 'SAGE16': 'input/miniuchuu_vanilla.par'}
 RUN_SNAPS = (48, 44, 39, 34, 32, 27, 23, 17, 13, 10, 9)    # miniUchuu: z = 0.02 ... 5.7
-RUN_FIELDS = ('StellarMass', 'IntraClusterStars', 'ICS_lost', 'Mvir', 'Type',
+RUN_FIELDS = ('StellarMass', 'IntraClusterStars', 'ICS_lost', 'ICS_accrete', 'Mvir', 'Type',
               'CentralGalaxyIndex', 'GalaxyIndex', 'mergeType')
 RUN_COMMON = dict(FirstFile='000', LastFile='511', OutputFormat='sage_hdf5',
                   SaveFullSFH=0, SaveFullMH=0, SaveFullICS=0,
@@ -1895,6 +2113,9 @@ def main():
     report(data)
     report_more(data)
     report_fates(data)
+    report_table(data)
+    report_mf_table(data)
+    report_m100(data)
     report_round6(data)
 
 
