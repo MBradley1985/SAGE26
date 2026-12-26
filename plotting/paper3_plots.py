@@ -1000,7 +1000,7 @@ def plot_1_fics(data):
             k = np.argmin(np.abs(z[g] - 0.85))
             up = RUNS[name][3] < 1                    # beta = 1 below its line, clear of the progenitors
             bx.text(z[g][k], F[g, 0, 1][k] + (0.012 if up else -0.012), r'$\beta_{\rm clock}=%g$' % RUNS[name][3],
-                    color=RUNS[name][1], fontsize=7.5, ha='left', va='bottom' if up else 'top')
+                    color=RUNS[name][1], fontsize=9.5, ha='left', va='bottom' if up else 'top')
     for name in names:                                # main progenitors of the z = 0 clusters
         z, f = prog_fics(data[name])
         bx.plot(z, f, color=RUNS[name][1], ls=':', lw=1.4, marker='o', ms=3,
@@ -1646,7 +1646,7 @@ def _definitions_panel(ax, data, names):
                 label=r'$(m_{\rm ICS} + m_{\star,\rm BCG})/(m_{\rm ICS} + m_{\star,\rm halo})$')]
     leg = ax.legend(handles=h, loc='upper left', bbox_to_anchor=(0.0, 0.92), fontsize=7.5)
     ax.add_artist(leg)
-    ax.legend(loc='lower left', bbox_to_anchor=(0.24, 0.0), fontsize=7.5)
+    ax.legend(loc='lower left', bbox_to_anchor=(0.24, 0.0), fontsize=7, labelspacing=0.25)
     ax.set_xlim(12.4, 15.7)
     ax.set_ylim(0.0, 1.0)
     ax.set_ylabel('fraction of stars')
