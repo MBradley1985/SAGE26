@@ -1025,8 +1025,8 @@ def plot_1_fics(data):
                 ls='-' if nocgm else '-.', lw=0.9, alpha=0.9 if nocgm else 0.8,
                 label=lab if nocgm else None)
         if not nocgm:                                 # the two clocks labelled on their lines
-            k = np.argmin(np.abs(z[g] - 0.85))
-            up = RUNS[name][3] < 1                    # beta = 1 below its line, clear of the progenitors
+            up = True                                 # above its line; beta = 1 at low z, clear of lines
+            k = np.argmin(np.abs(z[g] - (0.85 if RUNS[name][3] < 1 else 0.10)))
             bx.text(z[g][k], F[g, 0, 1][k] + (0.012 if up else -0.012), r'$\beta_{\rm clock}=%g$' % RUNS[name][3],
                     color=RUNS[name][1], fontsize=9.5, ha='left', va='bottom' if up else 'top')
     for name in names:                                # main progenitors of the z = 0 clusters
@@ -1735,7 +1735,9 @@ def plot_3_observer(data):
     fig = plt.figure(figsize=(5.4, 12.0))
     gs = fig.add_gridspec(2, 1, height_ratios=(1, 3.3), hspace=0.15,
                           top=0.975, bottom=0.045, left=0.16, right=0.97)
-    _conversion_panel(fig.add_subplot(gs[0]), data, names)
+    ax0 = fig.add_subplot(gs[0])
+    _conversion_panel(ax0, data, names)
+    ax0.set_title('(a) ' + ax0.get_title(), fontsize=ax0.title.get_fontsize())
     low = gs[1].subgridspec(3, 1, hspace=0.0, height_ratios=(1, 1, 1.25))
     axes = [fig.add_subplot(low[0])]
     axes += [fig.add_subplot(low[k], sharex=axes[0]) for k in (1, 2)]
@@ -1747,8 +1749,8 @@ def plot_3_observer(data):
     _definitions_panel(axes[2], data, names)
     axes[2].set_ylim(0.0, 1.3)
     axes[2].set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
-    for ax in axes:
-        t = ax.get_title()
+    for ax, letter in zip(axes, ('(b)', '(c)', '(d)')):
+        t = letter + ' ' + ax.get_title()
         ax.set_title('')
         ax.text(0.5, 0.97, t, transform=ax.transAxes, ha='center', va='top', fontsize=9)
     for ax in axes[:2]:
