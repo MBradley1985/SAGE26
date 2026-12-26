@@ -2005,6 +2005,7 @@ RUN_COMMON = dict(FirstFile='000', LastFile='511', OutputFormat='sage_hdf5',
                   DarkSAGEMode=0, DustySAGEMode=0, CompressOutputOn=1,
                   OutputFields=','.join(RUN_FIELDS))
 RUN_EXTRA = {'SAGE26_noCGM': dict(CGMrecipeOn=0)}          # Paper I's toggle, no recalibration
+VANILLA_EXTRA = dict(FeedbackReheatingEpsilon='3.0')        # every SAGE16 run, whatever its template says
 SLURM_FILE = 'run_paper3.slurm'
 # The full Millennium runs start from the mini-Millennium templates (same model parameters)
 # with the tree files of the full volume; the tree directory is given with --sim-dir.
@@ -2013,6 +2014,8 @@ MILL_SNAPS = (63, 55, 48, 42, 41, 36, 32, 27, 24, 21, 18)  # Millennium: z = 0 .
 MILL_TREES = dict(FirstFile='0', LastFile='511', NumSimulationTreeFiles='512',
                   TreeName='trees_063', TreeType='lhalo_binary', BoxSize='500.0')
 MILL_SLURM_FILE = 'run_paper3_millennium.slurm'
+MILL_SIM_DIR = '/fred/oz004/simulations/Millennium'       # the full Millennium trees on NT
+MILL_SNAP_LIST = 'millennium.alist'
 SLURM_HEAD = '''#!/bin/bash
 #SBATCH --job-name=SAGE26_miniUchuu_ICS_paper
 #SBATCH --array=0-{last}
@@ -2093,7 +2096,7 @@ def make_runs(par_dir='input/paper3'):
     for name in RUNS:
         model, beta = name.split('_')[0], RUNS[name][3]
         values = dict(RUN_COMMON, OutputDir=BIG_DIRS[name], MergerTimeFactor=f'{beta:.1f}',
-                      **RUN_EXTRA.get(name, {}))
+                      **RUN_EXTRA.get(name, {}), **(VANILLA_EXTRA if model == 'SAGE16' else {}))
         if known is not None and set(values) - known:
             sys.exit(f'{name}: this SAGE26 does not know {sorted(set(values) - known)}')
         path = os.path.join(par_dir, f'miniuchuu_{name.lower().replace(".", "")}.par')
@@ -2110,12 +2113,12 @@ def make_runs(par_dir='input/paper3'):
 
 def make_millennium_runs(sim_dir, par_dir='input/paper3'):
     """Par files, output directories and the SLURM array for SAGE16 and SAGE26 on the
-    full Millennium trees in *sim_dir* (trees_063.0 ... trees_063.511 and millennium.a_list)."""
+    full Millennium trees in *sim_dir* (trees_063.0 ... trees_063.511 and the snapshot list)."""
     for t in MILL_TEMPLATES.values():
         if not os.path.exists(t):
             sys.exit(f'missing template {t} (run from the SAGE26 root)')
     sim_dir = os.path.join(sim_dir, '')
-    for f in ('trees_063.0', 'millennium.a_list'):
+    for f in ('trees_063.0', MILL_SNAP_LIST):
         if not os.path.exists(sim_dir + f):
             print(f'warning: {sim_dir + f} not found; check --sim-dir')
     known = _par_keys()
@@ -2123,8 +2126,9 @@ def make_millennium_runs(sim_dir, par_dir='input/paper3'):
     configs = []
     for name in MILL_RUNS:
         values = dict(RUN_COMMON, **MILL_TREES, SimulationDir=sim_dir,
-                      FileWithSnapList=sim_dir + 'millennium.a_list',
-                      OutputDir=MILL_DIRS[name], MergerTimeFactor='2.0')
+                      FileWithSnapList=sim_dir + MILL_SNAP_LIST,
+                      OutputDir=MILL_DIRS[name], MergerTimeFactor='2.0',
+                      **(VANILLA_EXTRA if name == 'SAGE16' else {}))
         if known is not None and set(values) - known:
             sys.exit(f'{name}: this SAGE26 does not know {sorted(set(values) - known)}')
         path = os.path.join(par_dir, f'millennium_full_{name.lower()}.par')
@@ -2164,13 +2168,11 @@ def main():
                    help='write the par files, output directories and SLURM array for every run, then stop')
     p.add_argument('--sim', choices=('miniuchuu', 'millennium'), default='miniuchuu',
                    help='with --make-runs: the miniUchuu runs, or SAGE16 and SAGE26 on the full Millennium')
-    p.add_argument('--sim-dir', default=None,
-                   help='with --make-runs --sim millennium: the directory of the full Millennium trees')
+    p.add_argument('--sim-dir', default=MILL_SIM_DIR,
+                   help=f'with --make-runs --sim millennium: the full Millennium trees (default {MILL_SIM_DIR})')
     a = p.parse_args()
     if a.make_runs:
         if a.sim == 'millennium':
-            if not a.sim_dir:
-                sys.exit('--sim millennium needs --sim-dir (the full Millennium tree directory)')
             make_millennium_runs(a.sim_dir)
         else:
             make_runs()
