@@ -2025,12 +2025,15 @@ RUN_COMMON = dict(FirstFile='000', LastFile='511', OutputFormat='sage_hdf5',
 RUN_EXTRA = {'SAGE26_noCGM': dict(CGMrecipeOn=0)}          # Paper I's toggle, no recalibration
 VANILLA_EXTRA = dict(FeedbackReheatingEpsilon='3.0')        # every SAGE16 run, whatever its template says
 SLURM_FILE = 'run_paper3.slurm'
-# The two full Millennium runs start from the mini-Millennium templates (same model
-# parameters) with the 512 tree files of the full volume in MILL_SIM_DIR.
-MILL_TEMPLATES = {'SAGE26': 'input/millennium.par', 'SAGE16': 'input/millennium_vanilla.par'}
+# The two full Millennium runs use the miniUchuu templates (the same models) with the
+# Millennium simulation in place of miniUchuu: its cosmology, particle mass, box and the
+# 512 tree files in MILL_SIM_DIR (as in the NT Millennium par file).  RadioModeEfficiency
+# is 0.08 h in both models, so it is scaled by h.
 MILL_SNAPS = (63, 55, 48, 42, 41, 36, 32, 27, 24, 21, 18)  # Millennium, if its snapshot list is not found
-MILL_TREES = dict(FirstFile='0', LastFile='511', NumSimulationTreeFiles='512',
-                  TreeName='trees_063', TreeType='lhalo_binary', BoxSize='500.0')
+MILL_SIM = dict(Omega='0.25', OmegaLambda='0.75', BaryonFrac='0.17', Hubble_h='0.73',
+                PartMass='0.0860657', BoxSize='500', LastSnapShotNr='63',
+                FirstFile='0', LastFile='511', NumSimulationTreeFiles='512',
+                TreeName='trees_063', TreeType='lhalo_binary')
 MILL_SIM_DIR = '/fred/oz004/simulations/Millennium'       # the full Millennium trees on NT
 MILL_SNAP_LIST = 'millennium.alist'
 SLURM_HEAD = '''#!/bin/bash
@@ -2075,7 +2078,7 @@ def _par_keys():
     if not os.path.exists(src):
         return None
     import re
-    return set(re.findall(r'REG\("([A-Za-z0-9_]+)"', open(src).read()))
+    return {k.lower() for k in re.findall(r'REG\("([A-Za-z0-9_]+)"', open(src).read())}
 
 
 def par_value(template, key):
@@ -2107,30 +2110,32 @@ def snaps_for(template, values, fallback):
 def write_par(template, path, values, snaps=RUN_SNAPS):
     """Copy *template* with each key in *values* set (existing lines replaced in
     place, new keys appended) and the snapshot list set to *snaps*."""
-    left, out, seen = dict(values), [], set()
+    left = {k.lower(): (k, v) for k, v in values.items()}       # SAGE reads keys case-blind
+    out, seen = [], set()
     for line in open(template).read().splitlines():
         key = line.split()[0] if line.strip() and not line.lstrip().startswith(('%', ';')) else None
-        if key is not None and key != '->' and key in seen:    # SAGE rejects a key set twice
+        lk = key.lower() if key else None
+        if lk is not None and key != '->' and lk in seen:      # SAGE rejects a key set twice
             out.append('% ' + line)
             continue
-        seen.add(key)
+        seen.add(lk)
         if key == '->':
             line = '-> ' + ' '.join(map(str, snaps))
         elif key == 'NumOutputs':
             line = f'NumOutputs        {len(snaps)}'
-        elif key in left:
-            line = f'{key:<27} {left.pop(key)}'
+        elif lk in left:
+            line = f'{key:<27} {left.pop(lk)[1]}'
         out.append(line)
     if left:
         out += ['', '% set by plotting/paper3_plots.py --make-runs']
-        out += [f'{k:<27} {v}' for k, v in left.items()]
+        out += [f'{k:<27} {v}' for k, v in left.values()]
     with open(path, 'w') as f:
         f.write('\n'.join(out) + '\n')
 
 
 def make_runs(par_dir='input/paper3'):
     """Par files, output directories and the SLURM array for every run in RUNS."""
-    for t in list(PAR_TEMPLATES.values()) + list(MILL_TEMPLATES.values()):
+    for t in PAR_TEMPLATES.values():
         if not os.path.exists(t):
             sys.exit(f'missing template {t} (run from the SAGE26 root)')
     sim_dir = os.path.join(MILL_SIM_DIR, '')
@@ -2145,12 +2150,16 @@ def make_runs(par_dir='input/paper3'):
         mill = name.endswith('_Millennium')
         values = dict(RUN_COMMON, OutputDir=BIG_DIRS[name], MergerTimeFactor=f'{beta:.1f}',
                       **RUN_EXTRA.get(name, {}), **(VANILLA_EXTRA if model == 'SAGE16' else {}))
-        if mill:                                      # the full Millennium trees instead
-            values.update(MILL_TREES, SimulationDir=sim_dir, FileWithSnapList=sim_dir + MILL_SNAP_LIST)
-        if known is not None and set(values) - known:
-            sys.exit(f'{name}: this SAGE26 does not know {sorted(set(values) - known)}')
+        template = PAR_TEMPLATES[model]
+        if mill:                                      # the full Millennium simulation instead
+            values.update(MILL_SIM, SimulationDir=sim_dir, FileWithSnapList=sim_dir + MILL_SNAP_LIST)
+            eff, h0 = par_value(template, 'RadioModeEfficiency'), par_value(template, 'Hubble_h')
+            if eff and h0:                            # 0.08 h in both models
+                values['RadioModeEfficiency'] = f'{float(eff) * float(MILL_SIM["Hubble_h"]) / float(h0):.4f}'
+        unknown = sorted(k for k in values if k.lower() not in known) if known is not None else []
+        if unknown:
+            sys.exit(f'{name}: this SAGE26 does not know {unknown}')
         path = os.path.join(par_dir, ('' if mill else 'miniuchuu_') + f'{name.lower().replace(".", "")}.par')
-        template = (MILL_TEMPLATES if mill else PAR_TEMPLATES)[model]
         write_par(template, path, values, snaps_for(template, values, MILL_SNAPS if mill else RUN_SNAPS))
         os.makedirs(BIG_DIRS[name], exist_ok=True)
         configs.append(path)
