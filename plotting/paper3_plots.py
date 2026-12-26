@@ -886,7 +886,7 @@ def obs_label(p):
 OBS_Z = 50                            # observations are drawn above everything else
 
 
-def obs_mark(ax, e, x, marker, colour, ms=6.5, zorder=OBS_Z, k=1.0):
+def obs_mark(ax, e, x, marker, colour, ms=6.5, zorder=OBS_Z, k=1.0, alpha=1.0):
     """One observed system at x: open marker, the mass range of a sample as a
     bar (the range times k, as the mass is), an arrow for a lower limit."""
     xerr = None
@@ -897,11 +897,12 @@ def obs_mark(ax, e, x, marker, colour, ms=6.5, zorder=OBS_Z, k=1.0):
                 lolims=bool(e.get('lower')), fmt='', marker=marker, ls='none', ms=ms,
                 mfc='none', mec=colour,
                 ecolor=colour, mew=0.9, lw=0.8, capsize=3 if e.get('lower') else 0,
-                zorder=zorder)
+                zorder=zorder, alpha=alpha)
 
 
 OBS_ZCMAP = plt.get_cmap('plasma')
 OBS_ZNORM = matplotlib.colors.Normalize(0.0, 2.0)
+OBS_FADE_Z = 0.5                      # Fig. 1 top: systems above this redshift are faded
 
 
 def obs_points(ax, colour='0.25', zcolour=False):
@@ -913,7 +914,9 @@ def obs_points(ax, colour='0.25', zcolour=False):
     for e in ICL_CAT:
         if e['m'] is not None:
             c = OBS_ZCMAP(OBS_ZNORM(e['z'])) if zcolour else obs_colour(e['paper'], colour)
-            obs_mark(ax, e, lmvir(e), mk[e['paper']], c, k=to_mvir(e['mdef'], e['z']))
+            fade = zcolour and e['z'] > OBS_FADE_Z          # far from the model's z = 0.02
+            obs_mark(ax, e, lmvir(e), mk[e['paper']], c, k=to_mvir(e['mdef'], e['z']),
+                     alpha=0.35 if fade else 1.0)
     if zcolour:
         return [Line2D([], [], marker=mk[p], ls='none', mfc='none', mec=colour, mew=0.9,
                        label=obs_label(p)) for p in legend_order(mk)]
@@ -1205,8 +1208,6 @@ def plot_2_ics_mf(data):
         for col, kind in enumerate(('ics', 'bi')):
             ax, rax = main_and_strip(fig, blocks[i // 2][i % 2, col])
             _mf_panel(ax, rax, data, names, ref, snap, kind)
-            if i == nrows - 1 and kind == 'ics':
-                legend_ax = ax
             ax.set_yscale('log')
             ax.set_xlim(5.5, 13.6)
             ax.set_ylim(1e-6, 1e-1)
@@ -1234,9 +1235,9 @@ def plot_2_ics_mf(data):
                for i, (c, l) in enumerate(zip(MF_HALO_COLOURS, MF_HALO_LABELS))]
     handles += [Line2D([], [], color='k', lw=0.8, alpha=0.45, label='all haloes')]
     handles += [Line2D([], [], color='0.3', lw=1.5, ls=RUNS[n][2], label=label(n)) for n in names]
-    legend_ax.legend(handles=handles, loc='upper left', fontsize=7,
-                     labelspacing=0.25, handlelength=2.2)
-    fig.subplots_adjust(bottom=0.06, top=0.97)
+    fig.legend(handles=handles, loc='upper center', ncol=3, fontsize=9.5,
+               bbox_to_anchor=(0.5, 1.0), handlelength=2.2, columnspacing=1.5, frameon=False)
+    fig.subplots_adjust(bottom=0.06, top=0.935)
     save(fig, 'fig2_ics_mass_function')
 
 
@@ -1671,7 +1672,18 @@ def _definitions_panel(ax, data, names):
                 label=r'$(m_{\rm ICS} + m_{\star,\rm BCG})/(m_{\rm ICS} + m_{\star,\rm halo})$')]
     leg = ax.legend(handles=h, loc='upper left', bbox_to_anchor=(0.0, 0.92), fontsize=7.5)
     ax.add_artist(leg)
-    ax.legend(loc='lower left', bbox_to_anchor=(0.24, 0.0), fontsize=7, labelspacing=0.25)
+    hs, ls_ = ax.get_legend_handles_labels()
+    opn = [i for i, l in enumerate(ls_) if any(l == k[1] for k in KLUGE_BCG_ICL)]
+    fil = [i for i in range(len(ls_)) if i not in opn]
+    lg = ax.legend([hs[i] for i in opn], [ls_[i] for i in opn], loc='lower left',
+                   bbox_to_anchor=(0.24, 0.155), fontsize=7, labelspacing=0.25,
+                   title='open: compare with dotted', title_fontsize=7, alignment='left',
+                   frameon=True, facecolor='white', edgecolor='none', framealpha=0.9)
+    ax.add_artist(lg)
+    ax.legend([hs[i] for i in fil], [ls_[i] for i in fil], loc='lower left',
+              bbox_to_anchor=(0.24, 0.0), fontsize=7, labelspacing=0.25,
+              title='filled: compare with dashed', title_fontsize=7, alignment='left',
+              frameon=True, facecolor='white', edgecolor='none', framealpha=0.9)
     ax.set_xlim(12.4, 15.7)
     ax.set_ylim(0.0, 1.0)
     ax.set_ylabel('fraction of stars')
@@ -1848,8 +1860,9 @@ def report_table(data):
 
 
 def report_mf_table(data):
-    """The appendix table: log10 phi [Mpc^-3 dex^-1] of the ICS mass function of
-    all haloes, per MF_EDGES bin, for each model at the redshifts of Figure 2."""
+    """The appendix tables: log10 phi [Mpc^-3 dex^-1] of the ICS and of the BCG + ICS
+    mass functions of all haloes (as the thin grey lines of Figure 2), per MF_EDGES
+    bin, for each model at the redshifts of Figure 2."""
     names = [n for n in MAIN if n in data]
     R0 = data[names[0]]
     snaps = []
@@ -1858,20 +1871,26 @@ def report_mf_table(data):
         if s_ not in snaps:
             snaps.append(s_)
     cen = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
-    cols = []
-    for snap in snaps:
-        for name in names:
-            R = data[name]
-            n_all = R['snaps'][snap]['mf'][len(MF_HALO_COLOURS)].astype(float)
-            with np.errstate(divide='ignore'):
-                cols.append(np.log10(n_all / R['hdr']['volume'] / MF_BW))
-    cols = np.array(cols)
-    keep = np.isfinite(cols).any(axis=0) & (cen >= 5.5)
-    print('\nICS mass function table (all haloes; columns: ' + ', '.join(
-        f'z={redshift(R0, s):.2f} {n}' for s in snaps for n in names) + '):')
-    for j in np.flatnonzero(keep):
-        print(f'{cen[j]:.3f} & ' + ' & '.join(f'{c:.2f}' if np.isfinite(c) else '--'
-                                              for c in cols[:, j]) + r' \\')
+    for kind, title in (('ics', 'ICS'), ('bi', 'BCG + ICS')):
+        cols = []
+        for snap in snaps:
+            for name in names:
+                R = data[name]
+                r = R['snaps'][snap]
+                if kind == 'ics':
+                    n_all = r['mf'][len(MF_HALO_COLOURS)].astype(float)
+                else:
+                    n_h = mf_bcg_ics(r)
+                    n_all = np.full(cen.size, np.nan) if n_h is None else n_h.sum(axis=0)
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    cols.append(np.log10(n_all / R['hdr']['volume'] / MF_BW))
+        cols = np.array(cols)
+        keep = np.isfinite(cols).any(axis=0) & (cen >= 5.5)
+        print(f'\n{title} mass function table (all haloes; columns: ' + ', '.join(
+            f'z={redshift(R0, s):.2f} {n}' for s in snaps for n in names) + '):')
+        for j in np.flatnonzero(keep):
+            print(f'{cen[j]:.3f} & ' + ' & '.join(f'{c:.2f}' if np.isfinite(c) else '--'
+                                                  for c in cols[:, j]) + r' \\')
 
 
 # BCG + ICS within 100 kpc, as Contini & Gu (2020, ApJ 901, 128) do it: the ICS follows an
