@@ -789,10 +789,10 @@ def snap_near(R, z):
 FICS_LABEL = r'$f_{\rm ICS} = m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm halo})$'
 
 
-def cluster_note(ax):
+def cluster_note(ax, y=0.04, va='bottom'):
     """The f vs z panels show clusters only: say so in the panel."""
-    ax.text(0.97, 0.04, r'$M_{\rm vir} > 10^{14}\,{\rm M}_\odot$', transform=ax.transAxes,
-            ha='right', va='bottom', fontsize=8)
+    ax.text(0.97, y, r'$M_{\rm vir} > 10^{14}\,{\rm M}_\odot$', transform=ax.transAxes,
+            ha='right', va=va, fontsize=8)
 
 
 def fics_mass_pct(R):
@@ -994,7 +994,13 @@ def plot_1_fics(data):
         g = np.isfinite(F[:, 0, 1])
         nocgm = name.endswith('noCGM')
         bx.plot(z[g], F[g, 0, 1], color='0.45' if nocgm else RUNS[name][1],
-                ls='-' if nocgm else '-.', lw=0.9, alpha=0.9 if nocgm else 0.8, label=lab)
+                ls='-' if nocgm else '-.', lw=0.9, alpha=0.9 if nocgm else 0.8,
+                label=lab if nocgm else None)
+        if not nocgm:                                 # the two clocks labelled on their lines
+            k = np.argmin(np.abs(z[g] - 0.85))
+            up = RUNS[name][3] < 1                    # beta = 1 below its line, clear of the progenitors
+            bx.text(z[g][k], F[g, 0, 1][k] + (0.012 if up else -0.012), r'$\beta_{\rm clock}=%g$' % RUNS[name][3],
+                    color=RUNS[name][1], fontsize=7.5, ha='left', va='bottom' if up else 'top')
     for name in names:                                # main progenitors of the z = 0 clusters
         z, f = prog_fics(data[name])
         bx.plot(z, f, color=RUNS[name][1], ls=':', lw=1.4, marker='o', ms=3,
@@ -1002,7 +1008,7 @@ def plot_1_fics(data):
     obs_clusters_z(bx)
     bx.legend(loc='upper left', ncol=2, fontsize=7.5, columnspacing=1.0, handlelength=1.8)
     bx.set_ylabel(FICS_LABEL)
-    cluster_note(bx)
+    cluster_note(bx, 0.96, 'top')
     bx.set_xlim(-0.05, 2.2)
     bx.set_ylim(0.0, 1.0)
     _strip_axis(rbx, ref)
@@ -1529,10 +1535,12 @@ VIEWS = (
     ('as the model gives it', lambda f: f, 'f'),
     ('with the Brough+24 kinematic conversion', kinematic_to_observed, 'bcg'),
 )
-# Kluge+21 (ApJS 252 27): the ICL is 34% of the BCG + ICL light with a
-# surface-brightness cut and 52% with a double-Sersic fit (their sample of 49
-# BCGs, log Mvir 14.5-15 as in ICL_CAT).
-KLUGE_BCG_ICL = ((0.34, 'Kluge+21, SB cut'), (0.52, 'Kluge+21, double S\u00e9rsic'))
+# Kluge+21 (ApJS 252 27): the ICL share of the BCG + ICL light with their four methods,
+# a surface-brightness cut (34%), the excess over a de Vaucouleurs fit (48%), a double-
+# Sersic fit (52%) and a luminosity cut (71%) (their sample of 49 BCGs, log Mvir 14.5-15
+# as in ICL_CAT).
+KLUGE_BCG_ICL = ((0.34, 'Kluge+21, SB cut'), (0.48, 'Kluge+21, dV excess'),
+                 (0.52, 'Kluge+21, double S\u00e9rsic'), (0.71, 'Kluge+21, luminosity cut'))
 # Observed (BCG + ICL) share of all the stars: Gonzalez+07 (ApJ 666 147) 40% within
 # r500 for M500 = 6e13-1e15 (log M500 given here, converted to Mvir in the panel);
 # Kluge+21 28 +/- 17% for their clusters (log Mvir 14.5-15).
@@ -1621,7 +1629,7 @@ def _definitions_panel(ax, data, names):
             med = np.array([np.nanmedian(y[k == i]) if np.isfinite(y[k == i]).sum() >= MIN_COUNT
                             else np.nan for i in range(c.size)])
             ax.plot(c, med, color=RUNS[name][1], ls=ls, lw=lw)
-    for (y, lab), mk in zip(KLUGE_BCG_ICL, ('v', '^')):     # ICL / (BCG + ICL)
+    for (y, lab), mk in zip(KLUGE_BCG_ICL, ('v', '<', '^', '>')):     # ICL / (BCG + ICL)
         ax.errorbar([14.70], [y], xerr=[0.20], fmt=mk, ms=6, mfc='white', mec='0.25',
                     ecolor='0.25', lw=1.0, label=lab, zorder=OBS_Z)
     k5 = np.log10(to_mvir('500c', 0.1))
@@ -1638,7 +1646,7 @@ def _definitions_panel(ax, data, names):
                 label=r'$(m_{\rm ICS} + m_{\star,\rm BCG})/(m_{\rm ICS} + m_{\star,\rm halo})$')]
     leg = ax.legend(handles=h, loc='upper left', bbox_to_anchor=(0.0, 0.92), fontsize=7.5)
     ax.add_artist(leg)
-    ax.legend(loc='lower left', bbox_to_anchor=(0.26, 0.0), fontsize=7.5)
+    ax.legend(loc='lower left', bbox_to_anchor=(0.24, 0.0), fontsize=7.5)
     ax.set_xlim(12.4, 15.7)
     ax.set_ylim(0.0, 1.0)
     ax.set_ylabel('fraction of stars')
