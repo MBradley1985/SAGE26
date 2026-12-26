@@ -1675,15 +1675,13 @@ def _definitions_panel(ax, data, names):
     hs, ls_ = ax.get_legend_handles_labels()
     opn = [i for i, l in enumerate(ls_) if any(l == k[1] for k in KLUGE_BCG_ICL)]
     fil = [i for i in range(len(ls_)) if i not in opn]
-    lg = ax.legend([hs[i] for i in opn], [ls_[i] for i in opn], loc='lower left',
-                   bbox_to_anchor=(0.24, 0.155), fontsize=7, labelspacing=0.25,
-                   title='open: compare with dotted', title_fontsize=7, alignment='left',
-                   frameon=True, facecolor='white', edgecolor='none', framealpha=0.9)
+    kw = dict(loc='upper left', fontsize=7.5, labelspacing=0.25, title_fontsize=7.5,
+              alignment='left', frameon=False)             # below the panel, side by side
+    lg = ax.legend([hs[i] for i in opn], [ls_[i] for i in opn], bbox_to_anchor=(0.02, -0.17),
+                   title='open: compare with dotted', **kw)
     ax.add_artist(lg)
-    ax.legend([hs[i] for i in fil], [ls_[i] for i in fil], loc='lower left',
-              bbox_to_anchor=(0.24, 0.0), fontsize=7, labelspacing=0.25,
-              title='filled: compare with dashed', title_fontsize=7, alignment='left',
-              frameon=True, facecolor='white', edgecolor='none', framealpha=0.9)
+    ax.legend([hs[i] for i in fil], [ls_[i] for i in fil], bbox_to_anchor=(0.52, -0.17),
+              title='filled: compare with dashed', **kw)
     ax.set_xlim(12.4, 15.7)
     ax.set_ylim(0.0, 1.0)
     ax.set_ylabel('fraction of stars')
