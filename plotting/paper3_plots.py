@@ -402,7 +402,8 @@ def read_header(directory):
     return hdr
 
 
-OPTIONAL_FIELDS = ('ICS_lost', 'ICS_accrete')   # written only by the ics-lost-output branch
+OPTIONAL_FIELDS = ('ICS_lost', 'ICS_accrete',   # written only by the ics-lost-output branch
+                   'BulgeMass', 'MergerBulgeMass', 'InstabilityBulgeMass', 'SfrDisk', 'SfrBulge')
 
 
 def _read(files, snap, fields):
@@ -507,7 +508,8 @@ def reduce_snapshot(args):
     files, snap, conv, ids = args
     t0 = time.time()
     d = _read(files, snap, ('StellarMass', 'IntraClusterStars', 'Mvir', 'Type',
-                            'CentralGalaxyIndex', 'GalaxyIndex', 'ICS_lost', 'ICS_accrete'))
+                            'CentralGalaxyIndex', 'GalaxyIndex', 'ICS_lost', 'ICS_accrete',
+                            'BulgeMass', 'MergerBulgeMass', 'InstabilityBulgeMass', 'SfrDisk', 'SfrBulge'))
     r = dict(snap=snap, ngal=int(d['StellarMass'].size))
     if d['StellarMass'].size:                   # galaxy stellar mass function (counts per SMF_BW dex)
         with np.errstate(divide='ignore'):
@@ -536,6 +538,19 @@ def reduce_snapshot(args):
     # ICS from satellites whose subhalo the halo finder lost (branch runs only)
     lost = (np.bincount(idx, weights=d['ICS_lost'], minlength=n) * conv
             if d['ICS_lost'].size == d['StellarMass'].size else None)
+    # How the cluster central galaxies were built (runs that wrote the bulge split): medians of
+    # the disc share (stars formed in the disc), the merger-bulge share (satellite stars and
+    # merger bursts), the instability-bulge share, and the specific star formation rate
+    if d['MergerBulgeMass'].size == d['StellarMass'].size and d['SfrDisk'].size == d['StellarMass'].size:
+        cl = (d['Type'] == 0) & (d['Mvir'] * conv >= 1e14) & (d['StellarMass'] > 0)
+        if cl.any():
+            ms = d['StellarMass'][cl]
+            r['bcg_parts'] = dict(
+                n=int(cl.sum()),
+                disc=float(np.median((ms - d['BulgeMass'][cl]) / ms)),
+                merger=float(np.median(d['MergerBulgeMass'][cl] / ms)),
+                instability=float(np.median(d['InstabilityBulgeMass'][cl] / ms)),
+                ssfr=float(np.median((d['SfrDisk'][cl] + d['SfrBulge'][cl]) / (ms * conv))))
     # ICS that arrived already formed with infalling haloes (branch runs only)
     acc = (np.bincount(idx, weights=d['ICS_accrete'], minlength=n) * conv
            if d['ICS_accrete'].size == d['StellarMass'].size else None)
@@ -1752,6 +1767,12 @@ def report_round6(data):
                 f'{a:.1f}: {f:.3f} (N={int(n)})' for a, f, n in z0['lost_share'] if n))
         else:
             print(f'{name}: no ICS_lost in the output (run the exp-ics-lost-route branch)')
+        for zt in (1.5, 0.0):                          # how the cluster central galaxies were built
+            bp = R['snaps'][snap_near(R, zt)].get('bcg_parts')
+            if bp:
+                print(f'{name}: cluster centrals at z = {redshift(R, snap_near(R, zt)):.2f} (N={bp["n"]}), '
+                      f'median shares: disc {bp["disc"]:.2f}, merger bulge {bp["merger"]:.2f}, '
+                      f'instability bulge {bp["instability"]:.2f}; sSFR {bp["ssfr"]:.2e} /yr')
         if 'acc_share' in z0:
             print(f'{name}: ICS arrived with infalling haloes (summed, median [16-84], N): ' + '; '.join(
                 f'{k}: {a:.3f}, {m:.3f} [{lo:.2f}-{hi:.2f}], {N}' for k, (a, m, lo, hi, N) in z0['acc_share'].items()))
@@ -1969,7 +1990,8 @@ def report_more(data):
 PAR_TEMPLATES = {'SAGE26': 'input/miniuchuu.par', 'SAGE16': 'input/miniuchuu_vanilla.par'}
 RUN_SNAPS = (48, 44, 39, 34, 32, 27, 23, 17, 13, 10, 9)    # miniUchuu: z = 0.02 ... 5.7
 RUN_FIELDS = ('StellarMass', 'IntraClusterStars', 'ICS_lost', 'ICS_accrete', 'Mvir', 'Type',
-              'CentralGalaxyIndex', 'GalaxyIndex', 'mergeType')
+              'CentralGalaxyIndex', 'GalaxyIndex', 'mergeType',
+              'BulgeMass', 'MergerBulgeMass', 'InstabilityBulgeMass', 'SfrDisk', 'SfrBulge')
 RUN_COMMON = dict(FirstFile='000', LastFile='511', OutputFormat='sage_hdf5',
                   SaveFullSFH=0, SaveFullMH=0, SaveFullICS=0,
                   MentariSEDOn=0, MentariOutput=0, MentariICSOn=0,
