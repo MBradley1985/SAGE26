@@ -69,6 +69,29 @@ static const int OPT_OPTION[] = { DARKSAGE_OUTPUT_FIELDS(OPT_IS_DARK) DUSTY_OUTP
 #undef OPT_IS_ICS
 #define NUM_OPTIONAL_FIELDS ((int) (sizeof(OPT_WIDTHS) / sizeof(OPT_WIDTHS[0])))
 
+/*
+ * ics_channels_on -- whether the ICS channel fields (ICS_disrupt, ICS_accrete, ICS_sum_mt) are
+ * written: with SaveFullICS, or when OutputFields names one of them.  The model tracks these
+ * fields in every run, so naming them needs no histories.
+ */
+static int ics_channels_on(const struct params *run_params)
+{
+    if(run_params->WriteFullICS == 1) return 1;
+    const char *list = run_params->OutputFields;
+    if(list[0] == '\0') return 0;
+    for(int k = 0; k < NUM_OPTIONAL_FIELDS; k++) {
+        if(OPT_OPTION[k] != OPT_ICS) continue;
+        const size_t n = strlen(OPT_NAMES[k]);
+        for(const char *start = list; ; ) {
+            const size_t len = strcspn(start, ",");
+            if(len == n && strncmp(start, OPT_NAMES[k], n) == 0) return 1;
+            if(start[len] == '\0') break;
+            start += len + 1;
+        }
+    }
+    return 0;
+}
+
 // Local Proto-Types //
 static int32_t generate_field_metadata(char (*field_names)[MAX_STRING_LEN], char (*field_descriptions)[MAX_STRING_LEN],
                                        char (*field_units)[MAX_STRING_LEN], hsize_t *field_dtypes);
@@ -488,7 +511,7 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
         }
     }
 
-    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->WriteFullICS) {
+    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || ics_channels_on(run_params)) {
         for(int32_t snap_idx = 0; snap_idx < run_params->NumSnapOutputs; snap_idx++) {
             const int32_t ds_status = create_darksage_datasets(file_id, snap_idx, run_params);
             if(ds_status != EXIT_SUCCESS) return ds_status;
@@ -565,7 +588,7 @@ int32_t initialize_hdf5_galaxy_files(const int filenr, struct save_info *save_in
             DARK_DUSTY_OUTPUT_FIELDS(DARKSAGE_FIELD_MALLOC)
         }
         {
-            const int mode_on = (run_params->WriteFullICS == 1);
+            const int mode_on = ics_channels_on(run_params);
             ICS_CHANNEL_OUTPUT_FIELDS(DARKSAGE_FIELD_MALLOC)
         }
 #undef DARKSAGE_FIELD_MALLOC
@@ -1185,7 +1208,7 @@ static int32_t prepare_galaxy_for_hdf5_output(const struct GALAXY *g, struct sav
         }
 #undef DUSTY_FIELD_PACK
     }
-    if(run_params->WriteFullICS) {
+    if(ics_channels_on(run_params)) {
         // ICS assembly fields (same packing as the DarkSAGE/Dusty fields)
 #define ICS_FIELD_PACK(name, width, desc, unit) \
         memcpy(&save_info->buffer_output_gals[output_snap_idx].ds_##name[(size_t) gals_in_buffer * (width)], \
@@ -1475,7 +1498,7 @@ static int32_t trigger_buffer_write(const int32_t snap_idx, const int32_t num_to
         }
     }
 
-    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || run_params->WriteFullICS) {
+    if(run_params->DarkSAGEMode >= 1 || run_params->DustySAGEMode >= 1 || ics_channels_on(run_params)) {
         const int32_t ds_status = write_darksage_datasets(snap_idx, num_to_write, save_info, run_params);
         if(ds_status != EXIT_SUCCESS) return ds_status;
     }
@@ -1588,7 +1611,7 @@ static void history_files(const struct params *run_params, int track[8], int to_
 static int optional_field_on(const int k, const struct params *run_params)
 {
     const int dark = (run_params->DarkSAGEMode >= 1), dusty = (run_params->DustySAGEMode >= 1);
-    const int option[4] = {dark, dusty, dark && dusty, run_params->WriteFullICS == 1};
+    const int option[4] = {dark, dusty, dark && dusty, ics_channels_on(run_params)};
     if(!option[OPT_OPTION[k]]) return 0;
 
     const char *list = run_params->OutputFields;
