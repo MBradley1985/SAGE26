@@ -943,9 +943,9 @@ def obs_clusters_z(ax, colour='0.25'):
 def _strip_axis(rax, ref):
     rax.set_yscale('log')
     rax.axhline(1.0, color='0.6', lw=0.7, zorder=0)
-    rax.set_ylim(0.1, 4.0)
-    rax.set_yticks([0.1, 0.25, 0.5, 1, 2])          # no label at the top edge,
-    rax.set_yticklabels(['0.1', '0.25', '0.5', '1', '2'])   # where the panel above ends
+    rax.set_ylim(0.3, 1.5)                           # the model ratios lie at 0.4-1
+    rax.set_yticks([0.4, 0.6, 1])                    # no label at the top edge,
+    rax.set_yticklabels(['0.4', '0.6', '1'])         # where the panel above ends
     rax.minorticks_off()
     rax.set_ylabel(r'ratio')                         # SAGE26 over the reference run
 
@@ -961,15 +961,19 @@ def plot_1_fics(data):
     z0 = data[names[0]]['z0']
     ax.text(0.97, 0.96, rf'$z = {redshift(data[names[0]], z0):.2f}$', transform=ax.transAxes,
             ha='right', va='top')
-    ax.legend(handles=ho, loc='upper left', ncol=1, fontsize=7.9, handletextpad=0.3,
-                    borderaxespad=0.25, labelspacing=0.1, markerscale=1.15)  # the runs' legend is in the lower panel
+    for h in ho:                                     # mass definitions are in Table 2
+        h.set_label(h.get_label().split(' (')[0] + (' (lower limit)' if 'lower limit' in h.get_label()
+                    else ' (no mass)' if 'no mass' in h.get_label() else ''))
+    ax.legend(handles=ho, loc='lower left', bbox_to_anchor=(-0.02, 1.01), ncol=3, fontsize=8.2,
+              handletextpad=0.2, columnspacing=0.8, labelspacing=0.25, borderaxespad=0.0,
+              markerscale=1.0)                         # above the panel; the runs' legend is below
     cax = ax.inset_axes([0.70, 0.86, 0.26, 0.025])      # observed redshift, below z = 0.02
     cb = fig.colorbar(matplotlib.cm.ScalarMappable(OBS_ZNORM, OBS_ZCMAP), cax=cax,
                       orientation='horizontal', ticks=[0, 0.5, 1, 1.5, 2])
     cb.ax.tick_params(labelsize=7, length=2)
     cb.set_label('observed redshift', fontsize=7, labelpad=1)
 
-    ax.set_xlim(10.8, 15.7)                          # room for the observations' legend
+    ax.set_xlim(12.4, 15.7)
     ax.set_xticks(np.arange(12.5, 15.6, 0.5))
     ax.set_ylim(0.0, 1.0)
     _strip_axis(rax, ref)
@@ -1006,7 +1010,7 @@ def plot_1_fics(data):
         if nc >= MIN_CLUSTERS and zz - zlast > gap:       # no overlapping labels
             first = zlast < 0
             gap = 0.3 if first else 0.15                  # the first carries 'N ='
-            rbx.text(zz, 1.75, (r'$N = $' if first else '') + f'{nc}', ha='left' if first else 'center',
+            rbx.text(zz, 1.25, (r'$N = $' if first else '') + f'{nc}', ha='left' if first else 'center',
                      va='center', fontsize=9, color='0.3')
             zlast = zz
     # thin lines: SAGE26 with a shorter merger clock, and without its CGM treatment
@@ -1213,21 +1217,24 @@ def plot_2_ics_mf(data):
             ax.set_ylim(1e-6, 1e-1)
             ax.set_yticks([1e-5, 1e-4, 1e-3, 1e-2, 1e-1])
             ax.text(0.95, 0.93, rf'$z = {redshift(R0, snap):.2f}$', transform=ax.transAxes,
-                    ha='right', va='top')
+                    ha='right', va='top', fontsize=14)
+            for a_ in (ax, rax):                       # printed at ~0.7 of its size
+                a_.tick_params(labelsize=13)
             if i == 0:
-                ax.set_title('ICS' if kind == 'ics' else 'BCG + ICS', fontsize=11)
+                ax.set_title('ICS' if kind == 'ics' else 'BCG + ICS', fontsize=15)
             rax.axhline(0.0, color='0.6', lw=0.7, zorder=0)
             rax.set_ylim(-1.5, 1.5)
             rax.set_yticks([-1, 0, 1])
             if col == 0:
-                ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$')
-                rax.set_ylabel(r'$\log_{10}$ ratio')
+                ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$', fontsize=15)
+                rax.set_ylabel(r'$\log_{10}$ ratio', fontsize=12)
             else:
                 ax.tick_params(labelleft=False)
                 rax.tick_params(labelleft=False)
             if i == nrows - 1:
                 rax.set_xlabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$' if kind == 'ics' else
-                               r'$\log_{10}((m_{\rm ICS} + m_{\star,\rm BCG})\ [{\rm M}_\odot])$')
+                               r'$\log_{10}((m_{\rm ICS} + m_{\star,\rm BCG})\ [{\rm M}_\odot])$',
+                               fontsize=15)
             elif i % 2 == 0:
                 rax.tick_params(labelbottom=False)
     handles = [Line2D([], [], color=c, lw=1.5, alpha=0.55 if i == 0 else 1.0,
@@ -1235,8 +1242,8 @@ def plot_2_ics_mf(data):
                for i, (c, l) in enumerate(zip(MF_HALO_COLOURS, MF_HALO_LABELS))]
     handles += [Line2D([], [], color='k', lw=0.8, alpha=0.45, label='all haloes')]
     handles += [Line2D([], [], color='0.3', lw=1.5, ls=RUNS[n][2], label=label(n)) for n in names]
-    fig.legend(handles=handles, loc='upper center', ncol=3, fontsize=9.5,
-               bbox_to_anchor=(0.5, 1.0), handlelength=2.2, columnspacing=1.5, frameon=False)
+    fig.legend(handles=handles, loc='upper center', ncol=3, fontsize=12.5,
+               bbox_to_anchor=(0.5, 1.035), handlelength=2.2, columnspacing=1.5, frameon=False)
     fig.subplots_adjust(bottom=0.06, top=0.935)
     save(fig, 'fig2_ics_mass_function')
 
@@ -1670,20 +1677,22 @@ def _definitions_panel(ax, data, names):
                 label=r'$m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm BCG})$'),
          Line2D([], [], color='0.3', ls='--', lw=2,
                 label=r'$(m_{\rm ICS} + m_{\star,\rm BCG})/(m_{\rm ICS} + m_{\star,\rm halo})$')]
-    leg = ax.legend(handles=h, loc='upper left', bbox_to_anchor=(0.0, 0.92), fontsize=7.5)
-    ax.add_artist(leg)
+    for x, y, t in ((13.62, 1.03, r'$m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm BCG})$ (dotted)'),
+                    (12.45, 1.03, r'BCG + ICS share (dashed)'),
+                    (12.5, 0.07, r'$m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm halo})$ (solid)')):
+        ax.text(x, y, t, fontsize=8.5, color='0.2', ha='left', va='center')   # curves labelled
     hs, ls_ = ax.get_legend_handles_labels()
     opn = [i for i, l in enumerate(ls_) if any(l == k[1] for k in KLUGE_BCG_ICL)]
     fil = [i for i in range(len(ls_)) if i not in opn]
     kw = dict(loc='upper left', fontsize=7.5, labelspacing=0.25, title_fontsize=7.5,
               alignment='left', frameon=False)             # below the panel, side by side
     lg = ax.legend([hs[i] for i in opn], [ls_[i] for i in opn], bbox_to_anchor=(0.02, -0.17),
-                   title='open: compare with dotted', **kw)
+                   title=r'open: ICL/(BCG + ICL), compare with dotted', **kw)
     ax.add_artist(lg)
     ax.legend([hs[i] for i in fil], [ls_[i] for i in fil], bbox_to_anchor=(0.52, -0.17),
-              title='filled: compare with dashed', **kw)
+              title=r'filled: (BCG + ICL)/all stars, compare with dashed', **kw)
     ax.set_xlim(12.4, 15.7)
-    ax.set_ylim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.08)
     ax.set_ylabel('fraction of stars')
     ax.set_title('definitions of the ICS fraction, and the BCG + ICS share', fontsize=9.5)
 
