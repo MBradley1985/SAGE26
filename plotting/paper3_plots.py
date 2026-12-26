@@ -86,6 +86,10 @@ RUNS = {
 }
 # --box big: the 400 Mpc/h miniUchuu runs (directory names on the supercomputer)
 BIG_DIRS = {k: f'./output/paper3_miniUchuu/{k}/' for k in RUNS}   # written by --make-runs
+# --box millennium: SAGE16 and SAGE26 on the full (500 Mpc/h)^3 Millennium trees, the trees
+# SAGE16 was calibrated on (written by --make-runs --sim millennium)
+MILL_RUNS = ('SAGE16', 'SAGE26')
+MILL_DIRS = {k: f'./output/paper3_millennium_full/{k}/' for k in MILL_RUNS}
 BETA_RUNS = ('SAGE26_beta1.0', 'SAGE26_beta0.5', 'SAGE16_beta1.0', 'SAGE16_beta0.5')   # beta_clock runs: numbers in the report only
 MAIN = ('SAGE16', 'SAGE26')          # figures 1-3
 REFERENCE = 'SAGE16'                 # residual strips are run / SAGE16
@@ -1876,15 +1880,18 @@ def report_m100(data):
     """Model BCG + ICS within 100 kpc against DeMaio+20."""
     from colossus.cosmology import cosmology
     from colossus.halo import mass_adv
-    cosmology.setCosmology('planck15')
     mu = lambda y: np.log1p(y) - y / (1 + y)
     print('\nBCG + ICS within 100 kpc (Contini & Gu 2020 profile) against DeMaio+20:')
     for name, R in data.items():
         hh = R['hdr']['hubble_h']
+        cosmology.setCosmology('millennium' if abs(hh - 0.73) < 0.01 else 'planck15')
         for zt in (0.4, 1.55):
             s_ = snap_near(R, zt)
             z, r = redshift(R, s_), R['snaps'][s_]
             sel = r['h_lmv'] >= 13.9
+            if not sel.any():
+                print(f'  {name} z={z:.2f}: no clusters')
+                continue
             mv = 10 ** r['h_lmv'][sel].astype(float) * hh
             _, r200, c200 = mass_adv.changeMassDefinitionCModel(mv, z, 'vir', '200c', c_model='diemer19')
             m500, _, _ = mass_adv.changeMassDefinitionCModel(mv, z, 'vir', '500c', c_model='diemer19')
@@ -1999,6 +2006,13 @@ RUN_COMMON = dict(FirstFile='000', LastFile='511', OutputFormat='sage_hdf5',
                   OutputFields=','.join(RUN_FIELDS))
 RUN_EXTRA = {'SAGE26_noCGM': dict(CGMrecipeOn=0)}          # Paper I's toggle, no recalibration
 SLURM_FILE = 'run_paper3.slurm'
+# The full Millennium runs start from the mini-Millennium templates (same model parameters)
+# with the tree files of the full volume; the tree directory is given with --sim-dir.
+MILL_TEMPLATES = {'SAGE26': 'input/millennium.par', 'SAGE16': 'input/millennium_vanilla.par'}
+MILL_SNAPS = (63, 55, 48, 42, 41, 36, 32, 27, 24, 21, 18)  # Millennium: z = 0 ... 6.2
+MILL_TREES = dict(FirstFile='0', LastFile='511', NumSimulationTreeFiles='512',
+                  TreeName='trees_063', TreeType='lhalo_binary', BoxSize='500.0')
+MILL_SLURM_FILE = 'run_paper3_millennium.slurm'
 SLURM_HEAD = '''#!/bin/bash
 #SBATCH --job-name=SAGE26_miniUchuu_ICS_paper
 #SBATCH --array=0-{last}
@@ -2044,16 +2058,20 @@ def _par_keys():
     return set(re.findall(r'REG\("([A-Za-z0-9_]+)"', open(src).read()))
 
 
-def write_par(template, path, values):
+def write_par(template, path, values, snaps=RUN_SNAPS):
     """Copy *template* with each key in *values* set (existing lines replaced in
-    place, new keys appended) and the snapshot list set to RUN_SNAPS."""
-    left, out = dict(values), []
+    place, new keys appended) and the snapshot list set to *snaps*."""
+    left, out, seen = dict(values), [], set()
     for line in open(template).read().splitlines():
         key = line.split()[0] if line.strip() and not line.lstrip().startswith(('%', ';')) else None
+        if key is not None and key != '->' and key in seen:    # SAGE rejects a key set twice
+            out.append('% ' + line)
+            continue
+        seen.add(key)
         if key == '->':
-            line = '-> ' + ' '.join(map(str, RUN_SNAPS))
+            line = '-> ' + ' '.join(map(str, snaps))
         elif key == 'NumOutputs':
-            line = f'NumOutputs        {len(RUN_SNAPS)}'
+            line = f'NumOutputs        {len(snaps)}'
         elif key in left:
             line = f'{key:<27} {left.pop(key)}'
         out.append(line)
@@ -2090,6 +2108,38 @@ def make_runs(par_dir='input/paper3'):
           f'python3 plotting/paper3_plots.py --box big --refresh')
 
 
+def make_millennium_runs(sim_dir, par_dir='input/paper3'):
+    """Par files, output directories and the SLURM array for SAGE16 and SAGE26 on the
+    full Millennium trees in *sim_dir* (trees_063.0 ... trees_063.511 and millennium.a_list)."""
+    for t in MILL_TEMPLATES.values():
+        if not os.path.exists(t):
+            sys.exit(f'missing template {t} (run from the SAGE26 root)')
+    sim_dir = os.path.join(sim_dir, '')
+    for f in ('trees_063.0', 'millennium.a_list'):
+        if not os.path.exists(sim_dir + f):
+            print(f'warning: {sim_dir + f} not found; check --sim-dir')
+    known = _par_keys()
+    os.makedirs(par_dir, exist_ok=True)
+    configs = []
+    for name in MILL_RUNS:
+        values = dict(RUN_COMMON, **MILL_TREES, SimulationDir=sim_dir,
+                      FileWithSnapList=sim_dir + 'millennium.a_list',
+                      OutputDir=MILL_DIRS[name], MergerTimeFactor='2.0')
+        if known is not None and set(values) - known:
+            sys.exit(f'{name}: this SAGE26 does not know {sorted(set(values) - known)}')
+        path = os.path.join(par_dir, f'millennium_full_{name.lower()}.par')
+        write_par(MILL_TEMPLATES[name], path, values, MILL_SNAPS)
+        os.makedirs(MILL_DIRS[name], exist_ok=True)
+        configs.append(path)
+        print(f'{name:16s} {path}  ->  {MILL_DIRS[name]}')
+    head = SLURM_HEAD.replace('miniUchuu', 'Millennium').replace('--mem-per-cpu=1GB', '--mem-per-cpu=2GB')
+    head = head.replace('--time=02:00:00', '--time=06:00:00')
+    with open(MILL_SLURM_FILE, 'w') as f:
+        f.write(head.format(last=len(configs) - 1, configs='\n'.join(f'  "{c}"' for c in configs)))
+    print(f'wrote {MILL_SLURM_FILE}: sbatch {MILL_SLURM_FILE}, then '
+          f'python3 plotting/paper3_plots.py --box millennium --refresh')
+
+
 # ========================== DRIVER ==========================
 
 FIGS = {1: (plot_1_fics,), 2: (plot_2_ics_mf,), 3: (plot_3_observer,)}
@@ -2101,8 +2151,9 @@ def main():
     p.add_argument('--figs', type=int, nargs='+', default=sorted(FIGS))
     p.add_argument('--replot', action='store_true', help='draw from the saved reductions only')
     p.add_argument('--refresh', action='store_true', help='re-read every run')
-    p.add_argument('--box', choices=('small', 'big'), default='small',
-                   help='small = microUchuu runs in output/paper3/; big = miniUchuu runs')
+    p.add_argument('--box', choices=('small', 'big', 'millennium'), default='small',
+                   help='small = microUchuu runs in output/paper3/; big = miniUchuu runs; '
+                        'millennium = SAGE16 and SAGE26 on the full Millennium trees')
     p.add_argument('--run', action='append', default=[], metavar='NAME=DIR',
                    help='override a run directory, e.g. SAGE26=/path/')
     p.add_argument('--out', default=OUT_DIR, help='directory for the figures')
@@ -2111,15 +2162,32 @@ def main():
     p.add_argument('--workers', type=int, default=WORKERS)
     p.add_argument('--make-runs', action='store_true',
                    help='write the par files, output directories and SLURM array for every run, then stop')
+    p.add_argument('--sim', choices=('miniuchuu', 'millennium'), default='miniuchuu',
+                   help='with --make-runs: the miniUchuu runs, or SAGE16 and SAGE26 on the full Millennium')
+    p.add_argument('--sim-dir', default=None,
+                   help='with --make-runs --sim millennium: the directory of the full Millennium trees')
     a = p.parse_args()
     if a.make_runs:
-        make_runs()
+        if a.sim == 'millennium':
+            if not a.sim_dir:
+                sys.exit('--sim millennium needs --sim-dir (the full Millennium tree directory)')
+            make_millennium_runs(a.sim_dir)
+        else:
+            make_runs()
         return
     if a.box == 'big':
         for k, v in BIG_DIRS.items():
             RUNS[k] = (v,) + RUNS[k][1:]
         if a.out == OUT_DIR:
             a.out = './output/miniUchuu/paper3/'
+    elif a.box == 'millennium':
+        for k in list(RUNS):
+            if k in MILL_DIRS:
+                RUNS[k] = (MILL_DIRS[k],) + RUNS[k][1:]
+            else:
+                del RUNS[k]
+        if a.out == OUT_DIR:
+            a.out = './output/paper3_millennium_full/plots/'
     OUT_DIR = os.path.join(a.out, '')
     REDUCTIONS = a.reductions or os.path.join(OUT_DIR, 'paper3_reductions.pkl')
     for item in a.run:
