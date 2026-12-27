@@ -15,24 +15,29 @@
 #
 # MPI, as SAGE26 runs: every task reads its own run of the model_N.hdf5 files (whole files,
 # split so each task has about the same number of galaxies), works out its part of every
-# figure, and task 0 combines the parts and draws. Memory is shared out the same way, so
-# 3900 MB a core is plenty when there are enough tasks; a task can hold no less than one
-# file, so tasks beyond the number of files have nothing to do (the run prints a note):
-# use at most as many tasks as the SAGE run had (its number of model_N.hdf5 files).
-#   Shin-Uchuu: 1 node, 64 tasks (the defaults)
-#   Uchuu (4.2e9 galaxies at Snap_48, 384 files): 2 nodes, 128 tasks:
-#     sbatch --nodes=2 --export=ALL,SCRIPTS=local run_allresults.slurm output/uchuu ...
+# figure, and task 0 combines the parts and draws. Memory is shared out the same way.
+#
+# Sizes, from timing mini-Millennium (local ~11 us of CPU per galaxy, history ~1.5 us per
+# galaxy per snapshot) and ~45-65 bytes per galaxy for the largest plot, shared by the tasks.
+# 4 tasks (4 CPUs) in every case; only the memory and time change:
+#   Shin-Uchuu (<=5.1e8 galaxies a snapshot, 8 snapshots), local + history: ~35 GB, ~3 CPU-h
+#     -> the defaults: 4 tasks, 40G, 2 h
+#   Uchuu (4.2e9 galaxies at Snap_48), local: ~200-270 GB, ~13 CPU-h (~3.5 h on 4 tasks):
+#     sbatch --mem=250G --time=06:00:00 --export=ALL,SCRIPTS=local run_allresults.slurm output/uchuu ...
+# Use no more tasks than the run has model_N.hdf5 files (a task holds whole files).
+# The sacct line at the end gives each script's peak memory per task and CPU time: size the
+# next run from it.
+#
 # Needs mpi4py in the Python used (pip install --user mpi4py, with the MPI module SAGE26 was
 # built with loaded); without it a multi-task run stops at once rather than draw every figure
 # in every task.
 #SBATCH --job-name=SAGE26_allresults
 #SBATCH --output=%x_%j.out
 #SBATCH --partition=milan
-#SBATCH --nodes=1
-#SBATCH --ntasks-per-node=64
+#SBATCH --ntasks=4
 #SBATCH --cpus-per-task=1
-#SBATCH --mem-per-cpu=3900M
-#SBATCH --time=1-00:00:00
+#SBATCH --mem=40G
+#SBATCH --time=02:00:00
 
 module purge
 ml restore basic
