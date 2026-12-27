@@ -542,14 +542,18 @@ SED_BESIDE = {}     # model file -> the SED file beside it
 # The values are the same bytes h5py gives. The readers run this same code.
 BLOCK_CODE = r'''
 import os, time, zlib
+from concurrent.futures import ThreadPoolExecutor
 import h5py
 import numpy as np
 
-BLOCK_GAP = int(float(os.environ.get('ALLRESULTS_BLOCK_GAP', 1 << 20)))
-BLOCK_MAX = 8 << 20                      # bytes per request at most
+BLOCK_GAP = int(float(os.environ.get('ALLRESULTS_BLOCK_GAP', 32 << 10)))
+BLOCK_THREADS = max(1, int(os.environ.get('ALLRESULTS_BLOCK_THREADS', 8)))
+BLOCK_MAX = 2 << 20                      # bytes per request at most
 _BLOCK_DELAY = float(os.environ.get('ALLRESULTS_TEST_READ_DELAY', 0))    # (tests: per request)
 _blk_files = {}                          # path -> (h5py file, descriptor), the last two
 _blk_tables = {}                         # (path, group, field) -> chunk table, or False
+_blk_pool = []
+BLOCK_STATS = [0, 0]                     # requests, bytes asked of the disk
 
 
 def _blk_open(path):
@@ -566,7 +570,8 @@ def _blk_open(path):
 
 
 def _blk_table(path, group, field):
-    """How one field is stored, if block_read can read it itself (else False)."""
+    """How one field is stored, if block_read can read it itself (else False). Where its
+    chunks lie is kept in arrays (20 B a chunk), for the last two files only."""
     key = (path, group, field)
     if key not in _blk_tables:
         ds = _blk_open(path)[0][group][field]
@@ -576,16 +581,18 @@ def _blk_table(path, group, field):
             filters = [plist.get_filter(i)[0] for i in range(plist.get_nfilters())]
             if (ds.chunks is not None and ds.ndim == 1 and ds.dtype.kind in 'fiub' and
                     all(c in (h5py.h5z.FILTER_DEFLATE, h5py.h5z.FILTER_SHUFFLE) for c in filters)):
-                table = {'ds': ds, 'C': ds.chunks[0], 'dtype': ds.dtype, 'filters': filters,
-                         'chunks': None}
+                C = ds.chunks[0]
+                n = -(-ds.shape[0] // C)
+                table = {'ds': ds, 'C': C, 'dtype': ds.dtype, 'filters': filters,
+                         'offset': np.full(n, -2, np.int64),    # -2 not looked up, -1 not written
+                         'size': np.zeros(n, np.int64), 'mask': np.zeros(n, np.uint32)}
                 if hasattr(ds.id, 'chunk_iter'):     # all chunks in one pass
-                    chunks = {}
+                    table['offset'][:] = -1
 
-                    def note(info):
-                        chunks[info.chunk_offset[0] // table['C']] = (info.byte_offset, info.size,
-                                                                      info.filter_mask)
+                    def note(info, t=table):
+                        c = info.chunk_offset[0] // C
+                        t['offset'][c], t['size'][c], t['mask'][c] = info.byte_offset, info.size, info.filter_mask
                     ds.id.chunk_iter(note)
-                    table['chunks'] = chunks
         except Exception:
             table = False
         _blk_tables[key] = table
@@ -594,16 +601,19 @@ def _blk_table(path, group, field):
 
 def _blk_chunk(table, c):
     """(byte offset, size, filter mask) of chunk c, None if it was never written."""
-    if table['chunks'] is not None:
-        return table['chunks'].get(c)
-    info = table['ds'].id.get_chunk_info_by_coord((c * table['C'],))
-    if info.byte_offset is None:
+    if table['offset'][c] == -2:
+        info = table['ds'].id.get_chunk_info_by_coord((c * table['C'],))
+        table['offset'][c] = -1 if info.byte_offset is None else info.byte_offset
+        table['size'][c], table['mask'][c] = info.size or 0, info.filter_mask or 0
+    if table['offset'][c] < 0:
         return None
-    return info.byte_offset, info.size, info.filter_mask
+    return int(table['offset'][c]), int(table['size'][c]), int(table['mask'][c])
 
 
 def _blk_pread(fd, n, offset):
     parts = []
+    BLOCK_STATS[0] += 1
+    BLOCK_STATS[1] += n
     while n > 0:
         b = os.pread(fd, n, offset)
         if not b:
@@ -633,7 +643,8 @@ def _blk_decode(raw, mask, table):
 
 def block_read(path, group, fields, start, stop, outs):
     """Rows start:stop of these fields of one file into outs (one array of stop-start rows
-    each), in as few requests to the disk as the chunks allow."""
+    each). Chunks less than BLOCK_GAP apart are read in one request; BLOCK_THREADS requests
+    are in flight at once (the waiting on the disk releases Python's lock)."""
     f, fd = _blk_open(path)
     tables, wanted = [], []
     for j, field in enumerate(fields):
@@ -652,20 +663,32 @@ def block_read(path, group, fields, start, stop, outs):
         tables.append(table)
         wanted += spots
     wanted.sort()
-    i = 0
+    runs, i = [], 0
     while i < len(wanted):
         first, end, k = wanted[i][0], wanted[i][0] + wanted[i][1], i + 1
         while (k < len(wanted) and wanted[k][0] - end <= BLOCK_GAP and
                wanted[k][0] + wanted[k][1] - first <= BLOCK_MAX):
             end = max(end, wanted[k][0] + wanted[k][1])
             k += 1
+        runs.append((first, end, wanted[i:k]))
+        i = k
+
+    def fetch(run):
+        first, end, spots = run
         buf = _blk_pread(fd, end - first, first)
-        for offset, size, mask, j, c in wanted[i:k]:
+        for offset, size, mask, j, c in spots:
             C = tables[j]['C']
             values = _blk_decode(buf[offset - first:offset - first + size], mask, tables[j])
             lo, hi = max(start, c * C), min(stop, (c + 1) * C)
             outs[j][lo - start:hi - start] = values[lo - c * C:hi - c * C]
-        i = k
+
+    if BLOCK_THREADS > 1 and len(runs) > 1:
+        if not _blk_pool:
+            _blk_pool.append(ThreadPoolExecutor(BLOCK_THREADS))
+        list(_blk_pool[0].map(fetch, runs))
+    else:
+        for run in runs:
+            fetch(run)
 '''
 exec(BLOCK_CODE)
 
@@ -1337,6 +1360,9 @@ def _clock():
     return time.perf_counter(), time.process_time()
 
 
+_RSS_UNIT = 1 if sys.platform == 'darwin' else 1024    # ru_maxrss: bytes on macOS, kB on Linux
+
+
 def report_timing(t0, t_read_end, t_draw_start, t_end):
     """
     Where each task's time went (wall seconds, and CPU seconds in brackets): reading the
@@ -1348,15 +1374,18 @@ def report_timing(t0, t_read_end, t_draw_start, t_end):
     row = [t_read_end[0] - t0[0], t_read_end[1] - t0[1], read_wall, read_cpu,
            t_draw_start[0] - t_read_end[0], t_end[0] - t_draw_start[0], t_end[1] - t_draw_start[1],
            READ_AHEAD.hits, READ_AHEAD.misses, resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
-           + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime]
+           + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime,
+           resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * _RSS_UNIT,
+           resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * _RSS_UNIT]
     rows = COMM.gather(row, root=0) if NRANKS > 1 else [row]
     if not IS_ROOT:
         return
     print('\nTime per task, s (CPU in brackets):')
-    print('  task   pieces        of which reading    then waiting   drawing        fields read ahead   readers\' CPU')
-    for r, (pw, pc, rw, rc, wait, dw, dc, hits, misses, helpers) in enumerate(rows):
+    print('  task   pieces        of which reading    then waiting   drawing        fields read ahead'
+          '   readers\' CPU   peak GB: task, largest reader')
+    for r, (pw, pc, rw, rc, wait, dw, dc, hits, misses, helpers, rss, rss_reader) in enumerate(rows):
         print(f'  {r:4d}  {pw:7.0f} ({pc:6.0f})  {rw:7.0f} ({rc:6.0f})  {wait:9.0f}  {dw:7.0f} ({dc:5.0f})'
-              f'  {hits:7d} of {hits + misses:<7d}  {helpers:8.0f}')
+              f'  {hits:7d} of {hits + misses:<7d}  {helpers:8.0f}         {rss / 1e9:5.2f}, {rss_reader / 1e9:5.2f}')
 
 
 def run_plots(plots, files, start_file, clear, snaps):

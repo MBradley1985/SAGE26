@@ -21,14 +21,15 @@
 #
 # Within a file each snapshot is read once and every figure uses it before the next.
 #
-# 1 task (1 CPU), with ALLRESULTS_READERS (default 12) reader processes beside it that read
-# the next piece while it works on this one. Measured on NT (Dec 2026, Shin-Uchuu, local's 34
-# fields): the readers read SAGE26's compressed chunks in large blocks and unpack them, ~10
-# CPU-s per GB of values; the task's own work is ~4 CPU-s per GB; 12 readers delivered 118 MB/s
-# even on the login node. One CPU can use only ~70 MB/s (14 CPU-s per GB), so the disk keeps it
-# busy all the time. (With 4 tasks and h5py's small reads the CPUs sat at 11-14%.) More CPUs
-# only pay if the disk delivers more than ~70 MB/s per CPU: NTASKS=2 with --size adds
-# --ntasks=2 (the scripts split the work SAGE26's way over any number of tasks).
+# 1 task (1 CPU), with ALLRESULTS_READERS (default 6) reader processes beside it that read
+# the next piece while it works on this one, each with ALLRESULTS_BLOCK_THREADS (8) requests to
+# the disk in flight. The readers read SAGE26's compressed chunks themselves, merging chunks
+# less than ALLRESULTS_BLOCK_GAP (32 kB) apart into one request, and unpack them.
+# Measured on NT (Dec 2026, login node, Shin-Uchuu Snap_69, 12 readers): 32 kB, 8 threads gave
+# 421 MB/s of values for history's 11 fields and 508 MB/s for local's 34, reading 1.2x what was
+# needed (a 1 MB gap read 7x for history); readers ~7.5 CPU-s per GB, the task's own work ~4.
+# One CPU gets through ~85 MB/s, so the disk keeps it busy with room to spare: more tasks
+# (NTASKS=2 or 4 with --size adds --ntasks) should stay busy too, up to ~4.
 # Big files are read in pieces (cut between halos), so memory is set by the piece size. Size
 # each run first, on the login node (reads only the file headers, a few seconds):
 #   bash run_allresults.slurm --size Full_Sims/ShinUchuu
@@ -57,13 +58,13 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 # bash run_allresults.slurm --size DIR: on the login node, read the files' headers only and
 # print the sbatch line with the memory and time this run needs. Files are read in pieces of
 # at most ALLRESULTS_PIECE_GALAXIES (default 4e6) galaxies, so a task's memory is set by the
-# largest piece. Measured on NT (Dec 2026, peak per task with 1 reader): Uchuu local 1.35 GB,
-# Shin-Uchuu history 0.78 GB, with 4e6-galaxy pieces; each reader adds ~0.125 GB (Python,
-# h5py, its read buffer: Shin-Uchuu local with 12 readers peaked at 2.68 GB). So local 0.6 GB +
-# 170 B per galaxy of the piece, history 0.45 GB + 90 B, compare (not yet measured on NT)
-# 1.0 GB + 350 B, each + 0.15 GB per reader.
-# Time from the values read (4 B each): local 34 fields at its snapshot, history ~52 at each
-# snapshot, at 14.4 CPU-s per GB on 1 CPU per task, x1.3, + 15 min.
+# largest piece. Measured on NT (Dec 2026, Shin-Uchuu local, 4e6-galaxy pieces, 12 readers):
+# peak 2.72 GB for the task and its readers; each reader ~0.125 GB. So local 0.6 GB + 170 B per
+# galaxy of the piece, history 0.45 GB + 90 B, compare (not yet measured on NT) 1.0 GB + 350 B,
+# each + 0.15 GB per reader. The timing table at the end of each script gives the task's and
+# the largest reader's peak.
+# Time from the values read (4 B each): local 34 fields at its snapshot, history 11 at each
+# snapshot, at 12 CPU-s per GB per task, x1.5, + 15 min.
 if [[ "$1" == "--size" ]]; then
   shift
   SCRIPTS=${SCRIPTS:-"local history"} exec "${PYTHON:-python3}" - "$@" <<'PY'
@@ -90,17 +91,17 @@ K_local = [max(1, math.ceil(m / piece)) for m in n_local]
 K = [max(1, math.ceil(m / piece)) for m in n_file_max]
 p_local = max(math.ceil(a / k) for a, k in zip(n_local, K_local))
 p_any = max(math.ceil(a / k) for a, k in zip(n_file_max, K))
-readers = int(os.environ.get('ALLRESULTS_READERS', 12))
+readers = int(os.environ.get('ALLRESULTS_READERS', 6))
 ntasks = int(os.environ.get('NTASKS', 1))
 mem = {'local': 600 + 150 * readers + 170e-6 * p_local,
        'history': 450 + 150 * readers + 90e-6 * p_any,
        'compare': 1000 + 150 * readers + 350e-6 * p_any}
 gb = {'local': 136e-9 * sum(n_local),               # GB of values read
-      'history': 208e-9 * sum(n.values()),
-      'compare': 136e-9 * sum(n_local) + 208e-9 * sum(n.values())}
+      'history': 44e-9 * sum(n.values()),
+      'compare': 136e-9 * sum(n_local) + 44e-9 * sum(n.values())}
 need = max(mem[s] for s in scripts) * 1.15
 need = int(math.ceil(need / 100.0) * 100)
-hours = sum(gb[s] for s in scripts) * 14.4 / ntasks / 3600.0 * 1.3 + 0.25
+hours = sum(gb[s] for s in scripts) * 12 / ntasks / 3600.0 * 1.5 + 0.25
 minutes = int(math.ceil(hours * 4)) * 15
 print(f'{len(files)} files; snapshots {snaps[0]}-{snaps[-1]} ({len(snaps)}); local snapshot {local}')
 print(f'galaxies at snapshot {local}: {sum(n_local):.4g} (largest file {max(n_local):.4g}); '
@@ -109,7 +110,7 @@ print(f'read in pieces of at most {piece:.3g} galaxies: local {sum(K_local)} (la
       f'history {sum(K)} (largest {p_any:.4g})')
 for s in scripts:
     print(f'  {s}: ~{mem[s] / 1000:.1f} GB per task with {readers} readers; reads ~{gb[s]:.0f} GB of values, '
-          f'~{gb[s] * 14.4 / ntasks / 60:.0f} min on {ntasks} CPU(s)')
+          f'~{gb[s] * 12 / ntasks / 60:.0f} min on {ntasks} CPU(s)')
 extra = '' if scripts == ['local', 'history'] else f'--export=ALL,SCRIPTS="{" ".join(scripts)}" '
 tasks = '' if ntasks == 1 else f'--ntasks={ntasks} '
 print(f'sbatch {tasks}--mem-per-cpu={need}M --time={minutes // 60:02d}:{minutes % 60:02d}:00 {extra}run_allresults.slurm {d}')
@@ -121,7 +122,7 @@ PYTHON=${PYTHON:-python3}
 export MPLBACKEND=Agg
 export PYTHONUNBUFFERED=1   # print progress to the log as it happens
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export ALLRESULTS_READERS=${ALLRESULTS_READERS:-12}
+export ALLRESULTS_READERS=${ALLRESULTS_READERS:-6}
 
 if [[ $# -eq 0 && "$SCRIPTS" != "compare" ]]; then
   echo "Give the model directory or files, e.g. sbatch run_allresults.slurm output/uchuu" >&2
