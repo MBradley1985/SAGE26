@@ -33,6 +33,7 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 SCRIPTS=${SCRIPTS:-"local history"}
 PYTHON=${PYTHON:-python3}
 export MPLBACKEND=Agg
+export PYTHONUNBUFFERED=1   # print progress to the log as it happens
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 
 if [[ $# -eq 0 && "$SCRIPTS" != "compare" ]]; then
