@@ -18,6 +18,7 @@ Writes: <OutputDir>/*.pdf  (one file per diagnostic figure)
 
 import argparse
 import glob
+import mmap
 import os
 import re
 import sys
@@ -25,6 +26,7 @@ import warnings
 from random import sample, seed
 
 import h5py as h5
+from multiprocessing import get_context
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import LogNorm
@@ -231,43 +233,104 @@ def get_snapshot_redshift(params, snap_num):
 MISSING_FIELDS = set()
 
 
+# Fields are read from the files by this many processes at once: in a batch job, the cores
+# it asked for (SLURM_CPUS_PER_TASK); elsewhere 1, read in this process. SAGE_READ_WORKERS
+# overrides either.
+READ_WORKERS = max(1, int(os.environ.get('SAGE_READ_WORKERS') or
+                          os.environ.get('SLURM_CPUS_PER_TASK') or 1))
+_layouts = {}         # (file, group) -> {dataset: (shape, dtype)}, None if no such group
+_fill_target = None   # the array the reading processes fill
+
+
+def _layout_task(task):
+    """Every dataset's shape and dtype in one file's group."""
+    filepath, group = task
+    with h5.File(filepath, 'r') as f:
+        if group not in f:
+            return None
+        g = f[group]
+        return {k: (g[k].shape, g[k].dtype) for k in g if isinstance(g[k], h5.Dataset)}
+
+
+def _fill_task(task):
+    """Copy one file's piece of a field into its rows of _fill_target."""
+    filepath, group, field, start, n = task
+    with h5.File(filepath, 'r') as f:
+        _fill_target[start:start + n] = f[group][field][...]
+
+
+def _run_tasks(func, tasks):
+    """func over tasks, by READ_WORKERS processes (forked, so they share _fill_target)."""
+    workers = min(READ_WORKERS, len(tasks))
+    if workers > 1:
+        try:
+            pool = get_context('fork').Pool(workers)
+        except OSError as exc:    # e.g. the node will not fork a process this large
+            print(f'  Reading in this process only: could not start {workers} readers ({exc})')
+        else:
+            with pool:
+                return pool.map(func, tasks, chunksize=1)
+    return [func(t) for t in tasks]
+
+
 def _read_field(filepaths, group, field, fill_missing=False):
     """
     Read one field of one snapshot group from every file into a single array.
 
     The array is allocated once at its full length and filled file by file, so the peak
     memory is the result itself, not the per-file pieces plus their concatenation (which
-    doubled it). Floats are kept in single precision, as SAGE writes them. With
-    fill_missing, files whose output lacks the field (OutputFields) give NaN rows; the
-    second value returned says whether that happened.
+    doubled it). With READ_WORKERS > 1 the files are read by that many processes at once,
+    into one shared array. Each file's layout is read once per group and kept. Floats are
+    kept in single precision, as SAGE writes them. With fill_missing, files whose output
+    lacks the field (OutputFields) give NaN rows; the second value returned says whether
+    that happened.
     """
+    global _fill_target
+    todo = [(fp, group) for fp in filepaths if (fp, group) not in _layouts]
+    for key, layout in zip(todo, _run_tasks(_layout_task, todo)):
+        _layouts[key] = layout
+
     sizes, dtype, shape, missing = [], None, (), False
     for filepath in filepaths:
-        with h5.File(filepath, 'r') as f:
-            n = 0
-            if group in f:
-                g = f[group]
-                if field in g:
-                    n = g[field].shape[0]
-                    if n > 0 and dtype is None:
-                        dtype, shape = g[field].dtype, g[field].shape[1:]
-                elif fill_missing and 'GalaxyIndex' in g:
-                    n = len(g['GalaxyIndex'])
-                    missing = missing or n > 0
-                    n = -n    # NaN rows
-            sizes.append(n)
+        layout = _layouts[(filepath, group)]
+        n = 0
+        if layout is not None:
+            if field in layout:
+                n = layout[field][0][0]
+                if n > 0 and dtype is None:
+                    dtype, shape = layout[field][1], layout[field][0][1:]
+            elif fill_missing and 'GalaxyIndex' in layout:
+                n = layout['GalaxyIndex'][0][0]
+                missing = missing or n > 0
+                n = -n    # NaN rows
+        sizes.append(n)
     total = sum(abs(n) for n in sizes)
     if total == 0:
         return np.array([]), missing
     if dtype is None or dtype.kind == 'f' or missing:
         dtype = np.float32
-    out = np.empty((total,) + shape, dtype=dtype)
-    i = 0
+    dtype = np.dtype(dtype)
+
+    tasks, i = [], 0
     for filepath, n in zip(filepaths, sizes):
         if n > 0:
-            with h5.File(filepath, 'r') as f:
-                out[i:i + n] = f[group][field][...]
-        elif n < 0:
+            tasks.append((filepath, group, field, i, n))
+        i += abs(n)
+    if min(READ_WORKERS, len(tasks)) > 1:
+        # memory shared with the reading processes
+        count = total * int(np.prod(shape, dtype=np.int64))
+        out = np.frombuffer(mmap.mmap(-1, max(count * dtype.itemsize, 1)), dtype=dtype,
+                            count=count).reshape((total,) + shape)
+    else:
+        out = np.empty((total,) + shape, dtype=dtype)
+    _fill_target = out
+    try:
+        _run_tasks(_fill_task, tasks)
+    finally:
+        _fill_target = None
+    i = 0
+    for n in sizes:
+        if n < 0:
             out[i:i - n] = np.nan
         i += abs(n)
     return out, missing
@@ -753,15 +816,18 @@ if __name__ == '__main__':
     # the selection is put in an order fixed by the galaxies' own properties, then drawn with a
     # fixed seed.  (random.sample on w depends on the file order, so a 4-task run and a serial
     # run of the same model showed different points.)
-    _thin_rank = np.empty(len(gals.StellarMass), dtype=np.int64)
-    _thin_rank[np.lexsort((gals.ColdGas, gals.HotGas, gals.BulgeMass, gals.BlackHoleMass, gals.Mvir, gals.StellarMass))] = np.arange(len(gals.StellarMass))
+    # (4 bytes a galaxy when that can hold every rank: it is kept for the whole run)
+    _rank_dtype = np.uint32 if len(gals.StellarMass) < 2**32 else np.int64
+    _thin_rank = np.empty(len(gals.StellarMass), dtype=_rank_dtype)
+    _thin_rank[np.lexsort((gals.ColdGas, gals.HotGas, gals.BulgeMass, gals.BlackHoleMass, gals.Mvir, gals.StellarMass))] = np.arange(len(gals.StellarMass), dtype=_rank_dtype)
 
     def thin(w, n):
         w = np.asarray(w)
         if len(w) <= n:
             return w
-        w = w[np.argsort(_thin_rank[w], kind='stable')]
-        return np.random.default_rng(2222).choice(w, n, replace=False)
+        # the same draw as choice(w in rank order, n), without that reordered copy of w
+        pick = np.random.default_rng(2222).choice(len(w), n, replace=False)
+        return w[np.argsort(_thin_rank[w], kind='stable')[pick]]
 
     gals.clear(globals())
     print('Plotting the stellar mass function, divided by sSFR')
@@ -962,11 +1028,17 @@ if __name__ == '__main__':
     binwidth = 0.1  # mass function histogram bin width
 
     # calculate all
+    # (each field is dropped once used, so they are not all held at once)
     w = np.where((gals.ColdGas > 0.0) & (gals.Type==0))[0]
+    del gals.Type
     mass = np.log10(gals.ColdGas[w])
+    del gals.ColdGas
     H2mass = np.log10(gals.H2gas[w])
+    del gals.H2gas
     H1mass = np.log10(gals.H1gas[w])  # Now read directly from model output
+    del gals.H1gas
     sSFR = (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w]
+    del gals.SfrDisk, gals.SfrBulge, gals.StellarMass
 
     mi = np.floor(min(mass)) - 2
     ma = np.floor(max(mass)) + 2
@@ -1609,11 +1681,6 @@ if __name__ == '__main__':
     gals.clear(globals())
     print('Plotting the average baryon fraction vs halo mass (can take time)')
 
-    # Find halos at log Mvir = 13.5-14.0
-    mask = (np.log10(gals.Mvir) > 13.5) & (np.log10(gals.Mvir) < 14.0)
-
-    total_baryons = (gals.StellarMass[mask] + gals.ColdGas[mask] + gals.HotGas[mask] + gals.CGMgas[mask] + gals.IntraClusterStars[mask] + gals.BlackHoleMass[mask] + gals.EjectedMass[mask]) / (0.17 * gals.Mvir[mask])
-
     plt.figure()
     ax = plt.subplot(111)
 
@@ -1647,102 +1714,101 @@ if __name__ == '__main__':
     MeanEjectedU = []
     MeanEjectedL = []
 
-    # Sum each reservoir over the galaxies of every halo (grouped by CentralGalaxyIndex) in
-    # one pass, summed in galaxy order as before; a central's sums are then looked up by its
-    # CentralGalaxyIndex. (A per-galaxy dictionary and a per-halo loop took hours and many
-    # GB on the large boxes.)
+    # Centrals binned by log Mvir: for each bin with more than 10, the centrals' Mvir and
+    # CentralGalaxyIndex (all that is needed of them below)
+    halo_centrals = np.flatnonzero(gals.Type == 0)
+    halo_central_bins = np.digitize(np.log10(gals.Mvir[halo_centrals]), HaloBins) - 1
+    halo_bins = []
+    for i in range(Nbins - 1):
+        w1 = halo_centrals[halo_central_bins == i]
+        if len(w1) > 10:
+            halo_bins.append([gals.Mvir[w1], gals.CentralGalaxyIndex[w1]])
+    del halo_centrals, halo_central_bins, w1
+    del gals.Type, gals.Mvir
+
+    # Sum each reservoir over the galaxies of every halo (grouped by CentralGalaxyIndex), summed
+    # in galaxy order as before; a central's sums are then found by its CentralGalaxyIndex.
+    # (A per-galaxy dictionary and a per-halo loop took hours and many GB on the large boxes.)
     halo_order = np.argsort(gals.CentralGalaxyIndex, kind='stable')
     halo_sorted = gals.CentralGalaxyIndex[halo_order]
+    del gals.CentralGalaxyIndex
     halo_starts = np.flatnonzero(np.r_[True, halo_sorted[1:] != halo_sorted[:-1]])
     halo_keys = halo_sorted[halo_starts]
     del halo_sorted
-    # One reservoir at a time, each dropped once summed, so only one is held with the
-    # galaxy total (Baryons, added up in the same order as before).
-    halo_sums = {}
+    pos_dtype = np.uint32 if len(halo_keys) < 2**32 else np.int64
+    for b in halo_bins:
+        b[1] = np.searchsorted(halo_keys, b[1]).astype(pos_dtype)   # each central's halo
+    del halo_keys
+
+    # One reservoir at a time, each dropped once summed and its per-halo sums dropped once
+    # the bins' means and errors are taken: only one reservoir is held with the galaxy total
+    # (Baryons, added up in the same order as before).
+    halo_stats = {}
+
+    def halo_fraction_stats(name, halo_sum):
+        # mean, and error of the mean, of the reservoir over each central's Mvir, per bin
+        halo_stats[name] = []
+        for halo_mvir, halo_pos in halo_bins:
+            fractions = (halo_sum[halo_pos] / halo_mvir).astype(np.float64)
+            halo_stats[name].append((np.mean(fractions), np.std(fractions) / np.sqrt(len(fractions))))
+
     Baryons = None
     for name in ('StellarMass', 'ColdGas', 'HotGas', 'CGMgas', 'IntraClusterStars',
                  'BlackHoleMass', 'EjectedMass'):
         values = getattr(gals, name)
-        halo_sums[name] = np.add.reduceat(values[halo_order], halo_starts)
+        halo_sum = np.add.reduceat(values[halo_order], halo_starts)
         Baryons = values.copy() if Baryons is None else np.add(Baryons, values, out=Baryons)
         delattr(gals, name)
         del values
-    halo_sums['Baryons'] = np.add.reduceat(Baryons[halo_order], halo_starts)
-    del Baryons, halo_order
+        halo_fraction_stats(name, halo_sum)
+        del halo_sum
+    halo_fraction_stats('Baryons', np.add.reduceat(Baryons[halo_order], halo_starts))
+    del Baryons, halo_order, halo_starts
 
-    # Centrals binned by log Mvir
-    halo_centrals = np.flatnonzero(gals.Type == 0)
-    halo_central_bins = np.digitize(np.log10(gals.Mvir[halo_centrals]), HaloBins) - 1
+    for k, (halo_mvir, halo_pos) in enumerate(halo_bins):
+        means = [halo_stats[name][k][0] for name in ('Baryons', 'StellarMass', 'ColdGas', 'HotGas',
+                 'CGMgas', 'IntraClusterStars', 'BlackHoleMass', 'EjectedMass')]
+        stds = [halo_stats[name][k][1] for name in ('Baryons', 'StellarMass', 'ColdGas', 'HotGas',
+                'CGMgas', 'IntraClusterStars', 'BlackHoleMass', 'EjectedMass')]
 
-    for i in range(Nbins - 1):
-        w1 = halo_centrals[halo_central_bins == i]
-        HalosFound = len(w1)
+        CentralHaloMass = np.log10(halo_mvir)
+        MeanCentralHaloMass.append(np.mean(CentralHaloMass))
         
-        if HalosFound > 10:
-            # Reservoir mass over the whole halo, as fractions of the central's Mvir
-            halo_pos = np.searchsorted(halo_keys, gals.CentralGalaxyIndex[w1])
-            halo_mvir = gals.Mvir[w1]
+        # Append all means and bounds
+        MeanBaryonFraction.append(means[0])
+        MeanBaryonFractionU.append(means[0] + stds[0])
+        MeanBaryonFractionL.append(means[0] - stds[0])
+        
+        MeanStars.append(means[1])
+        MeanStarsU.append(means[1] + stds[1])
+        MeanStarsL.append(means[1] - stds[1])
+        
+        MeanCold.append(means[2])
+        MeanColdU.append(means[2] + stds[2])
+        MeanColdL.append(means[2] - stds[2])
+        
+        MeanHot.append(means[3])
+        MeanHotU.append(means[3] + stds[3])
+        MeanHotL.append(means[3] - stds[3])
+        
+        MeanCGM.append(means[4])
+        MeanCGMU.append(means[4] + stds[4])
+        MeanCGML.append(means[4] - stds[4])
+        
+        MeanICS.append(means[5])
+        MeanICSU.append(means[5] + stds[5])
+        MeanICSL.append(means[5] - stds[5])
+        
+        MeanBH.append(means[6])
+        MeanBHU.append(means[6] + stds[6])
+        MeanBHL.append(means[6] - stds[6])
 
-            def halo_fraction(name):
-                return (halo_sums[name][halo_pos] / halo_mvir).astype(np.float64)
-
-            BaryonFractions = halo_fraction('Baryons')
-            StarsFractions = halo_fraction('StellarMass')
-            ColdFractions = halo_fraction('ColdGas')
-            HotFractions = halo_fraction('HotGas')
-            CGMFractions = halo_fraction('CGMgas')
-            ICSFractions = halo_fraction('IntraClusterStars')
-            BHFractions = halo_fraction('BlackHoleMass')
-            EjectedFractions = halo_fraction('EjectedMass')
-            
-            # Calculate statistics once for all arrays
-            CentralHaloMass = np.log10(gals.Mvir[w1])
-            MeanCentralHaloMass.append(np.mean(CentralHaloMass))
-            
-            n_halos = len(BaryonFractions)
-            sqrt_n = np.sqrt(n_halos)
-            
-            # Vectorized mean and std calculations
-            means = [np.mean(arr) for arr in [BaryonFractions, StarsFractions, ColdFractions, 
-                                             HotFractions, CGMFractions, ICSFractions, BHFractions, EjectedFractions]]
-            stds = [np.std(arr) / sqrt_n for arr in [BaryonFractions, StarsFractions, ColdFractions, 
-                                                    HotFractions, CGMFractions, ICSFractions, BHFractions, EjectedFractions]]
-            
-            # Append all means and bounds
-            MeanBaryonFraction.append(means[0])
-            MeanBaryonFractionU.append(means[0] + stds[0])
-            MeanBaryonFractionL.append(means[0] - stds[0])
-            
-            MeanStars.append(means[1])
-            MeanStarsU.append(means[1] + stds[1])
-            MeanStarsL.append(means[1] - stds[1])
-            
-            MeanCold.append(means[2])
-            MeanColdU.append(means[2] + stds[2])
-            MeanColdL.append(means[2] - stds[2])
-            
-            MeanHot.append(means[3])
-            MeanHotU.append(means[3] + stds[3])
-            MeanHotL.append(means[3] - stds[3])
-            
-            MeanCGM.append(means[4])
-            MeanCGMU.append(means[4] + stds[4])
-            MeanCGML.append(means[4] - stds[4])
-            
-            MeanICS.append(means[5])
-            MeanICSU.append(means[5] + stds[5])
-            MeanICSL.append(means[5] - stds[5])
-            
-            MeanBH.append(means[6])
-            MeanBHU.append(means[6] + stds[6])
-            MeanBHL.append(means[6] - stds[6])
-
-            MeanEjected.append(means[7])
-            MeanEjectedU.append(means[7] + stds[7])
-            MeanEjectedL.append(means[7] - stds[7])
+        MeanEjected.append(means[7])
+        MeanEjectedU.append(means[7] + stds[7])
+        MeanEjectedL.append(means[7] - stds[7])
 
     # Convert lists to arrays and ensure positive values for log scale
-    del halo_sums
+    del halo_stats, halo_bins
     MeanCentralHaloMass = np.array(MeanCentralHaloMass)
     MeanBaryonFraction = np.array(MeanBaryonFraction)
     MeanBaryonFractionU = np.array(MeanBaryonFractionU)
@@ -2235,8 +2301,9 @@ if __name__ == '__main__':
         print('  Skipping concentration_vs_mvir: no galaxies with Concentration > 0 and M* > 1e8.\n')
         plt.close()
     else:
-        w_cen = np.intersect1d(base, np.where(gals.Type == 0)[0])
-        w_sat = np.intersect1d(base, np.where(gals.Type > 0)[0])
+        # (base is sorted, so these are what intersect1d gave, without its full-length sorts)
+        w_cen = base[gals.Type[base] == 0]
+        w_sat = base[gals.Type[base] > 0]
 
         # Shared color limits
         vmin = np.log10(gals.StellarMass[base]).min()

@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import h5py as h5
+from multiprocessing import get_context
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
@@ -9,6 +10,7 @@ import re
 import sys
 import argparse
 import glob
+import mmap
 
 from random import sample, seed
 
@@ -175,43 +177,104 @@ def read_simulation_params(filepath):
 MISSING_FIELDS = set()
 
 
+# Fields are read from the files by this many processes at once: in a batch job, the cores
+# it asked for (SLURM_CPUS_PER_TASK); elsewhere 1, read in this process. SAGE_READ_WORKERS
+# overrides either.
+READ_WORKERS = max(1, int(os.environ.get('SAGE_READ_WORKERS') or
+                          os.environ.get('SLURM_CPUS_PER_TASK') or 1))
+_layouts = {}         # (file, group) -> {dataset: (shape, dtype)}, None if no such group
+_fill_target = None   # the array the reading processes fill
+
+
+def _layout_task(task):
+    """Every dataset's shape and dtype in one file's group."""
+    filepath, group = task
+    with h5.File(filepath, 'r') as f:
+        if group not in f:
+            return None
+        g = f[group]
+        return {k: (g[k].shape, g[k].dtype) for k in g if isinstance(g[k], h5.Dataset)}
+
+
+def _fill_task(task):
+    """Copy one file's piece of a field into its rows of _fill_target."""
+    filepath, group, field, start, n = task
+    with h5.File(filepath, 'r') as f:
+        _fill_target[start:start + n] = f[group][field][...]
+
+
+def _run_tasks(func, tasks):
+    """func over tasks, by READ_WORKERS processes (forked, so they share _fill_target)."""
+    workers = min(READ_WORKERS, len(tasks))
+    if workers > 1:
+        try:
+            pool = get_context('fork').Pool(workers)
+        except OSError as exc:    # e.g. the node will not fork a process this large
+            print(f'  Reading in this process only: could not start {workers} readers ({exc})')
+        else:
+            with pool:
+                return pool.map(func, tasks, chunksize=1)
+    return [func(t) for t in tasks]
+
+
 def _read_field(filepaths, group, field, fill_missing=False):
     """
     Read one field of one snapshot group from every file into a single array.
 
     The array is allocated once at its full length and filled file by file, so the peak
     memory is the result itself, not the per-file pieces plus their concatenation (which
-    doubled it). Floats are kept in single precision, as SAGE writes them. With
-    fill_missing, files whose output lacks the field (OutputFields) give NaN rows; the
-    second value returned says whether that happened.
+    doubled it). With READ_WORKERS > 1 the files are read by that many processes at once,
+    into one shared array. Each file's layout is read once per group and kept. Floats are
+    kept in single precision, as SAGE writes them. With fill_missing, files whose output
+    lacks the field (OutputFields) give NaN rows; the second value returned says whether
+    that happened.
     """
+    global _fill_target
+    todo = [(fp, group) for fp in filepaths if (fp, group) not in _layouts]
+    for key, layout in zip(todo, _run_tasks(_layout_task, todo)):
+        _layouts[key] = layout
+
     sizes, dtype, shape, missing = [], None, (), False
     for filepath in filepaths:
-        with h5.File(filepath, 'r') as f:
-            n = 0
-            if group in f:
-                g = f[group]
-                if field in g:
-                    n = g[field].shape[0]
-                    if n > 0 and dtype is None:
-                        dtype, shape = g[field].dtype, g[field].shape[1:]
-                elif fill_missing and 'GalaxyIndex' in g:
-                    n = len(g['GalaxyIndex'])
-                    missing = missing or n > 0
-                    n = -n    # NaN rows
-            sizes.append(n)
+        layout = _layouts[(filepath, group)]
+        n = 0
+        if layout is not None:
+            if field in layout:
+                n = layout[field][0][0]
+                if n > 0 and dtype is None:
+                    dtype, shape = layout[field][1], layout[field][0][1:]
+            elif fill_missing and 'GalaxyIndex' in layout:
+                n = layout['GalaxyIndex'][0][0]
+                missing = missing or n > 0
+                n = -n    # NaN rows
+        sizes.append(n)
     total = sum(abs(n) for n in sizes)
     if total == 0:
         return np.array([]), missing
     if dtype is None or dtype.kind == 'f' or missing:
         dtype = np.float32
-    out = np.empty((total,) + shape, dtype=dtype)
-    i = 0
+    dtype = np.dtype(dtype)
+
+    tasks, i = [], 0
     for filepath, n in zip(filepaths, sizes):
         if n > 0:
-            with h5.File(filepath, 'r') as f:
-                out[i:i + n] = f[group][field][...]
-        elif n < 0:
+            tasks.append((filepath, group, field, i, n))
+        i += abs(n)
+    if min(READ_WORKERS, len(tasks)) > 1:
+        # memory shared with the reading processes
+        count = total * int(np.prod(shape, dtype=np.int64))
+        out = np.frombuffer(mmap.mmap(-1, max(count * dtype.itemsize, 1)), dtype=dtype,
+                            count=count).reshape((total,) + shape)
+    else:
+        out = np.empty((total,) + shape, dtype=dtype)
+    _fill_target = out
+    try:
+        _run_tasks(_fill_task, tasks)
+    finally:
+        _fill_target = None
+    i = 0
+    for n in sizes:
+        if n < 0:
             out[i:i - n] = np.nan
         i += abs(n)
     return out, missing

@@ -25,12 +25,14 @@ see run_allresults.slurm.
 
 import argparse
 import glob
+import mmap
 import os
 import re
 import sys
 import warnings
 
 import h5py as h5
+from multiprocessing import get_context
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -411,6 +413,7 @@ class Model:
         self._cache = {}
         self._cache_snap = None
         self._masks = {}
+        self._mask_all = {}
         self._thin_rank = {}
 
         print(f"  {self.label}: {len(self.files)} file(s), h = {self.Hubble_h}, "
@@ -444,7 +447,13 @@ class Model:
             if 'Len' in self.fields:
                 keep &= self._read_raw(snap, 'Len') >= PARTICLE_LEN_CUT
             self._masks[snap] = keep
+            self._mask_all[snap] = bool(keep.all())
         return self._masks[snap]
+
+    def _apply_mask(self, snap, data):
+        """data for the galaxies that pass the cuts (data itself when every galaxy does)."""
+        keep = self.mask(snap)
+        return data if self._mask_all[snap] else data[keep]
 
     def get(self, snap, field):
         if field not in self.fields:
@@ -456,11 +465,18 @@ class Model:
             if data.size == 0:
                 cache[key] = data
             else:
-                data = data[self.mask(snap)]
+                data = self._apply_mask(snap, data)
                 if field in MASS_FIELDS:
-                    data = data * self.UnitMass_Msun / self.Hubble_h
+                    # in place (the same values as data * UnitMass_Msun / Hubble_h, no copies)
+                    data *= self.UnitMass_Msun
+                    data /= self.Hubble_h
                 cache[key] = data
         return cache[key]
+
+    def drop(self, snap, *fields):
+        """Free fields a plot has finished with before it ends (get reads them again)."""
+        for field in fields:
+            self._cache.pop((snap, field), None)
 
     def get_sed(self, snap, field):
         """As get, from the SED files (one value per galaxy), in their stored units."""
@@ -470,7 +486,7 @@ class Model:
         cache = self._cache_for(snap)
         if key not in cache:
             data = _read_field(self.sed_files, f'Snap_{snap}', field)[0].astype(float)    # as plotted before
-            cache[key] = data[self.mask(snap)] if data.size else data
+            cache[key] = self._apply_mask(snap, data) if data.size else data
         return cache[key]
 
     def get_spectra(self, snap, w):
@@ -507,11 +523,14 @@ class Model:
                     ('ColdGas', 'HotGas', 'BulgeMass', 'BlackHoleMass', 'Mvir', 'StellarMass')
                     if f in self.fields]
             ngal = int(self.mask(snap).sum())
-            rank = np.empty(ngal, dtype=np.int64)
-            rank[np.lexsort(keys) if keys else np.arange(ngal)] = np.arange(ngal)
+            # 4 bytes a galaxy when that can hold every rank: it is kept for the whole run
+            rank_dtype = np.uint32 if ngal < 2**32 else np.int64
+            rank = np.empty(ngal, dtype=rank_dtype)
+            rank[np.lexsort(keys) if keys else np.arange(ngal)] = np.arange(ngal, dtype=rank_dtype)
             self._thin_rank[snap] = rank
-        w = w[np.argsort(self._thin_rank[snap][w], kind='stable')]
-        return np.random.default_rng(2222).choice(w, n, replace=False)
+        # the same draw as choice(w in rank order, n), without that reordered copy of w
+        pick = np.random.default_rng(2222).choice(len(w), n, replace=False)
+        return w[np.argsort(self._thin_rank[snap][w], kind='stable')[pick]]
 
 
 def model_legend_handles(models, lw=2, linestyles=False):
@@ -568,43 +587,104 @@ def save_figure(name, fig=None, **kwargs):
     plt.close('all')
 
 
+# Fields are read from the files by this many processes at once: in a batch job, the cores
+# it asked for (SLURM_CPUS_PER_TASK); elsewhere 1, read in this process. SAGE_READ_WORKERS
+# overrides either.
+READ_WORKERS = max(1, int(os.environ.get('SAGE_READ_WORKERS') or
+                          os.environ.get('SLURM_CPUS_PER_TASK') or 1))
+_layouts = {}         # (file, group) -> {dataset: (shape, dtype)}, None if no such group
+_fill_target = None   # the array the reading processes fill
+
+
+def _layout_task(task):
+    """Every dataset's shape and dtype in one file's group."""
+    filepath, group = task
+    with h5.File(filepath, 'r') as f:
+        if group not in f:
+            return None
+        g = f[group]
+        return {k: (g[k].shape, g[k].dtype) for k in g if isinstance(g[k], h5.Dataset)}
+
+
+def _fill_task(task):
+    """Copy one file's piece of a field into its rows of _fill_target."""
+    filepath, group, field, start, n = task
+    with h5.File(filepath, 'r') as f:
+        _fill_target[start:start + n] = f[group][field][...]
+
+
+def _run_tasks(func, tasks):
+    """func over tasks, by READ_WORKERS processes (forked, so they share _fill_target)."""
+    workers = min(READ_WORKERS, len(tasks))
+    if workers > 1:
+        try:
+            pool = get_context('fork').Pool(workers)
+        except OSError as exc:    # e.g. the node will not fork a process this large
+            print(f'  Reading in this process only: could not start {workers} readers ({exc})')
+        else:
+            with pool:
+                return pool.map(func, tasks, chunksize=1)
+    return [func(t) for t in tasks]
+
+
 def _read_field(filepaths, group, field, fill_missing=False):
     """
     Read one field of one snapshot group from every file into a single array.
 
     The array is allocated once at its full length and filled file by file, so the peak
     memory is the result itself, not the per-file pieces plus their concatenation (which
-    doubled it). Floats are kept in single precision, as SAGE writes them. With
-    fill_missing, files whose output lacks the field (OutputFields) give NaN rows; the
-    second value returned says whether that happened.
+    doubled it). With READ_WORKERS > 1 the files are read by that many processes at once,
+    into one shared array. Each file's layout is read once per group and kept. Floats are
+    kept in single precision, as SAGE writes them. With fill_missing, files whose output
+    lacks the field (OutputFields) give NaN rows; the second value returned says whether
+    that happened.
     """
+    global _fill_target
+    todo = [(fp, group) for fp in filepaths if (fp, group) not in _layouts]
+    for key, layout in zip(todo, _run_tasks(_layout_task, todo)):
+        _layouts[key] = layout
+
     sizes, dtype, shape, missing = [], None, (), False
     for filepath in filepaths:
-        with h5.File(filepath, 'r') as f:
-            n = 0
-            if group in f:
-                g = f[group]
-                if field in g:
-                    n = g[field].shape[0]
-                    if n > 0 and dtype is None:
-                        dtype, shape = g[field].dtype, g[field].shape[1:]
-                elif fill_missing and 'GalaxyIndex' in g:
-                    n = len(g['GalaxyIndex'])
-                    missing = missing or n > 0
-                    n = -n    # NaN rows
-            sizes.append(n)
+        layout = _layouts[(filepath, group)]
+        n = 0
+        if layout is not None:
+            if field in layout:
+                n = layout[field][0][0]
+                if n > 0 and dtype is None:
+                    dtype, shape = layout[field][1], layout[field][0][1:]
+            elif fill_missing and 'GalaxyIndex' in layout:
+                n = layout['GalaxyIndex'][0][0]
+                missing = missing or n > 0
+                n = -n    # NaN rows
+        sizes.append(n)
     total = sum(abs(n) for n in sizes)
     if total == 0:
         return np.array([]), missing
     if dtype is None or dtype.kind == 'f' or missing:
         dtype = np.float32
-    out = np.empty((total,) + shape, dtype=dtype)
-    i = 0
+    dtype = np.dtype(dtype)
+
+    tasks, i = [], 0
     for filepath, n in zip(filepaths, sizes):
         if n > 0:
-            with h5.File(filepath, 'r') as f:
-                out[i:i + n] = f[group][field][...]
-        elif n < 0:
+            tasks.append((filepath, group, field, i, n))
+        i += abs(n)
+    if min(READ_WORKERS, len(tasks)) > 1:
+        # memory shared with the reading processes
+        count = total * int(np.prod(shape, dtype=np.int64))
+        out = np.frombuffer(mmap.mmap(-1, max(count * dtype.itemsize, 1)), dtype=dtype,
+                            count=count).reshape((total,) + shape)
+    else:
+        out = np.empty((total,) + shape, dtype=dtype)
+    _fill_target = out
+    try:
+        _run_tasks(_fill_task, tasks)
+    finally:
+        _fill_target = None
+    i = 0
+    for n in sizes:
+        if n < 0:
             out[i:i - n] = np.nan
         i += abs(n)
     return out, missing
@@ -1541,11 +1621,22 @@ def local_baryon_fraction(models):
                 MeanCentralHaloMass.append(np.mean(np.log10(Mvir[w1])))
                 bin_centrals.append(w1)
         MeanCentralHaloMass = np.array(MeanCentralHaloMass)
-        del bin_indices
+        bin_mvir = [Mvir[w1] for w1 in bin_centrals]
+        del bin_indices, Mvir, Type
+        m._cache.pop((snap, 'Mvir'), None)
+        m._cache.pop((snap, 'Type'), None)
 
         # Sum every reservoir over all galaxies sharing a CentralGalaxyIndex, one reservoir
-        # at a time, keeping only the mean and error of its fraction in each bin
-        keys, inverse = np.unique(CentralGalaxyIndex, return_inverse=True)
+        # at a time, keeping only the mean and error of its fraction in each bin.
+        # (inverse as np.unique(..., return_inverse=True) gives it, with fewer temporaries)
+        keys = np.unique(CentralGalaxyIndex)
+        inverse = np.searchsorted(keys, CentralGalaxyIndex)
+        n_halos = len(keys)
+        del CentralGalaxyIndex, keys
+        m._cache.pop((snap, 'CentralGalaxyIndex'), None)
+        pos_dtype = np.uint32 if n_halos < 2**32 else np.int64
+        bin_halos = [inverse[w1].astype(pos_dtype) for w1 in bin_centrals]
+        del bin_centrals
         means, errs = {}, {}
         Baryons = None
         for name in names:
@@ -1554,17 +1645,17 @@ def local_baryon_fraction(models):
             else:
                 arr = m.get(snap, name)
                 Baryons = arr.copy() if Baryons is None else np.add(Baryons, arr, out=Baryons)
-            halo_sum = np.bincount(inverse, weights=arr, minlength=len(keys))
+            halo_sum = np.bincount(inverse, weights=arr, minlength=n_halos)
             means[name], errs[name] = [], []
-            for w1 in bin_centrals:
-                frac = halo_sum[inverse[w1]] / Mvir[w1]
+            for halos, mvir in zip(bin_halos, bin_mvir):
+                frac = halo_sum[halos] / mvir
                 means[name].append(np.mean(frac))
-                errs[name].append(np.std(frac) / np.sqrt(len(w1)))
+                errs[name].append(np.std(frac) / np.sqrt(len(halos)))
             means[name] = np.array(means[name])
             errs[name] = np.array(errs[name])
             del halo_sum, arr
             m._cache.pop((snap, name), None)
-        del Baryons, keys, inverse, bin_centrals
+        del Baryons, inverse, bin_halos, bin_mvir
 
         print('  {}: total baryon fraction per halo mass bin (cosmic f_b = {:.3f}):'.format(m.label, baryon_frac))
         over_bins = 0
@@ -2121,9 +2212,11 @@ def local_ejection_efficiency_vs_vvir(models):
     for m in models:
         snap = m.local_snap
         sfr = m.get(snap, 'SfrDisk') + m.get(snap, 'SfrBulge')
+        m.drop(snap, 'SfrDisk', 'SfrBulge')
         MassLoading = m.get(snap, 'MassLoading')
         Vvir = m.get(snap, 'Vvir')
         w = np.where((sfr > 0.0) & (MassLoading > 0.0) & (Vvir > 0.0) & (m.get(snap, 'Mvir') > 0.0))[0]
+        m.drop(snap, 'Mvir')
         if len(w) == 0:
             print(f'  {m.label}: no galaxies with SFR > 0, MassLoading > 0, and Vvir > 0.')
             continue
