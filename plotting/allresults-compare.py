@@ -28,10 +28,16 @@ import builtins
 import glob
 import os
 import re
+import atexit
+import collections
+import pickle
+import subprocess
 import sys
+import time
 import warnings
 
 import h5py as h5
+from multiprocessing import shared_memory
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
@@ -696,7 +702,179 @@ def assign_pieces(files, groups):
     return [p for p, r in zip(pieces, owner) if r == RANK]
 
 
+# Reading ahead: while a task works on one piece, a helper process beside it reads the next
+# piece's fields (the ones the figures asked for at that snapshot last time) into shared
+# memory, so the task does not sit waiting on the disk. h5py holds Python's lock while it
+# reads, so a thread could not do this. ALLRESULTS_READ_AHEAD=0 turns it off.
+READ_AHEAD_ON = os.environ.get('ALLRESULTS_READ_AHEAD', '1') != '0'
+TEST_READ_DELAY = float(os.environ.get('ALLRESULTS_TEST_READ_DELAY', 0))    # (tests: a slow disk)
+FIELDS_USED = {}    # (group, 'model' or 'sed') -> the fields read at that snapshot, in order
+SED_BESIDE = {}     # model file -> the SED file beside it
+
+
+class ReadAhead:
+    CODE = r"""
+import os, pickle, sys, time
+import h5py
+import numpy as np
+from multiprocessing import shared_memory, resource_tracker
+delay = float(os.environ.get('ALLRESULTS_TEST_READ_DELAY', 0))
+files = {}
+inp, out = sys.stdin.buffer, sys.stdout.buffer
+while True:
+    try:
+        req = pickle.load(inp)
+    except EOFError:
+        break
+    if req is None:
+        break
+    path, group, field, start, stop = req
+    try:
+        if path not in files:
+            files[path] = h5py.File(path, 'r')
+        ds = files[path][group][field]
+        dtype = np.dtype(np.float32) if ds.dtype.kind == 'f' else ds.dtype
+        shape = (stop - start,) + ds.shape[1:]
+        shm = shared_memory.SharedMemory(create=True, size=max(int(np.prod(shape)) * dtype.itemsize, 1))
+        try:
+            resource_tracker.unregister(shm._name, 'shared_memory')    # the task unlinks it
+        except Exception:
+            pass
+        view = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
+        view[...] = ds[start:stop]
+        time.sleep(delay)
+        del view
+        reply = (shm.name, dtype.str, shape)
+        shm.close()
+    except Exception as exc:
+        reply = ('error', repr(exc), None)
+    pickle.dump(reply, out)
+    out.flush()
+"""
+
+    def __init__(self):
+        self.proc = None
+        self.pending = collections.deque()    # keys asked for, replies not yet taken
+        self.ready = {}                       # key -> (shared memory name, dtype, shape)
+        self.keep = set()                     # the units whose fields may be held
+        self.hits = self.misses = 0
+
+    @staticmethod
+    def units(piece, group):
+        """The (file, group, rows) read for a piece: its model file, and its SED file if any."""
+        start, stop = piece.rows(group)
+        files = [('model', piece.path)]
+        if piece.path in SED_BESIDE:
+            files.append(('sed', SED_BESIDE[piece.path]))
+        return [(role, (path, group, start, stop)) for role, path in files]
+
+    def _drop(self, reply):
+        if reply[0] != 'error':
+            try:
+                shm = shared_memory.SharedMemory(name=reply[0])
+                shm.close()
+                shm.unlink()
+            except FileNotFoundError:
+                pass
+
+    def begin(self, piece, group, next_piece=None, next_group=None):
+        """Work moves to (piece, group): free what is not for it, and ask for the next unit."""
+        if not READ_AHEAD_ON:
+            return
+        nxt = self.units(next_piece, next_group) if next_piece is not None else []
+        self.keep = {u for _, u in self.units(piece, group) + nxt}
+        for key in [k for k in self.ready if k[:4] not in self.keep]:
+            self._drop(self.ready.pop(key))
+        asked = False
+        for role, unit in nxt:
+            fields = FIELDS_USED.get((next_group, role), ())
+            layout = _layout(unit[0], next_group) if fields else None
+            if not layout or unit[3] <= unit[2]:
+                continue
+            if self.proc is None:
+                self.proc = subprocess.Popen([sys.executable, '-c', self.CODE],
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                atexit.register(self.close)
+            for field in fields:
+                key = unit + (field,)
+                if field in layout and key not in self.ready and key not in self.pending:
+                    pickle.dump((unit[0], next_group, field, unit[2], unit[3]), self.proc.stdin)
+                    self.pending.append(key)
+                    asked = True
+        if asked:
+            self.proc.stdin.flush()
+
+    def fill(self, path, group, field, start, stop, out):
+        """Copy the field into out if it was read ahead (True), else False."""
+        key = (path, group, start, stop, field)
+        while key not in self.ready and key in self.pending:
+            got = self.pending.popleft()
+            reply = pickle.load(self.proc.stdout)
+            if got[:4] in self.keep:
+                self.ready[got] = reply
+            else:
+                self._drop(reply)
+        reply = self.ready.pop(key, None)
+        if reply is None or reply[0] == 'error':
+            self.misses += 1
+            return False
+        shm = shared_memory.SharedMemory(name=reply[0])
+        try:
+            view = np.ndarray(reply[2], dtype=np.dtype(reply[1]), buffer=shm.buf)
+            out[...] = view
+            del view
+        finally:
+            shm.close()
+            shm.unlink()
+        self.hits += 1
+        return True
+
+    def close(self):
+        """Free everything read ahead and stop the helper."""
+        if self.proc is None:
+            return
+        while self.pending:
+            self.pending.popleft()
+            self._drop(pickle.load(self.proc.stdout))
+        for reply in self.ready.values():
+            self._drop(reply)
+        self.ready.clear()
+        try:
+            pickle.dump(None, self.proc.stdin)
+            self.proc.stdin.close()
+        except (BrokenPipeError, ValueError):
+            pass
+        self.proc.wait()
+        self.proc = None
+
+
+READ_AHEAD = ReadAhead()
+_open_files = collections.OrderedDict()    # path -> open h5py file (the last few)
+
+
+def _open_h5(path):
+    """An open h5py file, kept open while it is in use (rather than reopened for every field)."""
+    if path in _open_files:
+        _open_files.move_to_end(path)
+        return _open_files[path]
+    f = h5.File(path, 'r')
+    _open_files[path] = f
+    if len(_open_files) > 4:
+        _open_files.popitem(last=False)[1].close()
+    return f
+
+
 def _read_field(filepaths, group, field, fill_missing=False):
+    """_read_field_now, timed (READ_TIME)."""
+    t = _clock()
+    try:
+        return _read_field_now(filepaths, group, field, fill_missing)
+    finally:
+        READ_TIME[0] += time.perf_counter() - t[0]
+        READ_TIME[1] += time.process_time() - t[1]
+
+
+def _read_field_now(filepaths, group, field, fill_missing=False):
     """
     Read one field of one snapshot group from these files or pieces of files (Piece) into a
     single array, allocated once at its full length and filled in turn, so the peak memory is
@@ -733,8 +911,13 @@ def _read_field(filepaths, group, field, fill_missing=False):
     i = 0
     for entry, (n, start) in zip(filepaths, sizes):
         if n > 0:
-            with h5.File(entry.path if isinstance(entry, Piece) else entry, 'r') as f:
-                out[i:i + n] = f[group][field][start:start + n]
+            path = entry.path if isinstance(entry, Piece) else entry
+            if isinstance(entry, Piece):    # (for reading ahead)
+                FIELDS_USED.setdefault((group, 'model' if entry.path == entry.cuts_from else 'sed'), {})[field] = None
+            if not (isinstance(entry, Piece) and READ_AHEAD.fill(path, group, field, start, start + n, out[i:i + n])):
+                out[i:i + n] = _open_h5(path)[group][field][start:start + n]
+                if TEST_READ_DELAY:
+                    time.sleep(TEST_READ_DELAY)
         elif n < 0:
             out[i:i - n] = np.nan
         i += abs(n)
@@ -1025,6 +1208,7 @@ class Model:
         all_sed = bcast(find_sed_files(self.files, f'Snap_{self.local_snap}') if IS_ROOT else None)
         self.has_sed = bool(all_sed)
         self.all_sed = all_sed or []
+        SED_BESIDE.update(zip(self.files, self.all_sed))
         sed_fields = set()
         if IS_ROOT and all_sed:
             with h5.File(all_sed[0], 'r') as f:
@@ -1187,6 +1371,34 @@ def model_panels(models, ncols_max=3, panel_size=(6.5, 5.5), **kwargs):
     return fig, axes[:n]
 
 
+READ_TIME = [0.0, 0.0]    # wall and CPU seconds this task has spent in _read_field
+
+
+def _clock():
+    return time.perf_counter(), time.process_time()
+
+
+def report_timing(t0, t_read_end, t_draw_start, t_end):
+    """
+    Where each task's time went (wall seconds, and CPU seconds in brackets): reading the
+    fields, the figures' work on them, waiting for the slowest task, and drawing (rank 0
+    draws; the others wait for it). CPU well below wall means the task was waiting: on the
+    disk while reading, on the other tasks otherwise.
+    """
+    read_wall, read_cpu = READ_TIME
+    row = [t_read_end[0] - t0[0], t_read_end[1] - t0[1], read_wall, read_cpu,
+           t_draw_start[0] - t_read_end[0], t_end[0] - t_draw_start[0], t_end[1] - t_draw_start[1],
+           READ_AHEAD.hits, READ_AHEAD.misses]
+    rows = COMM.gather(row, root=0) if NRANKS > 1 else [row]
+    if not IS_ROOT:
+        return
+    print('\nTime per task, s (CPU in brackets):')
+    print('  task   pieces        of which reading    then waiting   drawing        fields read ahead')
+    for r, (pw, pc, rw, rc, wait, dw, dc, hits, misses) in enumerate(rows):
+        print(f'  {r:4d}  {pw:7.0f} ({pc:6.0f})  {rw:7.0f} ({rc:6.0f})  {wait:9.0f}  {dw:7.0f} ({dc:5.0f})'
+              f'  {hits} of {hits + misses}')
+
+
 def run_plots(plots, models):
     """
     plots: functions of the models returning (add, draw), or (add, draw, between, add2) for a
@@ -1208,11 +1420,15 @@ def run_plots(plots, models):
         global FILE_INDEX, ROW_OFFSET
         for k_model, m in enumerate(models):
             snaps = range(0, max(max(m.history_snaps), m.local_snap) + 1)
+            units = [(piece, f'Snap_{snap}') for piece in m.rank_files for snap in snaps]
+            u = 0
             for k, piece in enumerate(m.rank_files):
                 FILE_INDEX = m.files.index(piece.path)
                 m.start_file(piece)
                 for snap in snaps:    # each snapshot read once, for every figure
                     m.active = snap
+                    READ_AHEAD.begin(*units[u], *(units[u + 1] if u + 1 < len(units) else ()))
+                    u += 1
                     ROW_OFFSET = piece.rows(f'Snap_{snap}')[0] if _layout(piece.path, f'Snap_{snap}') else 0
                     for part in parts:
                         if part[key] is None or part['failed'] or k_model in part['missing']:
@@ -1231,6 +1447,7 @@ def run_plots(plots, models):
                     _builtin_print(f'  {m.label}: read piece {k + 1} of {len(m.rank_files)}{note} (rank 0)', flush=True)
             m.start_file(None)
 
+    t0 = _clock()
     read_files('add', '')
     # a figure that needs a second look at the files (e.g. galaxies above a percentile found
     # in the first): between() sums up the first pass, then add2(m) sees every file again
@@ -1239,6 +1456,11 @@ def run_plots(plots, models):
         for part in second:
             part['between']()
         read_files('add2', ', second pass')
+    READ_AHEAD.close()
+    t_read_end = _clock()
+    if NRANKS > 1:
+        COMM.Barrier()    # (only to time the wait for the slowest task)
+    t_draw_start = _clock()
     for part in parts:
         name = part['plot'].__name__
         missing = part['missing']
@@ -1260,6 +1482,7 @@ def run_plots(plots, models):
                 raise
             print(f'  Skipping {name}: {type(exc).__name__}: {exc}\n')
         plt.close('all')
+    report_timing(t0, t_read_end, t_draw_start, _clock())
 
 
 from matplotlib.collections import PathCollection, PolyCollection

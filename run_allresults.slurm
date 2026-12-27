@@ -50,9 +50,11 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 # bash run_allresults.slurm --size DIR: on the login node, read the files' headers only and
 # print the sbatch line with the memory and time this run needs. Files are read in pieces of
 # at most ALLRESULTS_PIECE_GALAXIES (default 4e6) galaxies, so a task's memory is set by the
-# largest piece (measured on mini-Millennium tiled 30x: local 0.5 GB + 180 B per galaxy of
-# the piece, history 0.55 GB + 215 B, compare 0.9 GB + 200 B; CPU ~6.5 us per galaxy for
-# local, ~1.5 us per galaxy per snapshot for history).
+# largest piece. Per task, with the helper that reads the next piece ahead (0.1 GB, and that
+# piece's fields: ~150 B per galaxy for local, ~45 B for history): local 0.6 GB + 270 B per
+# galaxy of the piece (Shin-Uchuu: 0.96 GB without reading ahead, 3.8e6-galaxy pieces),
+# history 0.65 GB + 260 B, compare 1.0 GB + 350 B (mini-Millennium tiled 30x); CPU ~6.5 us per
+# galaxy for local, ~1.5 us per galaxy per snapshot for history.
 if [[ "$1" == "--size" ]]; then
   shift
   SCRIPTS=${SCRIPTS:-"local history"} exec "${PYTHON:-python3}" - "$@" <<'PY'
@@ -77,13 +79,13 @@ n_file_max = [max(n.get((f, s), 0) for s in snaps) for f in files]
 K = [max(1, math.ceil(m / piece)) for m in n_file_max]    # pieces per file, as the scripts cut them
 p_local = max(math.ceil(a / k) for a, k in zip(n_local, K))
 p_any = max(math.ceil(a / k) for a, k in zip(n_file_max, K))
-mem = {'local': 500 + 180e-6 * p_local,
-       'history': 550 + 215e-6 * p_any,
-       'compare': 900 + 200e-6 * p_any}
+mem = {'local': 600 + 270e-6 * p_local,
+       'history': 650 + 260e-6 * p_any,
+       'compare': 1000 + 350e-6 * p_any}
 cpu = {'local': 6.5e-6 * sum(n_local),
        'history': 1.5e-6 * sum(n.values()),
        'compare': 6.5e-6 * sum(n_local) + 1.5e-6 * sum(n.values())}
-need = max(mem[s] for s in scripts) * 1.25
+need = max(mem[s] for s in scripts) * 1.15
 need = int(math.ceil(need / 100.0) * 100)
 hours = sum(cpu[s] for s in scripts) / 3600.0 / 4 * 1.5 + 0.25
 minutes = int(math.ceil(hours * 4)) * 15
