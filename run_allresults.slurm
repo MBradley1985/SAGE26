@@ -13,18 +13,17 @@
 # so give it its own output directory:
 #   sbatch --export=ALL,SCRIPTS=compare,COMPARE_ARGS="--model output/uchuu Uchuu --model output/miniuchuu miniUchuu -o output/compare_uchuu" run_allresults.slurm
 #
-# MPI, as SAGE26 runs: every task reads its own run of the model_N.hdf5 files (whole files,
-# split so each task has about the same number of galaxies), works out its part of every
-# figure, and task 0 combines the parts and draws. Memory is shared out the same way.
+# MPI, as SAGE26 runs: every task takes its own run of the model_N.hdf5 files (whole files,
+# split so each task has about the same number of galaxies) and reads them one at a time,
+# adding each file's share to every figure's running totals before the next is read; task 0
+# combines the totals and draws. So a task's memory is about one file's galaxies, whatever
+# the size of the run.
 #
-# Sizes, from timing mini-Millennium (local ~11 us of CPU per galaxy, history ~1.5 us per
-# galaxy per snapshot) and ~45-65 bytes per galaxy for the largest plot, shared by the tasks.
-# 4 tasks (4 CPUs) in every case; only the memory and time change:
-#   Shin-Uchuu (<=5.1e8 galaxies a snapshot, 8 snapshots), local + history: ~35 GB, ~3 CPU-h
-#     -> the defaults: 4 tasks, 40G, 2 h
-#   Uchuu (4.2e9 galaxies at Snap_48), local: ~200-270 GB, ~13 CPU-h (~3.5 h on 4 tasks):
-#     sbatch --mem=250G --time=06:00:00 --export=ALL,SCRIPTS=local run_allresults.slurm output/uchuu ...
-# Use no more tasks than the run has model_N.hdf5 files (a task holds whole files).
+# 4 tasks (4 CPUs), 3900 MB each, in every case; only the time changes. From timing
+# mini-Millennium (local ~6.5 us of CPU per galaxy, history ~1.5 us per galaxy per snapshot):
+#   Shin-Uchuu, local + history: ~2 CPU-h -> the defaults (2 h)
+#   Uchuu (4.2e9 galaxies at Snap_48, ~1.1e7 a file), local: ~8 CPU-h, ~2 h on 4 tasks:
+#     sbatch --time=04:00:00 --export=ALL,SCRIPTS=local run_allresults.slurm output/uchuu ...
 # The sacct line at the end gives each script's peak memory per task and CPU time: size the
 # next run from it.
 #
@@ -36,7 +35,7 @@
 #SBATCH --partition=milan
 #SBATCH --ntasks=4
 #SBATCH --cpus-per-task=1
-#SBATCH --mem=40G
+#SBATCH --mem-per-cpu=3900M
 #SBATCH --time=02:00:00
 
 module purge

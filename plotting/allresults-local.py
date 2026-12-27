@@ -719,10 +719,247 @@ if not IS_ROOT:
     FigureCanvasBase.draw_idle = lambda self, *args, **kwargs: None
 
 
-def run_plots(plots):
-    """Draw every plot, one after another; every rank takes part in each."""
-    for plot in plots:
-        plot()
+# ------------------------------------------------------------------------------------------
+# One file at a time. Every task reads its files one after another and, for each, adds what
+# every figure needs to running totals that hold no galaxies: histograms, per-bin counts and
+# sums, fine histograms for medians and percentiles, and a fixed number of picked points for
+# the scatter plots. Only one file's fields are in memory at once. When every file is done,
+# the totals are added up over the tasks and rank 0 draws. A figure is a function that sets
+# up its totals and returns two functions: add() for the current file, draw() at the end.
+FILE_INDEX = 0        # index, in the full file list, of the file being read
+
+
+def median_or_nan(x):
+    return float(np.median(x)) if np.size(x) else np.nan
+
+
+def std_or_nan(x):
+    return float(np.std(x)) if np.size(x) else np.nan
+
+
+class Hist:
+    """Counts (or weighted sums) in fixed bins, added up over files and tasks."""
+
+    def __init__(self, edges):
+        self.edges = np.asarray(edges, dtype=np.float64)
+        self.counts = np.zeros(len(self.edges) - 1)
+
+    def add(self, x, weights=None):
+        if np.size(x):
+            self.counts += np.histogram(x, self.edges, weights=weights)[0]
+
+    def total(self):
+        """The counts over every file and task (every rank must call it)."""
+        return gsum(self.counts)
+
+
+class RangeHist:
+    """
+    np.histogram(x, range=(floor(min) - pad, floor(max) + pad), bins=(range)/width) over every
+    galaxy, without knowing the range first: counted in bins of that width on a grid aligned
+    with the whole numbers, then cut to the range at the end.
+    """
+
+    def __init__(self, width, pad=2, lo=-60.0, hi=60.0):
+        self.width, self.pad, self.lo = width, pad, lo
+        self.n = int(round((hi - lo) / width))
+        self.counts = np.zeros(self.n)
+        self.min, self.max = np.inf, -np.inf
+
+    def add(self, x):
+        x = np.asarray(x)
+        x = x[np.isfinite(x)]
+        if x.size:
+            self.min, self.max = min(self.min, float(np.min(x))), max(self.max, float(np.max(x)))
+            k = np.floor((x.astype(np.float64) - self.lo) / self.width).astype(np.int64)
+            self.counts += np.bincount(np.clip(k, 0, self.n - 1), minlength=self.n)
+
+    def total(self, span=None):
+        """
+        (counts, edges) over every file and task, or None if there are no galaxies; with span
+        (another RangeHist's .span), cut to the same range as that one.
+        """
+        counts, lo, hi = gsum(self.counts), gmin([self.min]), gmax([self.max])
+        if span is None:
+            if not np.isfinite(lo):
+                return None
+            span = (np.floor(lo) - self.pad, np.floor(hi) + self.pad)
+        self.span = span
+        mi, ma = span
+        nb = int((ma - mi) / self.width)
+        i0 = int(round((mi - self.lo) / self.width))
+        return counts[i0:i0 + nb], mi + self.width * np.arange(nb + 1)
+
+
+class BinStats:
+    """
+    Per bin of x: the number, mean and standard deviation of y and, with a value range, its
+    percentiles from a fine histogram of y (quantum = range / fine bins; values outside the
+    range count at its ends).
+    """
+
+    def __init__(self, edges, value_range=None, fine=20000):
+        self.edges = np.asarray(edges, dtype=np.float64)
+        nb = len(self.edges) - 1
+        self.n, self.s, self.ss = np.zeros(nb), np.zeros(nb), np.zeros(nb)
+        self.value_range, self.fine = value_range, fine
+        self.q = np.zeros((nb, fine)) if value_range is not None else None
+
+    def add(self, x, y):
+        x = np.asarray(x)
+        if not x.size:
+            return
+        y = np.asarray(y, dtype=np.float64)
+        b = np.digitize(x, self.edges) - 1
+        ok = (b >= 0) & (b < len(self.n))
+        b, y = b[ok], y[ok]
+        nb = len(self.n)
+        self.n += np.bincount(b, minlength=nb)
+        self.s += np.bincount(b, weights=y, minlength=nb)
+        self.ss += np.bincount(b, weights=y * y, minlength=nb)
+        if self.q is not None:
+            lo, hi = self.value_range
+            k = np.clip(((y - lo) / (hi - lo) * self.fine).astype(np.int64), 0, self.fine - 1)
+            np.add.at(self.q, (b, k), 1)
+
+    def total(self):
+        """Add up over every task (every rank must call it once, before the results)."""
+        self.n, self.s, self.ss = gsum(self.n), gsum(self.s), gsum(self.ss)
+        if self.q is not None:
+            self.q = gsum(self.q)
+        return self
+
+    def mean(self):
+        with np.errstate(invalid='ignore', divide='ignore'):
+            return self.s / self.n
+
+    def std(self):
+        with np.errstate(invalid='ignore', divide='ignore'):
+            return np.sqrt(np.maximum(self.ss / self.n - (self.s / self.n)**2, 0.0))
+
+    def percentile(self, q):
+        """
+        Percentile q of y in each bin (nan where empty), as np.percentile: linear between the
+        two values either side of the position, each known to within the quantum (taken at
+        the middle of its fine bin).
+        """
+        lo, hi = self.value_range
+        width = (hi - lo) / self.fine
+        out = np.full(len(self.n), np.nan)
+        for i in range(len(self.n)):
+            n = int(round(self.n[i]))
+            if n == 0:
+                continue
+            cum = np.cumsum(self.q[i])
+            pos = q / 100.0 * (n - 1)    # 0-based position among the sorted values
+            k0 = int(np.floor(pos))
+            k1 = min(k0 + 1, n - 1)
+            v0, v1 = (lo + width * (np.searchsorted(cum, k, side='right') + 0.5) for k in (k0, k1))
+            out[i] = v0 + (v1 - v0) * (pos - k0)
+        return out
+
+
+class MinMax:
+    """Smallest and largest value over files and tasks (nan if any value is nan, as numpy)."""
+
+    def __init__(self):
+        self.min, self.max, self.nan = np.inf, -np.inf, False
+
+    def add(self, x):
+        if np.size(x):
+            self.nan = self.nan or bool(np.isnan(x).any())
+            self.min, self.max = min(self.min, float(np.nanmin(x))), max(self.max, float(np.nanmax(x)))
+
+    def total(self):
+        if gsum(int(self.nan)):
+            return np.nan, np.nan
+        return gmin([self.min]), gmax([self.max])
+
+
+class Sum:
+    """Numbers (or arrays) added up over files and tasks: s.add(value), s.total()."""
+
+    def __init__(self, shape=()):
+        self.value = np.zeros(shape)
+
+    def add(self, v):
+        self.value = self.value + np.asarray(v, dtype=np.float64)
+
+    def total(self):
+        return gsum(self.value)
+
+
+class Points:
+    """
+    The n galaxies with the smallest hash of GalaxyIndex (all of them if there are no more),
+    with their values, for a scatter plot: the same galaxies however the run is split into
+    files and tasks, drawn in file order.
+    """
+
+    def __init__(self, n):
+        self.n = n
+        self.hash = np.array([])
+        self.order = np.array([], dtype=np.int64)
+        self.values = None
+
+    def add(self, ids, rows, *values):
+        """ids: the galaxies' GalaxyIndex; rows: their rows in the current file."""
+        if not np.size(ids):
+            if self.values is None:
+                self.values = [np.asarray(v)[:0] for v in values]
+            return
+        h = _hash01(ids)
+        order = np.int64(FILE_INDEX) * 2**40 + np.asarray(rows, dtype=np.int64)
+        if self.values is None:
+            self.values = [np.asarray(v)[:0] for v in values]
+        self.hash = np.concatenate([self.hash, h])
+        self.order = np.concatenate([self.order, order])
+        self.values = [np.concatenate([a, np.asarray(v)]) for a, v in zip(self.values, values)]
+        self._keep(self.n)
+
+    def _keep(self, n):
+        if len(self.hash) > n:
+            k = np.argpartition(self.hash, n - 1)[:n]
+            self.hash, self.order = self.hash[k], self.order[k]
+            self.values = [v[k] for v in self.values]
+
+    def total(self):
+        """The points' values on rank 0, in file order (empty arrays on the other ranks)."""
+        if self.values is None:
+            self.values = []
+        parts = (self.hash, self.order, *self.values)
+        if NRANKS > 1:
+            gathered = COMM.gather(parts, root=0)
+            if IS_ROOT:
+                parts = tuple(np.concatenate([g[i] for g in gathered]) for i in range(len(parts)))
+            else:
+                return [v[:0] for v in self.values]
+        self.hash, self.order, self.values = parts[0], parts[1], list(parts[2:])
+        self._keep(self.n)
+        k = np.argsort(self.order, kind='stable')
+        return [v[k] for v in self.values]
+
+
+def run_plots(plots, files, start_file, clear):
+    """
+    plots: functions returning (add, draw). Every file of this task is read in turn:
+    start_file(path) points the fields at it, each figure's add() sees it, and clear() drops
+    the fields it read before the next figure. Then every figure is drawn (every rank takes
+    part in each draw).
+    """
+    global FILE_INDEX
+    parts = [plot() for plot in plots]
+    for k, path in enumerate(files):
+        FILE_INDEX = file_list.index(path)
+        start_file(path)
+        for add, _ in parts:
+            if add is not None:
+                add()
+                clear()
+        if IS_ROOT:
+            _builtin_print(f'  read file {k + 1} of {len(files)} (rank 0)', flush=True)
+    for _, draw in parts:
+        draw()
         plt.close('all')
 
 
@@ -795,6 +1032,7 @@ SED_COLOURS = (('Sdss_u', 'Sdss_r', 'u-r', 'ur_colours_SDSS.data', 0.09),
 SED_MR_HALF_WIDTH = 0.375
 SED_Z0 = 0.1                # the observations are drawn below this redshift
 SED_PROBE = None            # an SED file, for what they hold (set in the SED plot)
+SED_FILES_ALL = None        # the SED file beside each model file
 
 
 def find_sed_files(model_files, snapshot):
@@ -835,9 +1073,13 @@ def sed_log_luminosity(values, wavelength):
     return np.log10(values[np.isfinite(values) & (values > 0)])
 
 
-def sed_plot_phi(ax, values, edges, volume, **kwargs):
-    """log10 of the number density per unit of values, where there are galaxies."""
-    counts, _ = ghistogram(values, edges)
+def sed_read(path, snapshot, field):
+    """One field of one SED file."""
+    return read_hdf([path], snapshot, field)
+
+
+def sed_plot_phi(ax, counts, edges, volume, **kwargs):
+    """log10 of the number density per unit of the binned quantity, where there are galaxies."""
     w = counts > 0
     ax.plot(0.5 * (edges[1:] + edges[:-1])[w], np.log10(counts[w] / volume / np.diff(edges)[w]), **kwargs)
 
@@ -875,140 +1117,201 @@ def sed_sdss_colours(filename):
     return {k: np.array(v) for k, v in blocks.items()}
 
 
-def sed_luminosity_functions(sed_files, snapshot, z0, volume, h):
-    """The UV to near-infrared luminosity functions, with and without dust."""
+def sed_luminosity_functions(snapshot, z0, volume, h):
+    """The UV to near-infrared luminosity functions, with and without dust: (add, draw)."""
     with h5.File(SED_PROBE, 'r') as f:
         bands = [b for b in SED_DRIVER if f'Mag_{b}' in f[snapshot]]
-    if not bands:
-        print('  Skipping sed_luminosity_functions: no GALEX, SDSS or 2MASS bands in the SED files.\n')
-        return
-    ncol = min(len(bands), 5)
-    fig, axes = plt.subplots(-(-len(bands) // ncol), ncol, figsize=(4.2 * ncol, 4.2 * -(-len(bands) // ncol)),
-                             sharey=True, squeeze=False)
-    for ax in axes.flat[len(bands):]:
-        ax.set_visible(False)
-    for ax, band in zip(axes.flat, bands):
+    limits, hists = {}, {}
+    for band in bands:
         lo, hi = -25.0, -13.0
-        if z0:
-            mag = sed_plot_driver(ax, band, 2.0 * h**3, fmt='o', ms=3, color='black', capsize=2)  # per Mpc^3 per mag
-            lo, hi = mag.min() - 1.0, mag.max() + 1.0
-        for name, label, style in (('Mag', 'SAGE26', dict(color='steelblue', lw=2)),
-                                   ('MagNoDust', 'SAGE26, no dust', dict(color='steelblue', lw=1.3, ls='--'))):
-            mags = read_hdf(sed_files, snapshot, f'{name}_{band}')
-            sed_plot_phi(ax, mags[np.isfinite(mags)] - 5 * np.log10(h), np.arange(lo, hi + 0.25, 0.5), volume,
-                         label=label, **style)
-        ax.set_title(SED_DRIVER[band][0])
-        ax.set_xlabel(r'$M_{\rm AB} - 5\log_{10}h$')
-        ax.set_xlim(hi, lo)
-        ax.set_ylim(-6, -1)
-    axes[0, 0].legend(frameon=False, fontsize=9)
-    for ax in axes[:, 0]:
-        ax.set_ylabel(r'$\log_{10}\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{mag}^{-1})$')
-    sed_save(fig, 'sed_luminosity_functions')
+        if z0:    # the range of the GAMA points
+            mag, phi = np.loadtxt(os.path.join(DataDir, 'lf2', SED_DRIVER[band][1]))[:, :2].T
+            lo, hi = mag[phi > 0].min() - 1.0, mag[phi > 0].max() + 1.0
+        limits[band] = (lo, hi)
+        for name in ('Mag', 'MagNoDust'):
+            hists[name, band] = Hist(np.arange(lo, hi + 0.25, 0.5))
+
+    def add(path):
+        for (name, band), hist in hists.items():
+            mags = sed_read(path, snapshot, f'{name}_{band}')
+            hist.add(mags[np.isfinite(mags)] - 5 * np.log10(h))
+
+    def draw():
+        if not bands:
+            print('  Skipping sed_luminosity_functions: no GALEX, SDSS or 2MASS bands in the SED files.\n')
+            return
+        counts = {key: hist.total() for key, hist in hists.items()}
+        ncol = min(len(bands), 5)
+        fig, axes = plt.subplots(-(-len(bands) // ncol), ncol, figsize=(4.2 * ncol, 4.2 * -(-len(bands) // ncol)),
+                                 sharey=True, squeeze=False)
+        for ax in axes.flat[len(bands):]:
+            ax.set_visible(False)
+        for ax, band in zip(axes.flat, bands):
+            lo, hi = limits[band]
+            if z0:
+                sed_plot_driver(ax, band, 2.0 * h**3, fmt='o', ms=3, color='black', capsize=2)  # per Mpc^3 per mag
+            for name, label, style in (('Mag', 'SAGE26', dict(color='steelblue', lw=2)),
+                                       ('MagNoDust', 'SAGE26, no dust', dict(color='steelblue', lw=1.3, ls='--'))):
+                sed_plot_phi(ax, counts[name, band], hists[name, band].edges, volume, label=label, **style)
+            ax.set_title(SED_DRIVER[band][0])
+            ax.set_xlabel(r'$M_{\rm AB} - 5\log_{10}h$')
+            ax.set_xlim(hi, lo)
+            ax.set_ylim(-6, -1)
+        axes[0, 0].legend(frameon=False, fontsize=9)
+        for ax in axes[:, 0]:
+            ax.set_ylabel(r'$\log_{10}\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{mag}^{-1})$')
+        sed_save(fig, 'sed_luminosity_functions')
+
+    return add, draw
 
 
-def sed_infrared_luminosity_functions(sed_files, snapshot, z0, volume):
-    """The total, 250, 350 and 500 micron luminosity functions."""
+def sed_infrared_luminosity_functions(snapshot, z0, volume):
+    """The total, 250, 350 and 500 micron luminosity functions: (add, draw)."""
     with h5.File(SED_PROBE, 'r') as f:
         panels = [p for p in SED_VACCARI if p[0] in f[snapshot]]
-    panels = [(p, sed_log_luminosity(read_hdf(sed_files, snapshot, p[0]), p[1])) for p in panels]
-    panels = [(p, logl) for p, logl in panels if gcount(logl) > 0]
-    if not panels or not gcount(read_hdf(sed_files, snapshot, 'LIR') > 0):
-        print('  Skipping sed_infrared_luminosity_functions: no dust in the SED files.\n')
-        return
-    fig, axes = plt.subplots(1, len(panels), figsize=(4.2 * len(panels), 4.4), sharey=True, squeeze=False)
-    for ax, ((name, wavelength, column), logl) in zip(axes[0], panels):
-        sed_plot_phi(ax, logl, np.arange(6.0, 13.1, 0.25), volume, color='steelblue', lw=2, label='SAGE26')
-        if z0:
-            sed_plot_vaccari(ax, column, fmt='o', ms=3, color='black', capsize=2)
-        ax.set_title('Total infrared' if wavelength is None else f'{wavelength:.0f} micron')
-        ax.set_xlabel(r'$\log_{10}(L_{\rm IR}/L_\odot)$' if wavelength is None
-                      else r'$\log_{10}(\nu L_\nu/L_\odot)$')
-        ax.set_xlim(7, 12)
-        ax.set_ylim(-6, -1)
-    axes[0, 0].legend(frameon=False, fontsize=9)
-    axes[0, 0].set_ylabel(r'$\log_{10}\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')
-    sed_save(fig, 'sed_infrared_luminosity_functions')
+    hists = {p: Hist(np.arange(6.0, 13.1, 0.25)) for p in panels}
+    counts, n_lir = {p: Sum() for p in panels}, Sum()
+
+    def add(path):
+        for p in panels:
+            logl = sed_log_luminosity(sed_read(path, snapshot, p[0]), p[1])
+            hists[p].add(logl)
+            counts[p].add(len(logl))
+        if 'LIR' in [p[0] for p in panels]:
+            n_lir.add(np.count_nonzero(sed_read(path, snapshot, 'LIR') > 0))
+
+    def draw():
+        totals = {p: hists[p].total() for p in panels}
+        shown = [p for p in panels if counts[p].total() > 0]
+        if not shown or not n_lir.total() > 0:
+            print('  Skipping sed_infrared_luminosity_functions: no dust in the SED files.\n')
+            return
+        fig, axes = plt.subplots(1, len(shown), figsize=(4.2 * len(shown), 4.4), sharey=True, squeeze=False)
+        for ax, p in zip(axes[0], shown):
+            name, wavelength, column = p
+            sed_plot_phi(ax, totals[p], hists[p].edges, volume, color='steelblue', lw=2, label='SAGE26')
+            if z0:
+                sed_plot_vaccari(ax, column, fmt='o', ms=3, color='black', capsize=2)
+            ax.set_title('Total infrared' if wavelength is None else f'{wavelength:.0f} micron')
+            ax.set_xlabel(r'$\log_{10}(L_{\rm IR}/L_\odot)$' if wavelength is None
+                          else r'$\log_{10}(\nu L_\nu/L_\odot)$')
+            ax.set_xlim(7, 12)
+            ax.set_ylim(-6, -1)
+        axes[0, 0].legend(frameon=False, fontsize=9)
+        axes[0, 0].set_ylabel(r'$\log_{10}\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')
+        sed_save(fig, 'sed_infrared_luminosity_functions')
+
+    return add, draw
 
 
-def sed_colours(sed_files, snapshot, z0, h):
+def sed_colours(snapshot, z0, h):
     """u-r and g-r distributions in bins of M_r, with and without dust (Petrosian colours in
-    SDSS, total in the model)."""
+    SDSS, total in the model): (add, draw)."""
     needed = {b for c in SED_COLOURS for b in c[:2]}
     with h5.File(SED_PROBE, 'r') as f:
-        if not z0 or not all(f'Mag_{b}' in f[snapshot] for b in needed):
+        usable = z0 and all(f'Mag_{b}' in f[snapshot] for b in needed)
+    hists = {}
+    if usable:
+        for row, (blue, red, label, filename, width) in enumerate(SED_COLOURS):
+            sdss = sed_sdss_colours(filename)
+            for mr in sorted(sdss, reverse=True):
+                obs = sdss[mr]
+                edges = np.r_[obs[:, 0] - width / 2, obs[-1, 0] + width / 2]
+                for name in ('Mag', 'MagNoDust'):
+                    hists[row, mr, name] = (Hist(edges), Sum())
+
+    def add(path):
+        if not usable:
+            return
+        mags = {f'{p}_{b}': sed_read(path, snapshot, f'{p}_{b}') for b in needed for p in ('Mag', 'MagNoDust')}
+        for (row, mr, name), (hist, count) in hists.items():
+            blue, red = SED_COLOURS[row][:2]
+            colour = mags[f'{name}_{blue}'] - mags[f'{name}_{red}']
+            w = np.isfinite(colour) & (np.abs(mags[f'{name}_{red}'] - 5 * np.log10(h) - mr) <= SED_MR_HALF_WIDTH)
+            hist.add(colour[w])
+            count.add(np.count_nonzero(w))
+
+    def draw():
+        if not usable:
             print('  Skipping sed_colours: needs a z = 0 snapshot and the Sdss_u, Sdss_g and Sdss_r bands.\n')
             return
-    mags = {f'{p}_{b}': read_hdf(sed_files, snapshot, f'{p}_{b}') for b in needed for p in ('Mag', 'MagNoDust')}
-    fig, axes = plt.subplots(len(SED_COLOURS), 6, figsize=(20, 7), sharey='row')
-    for row, (blue, red, label, filename, width) in enumerate(SED_COLOURS):
-        sdss = sed_sdss_colours(filename)
-        for ax, mr in zip(axes[row], sorted(sdss, reverse=True)):
-            obs = sdss[mr]
-            ax.plot(obs[:, 0], obs[:, 1], color='black', lw=1.5, label='SDSS (Blanton+05)')
-            edges = np.r_[obs[:, 0] - width / 2, obs[-1, 0] + width / 2]
-            for name, ls, text in (('Mag', '-', 'SAGE26'), ('MagNoDust', '--', 'SAGE26, no dust')):
-                colour = mags[f'{name}_{blue}'] - mags[f'{name}_{red}']
-                w = np.isfinite(colour) & (np.abs(mags[f'{name}_{red}'] - 5 * np.log10(h) - mr) <= SED_MR_HALF_WIDTH)
-                n = gcount(w)
-                if n:
-                    density, _ = ghistogram(colour[w], edges, density=True)
-                    ax.plot(obs[:, 0], density, ls=ls, color='steelblue', lw=1.5, label=f'{text} ({n})')
-            ax.set_title(rf'$M_r - 5\log h = {mr:+.2f}$', fontsize=10)
-            ax.set_xlabel(label)
-            ax.legend(frameon=False, fontsize=7)
-        axes[row, 0].set_ylabel('Probability density')
-    sed_save(fig, 'sed_colours')
+        totals = {key: (hist.total(), count.total()) for key, (hist, count) in hists.items()}
+        fig, axes = plt.subplots(len(SED_COLOURS), 6, figsize=(20, 7), sharey='row')
+        for row, (blue, red, label, filename, width) in enumerate(SED_COLOURS):
+            sdss = sed_sdss_colours(filename)
+            for ax, mr in zip(axes[row], sorted(sdss, reverse=True)):
+                obs = sdss[mr]
+                ax.plot(obs[:, 0], obs[:, 1], color='black', lw=1.5, label='SDSS (Blanton+05)')
+                for name, ls, text in (('Mag', '-', 'SAGE26'), ('MagNoDust', '--', 'SAGE26, no dust')):
+                    counts, n = totals[row, mr, name]
+                    if n:
+                        edges = hists[row, mr, name][0].edges
+                        density = counts / counts.sum() / np.diff(edges) if counts.sum() else counts * 0.0
+                        ax.plot(obs[:, 0], density, ls=ls, color='steelblue', lw=1.5, label=f'{text} ({int(n)})')
+                ax.set_title(rf'$M_r - 5\log h = {mr:+.2f}$', fontsize=10)
+                ax.set_xlabel(label)
+                ax.legend(frameon=False, fontsize=7)
+            axes[row, 0].set_ylabel('Probability density')
+        sed_save(fig, 'sed_colours')
+
+    return add, draw
 
 
-def sed_spectra(sed_files, snapshot):
-    """Spectra of the galaxies at the 10th, 50th and 90th percentiles of r-band brightness,
-    with (solid) and without (dotted) dust (MentariOutput 2)."""
+def sed_spectra(snapshot):
+    """Spectra of galaxies at the 10th, 50th and 90th percentiles of r-band brightness, with
+    (solid) and without (dotted) dust (MentariOutput 2): chosen among up to max_points
+    galaxies picked by hash (all of them in a smaller run): (add, draw)."""
     with h5.File(SED_PROBE, 'r') as f:
         group = f[snapshot]
-        if not all(k in group for k in ('Wavelength', 'Spectrum', 'SpectrumYoung', 'SpectrumOld')):
+        has_spectra = all(k in group for k in ('Wavelength', 'Spectrum', 'SpectrumYoung', 'SpectrumOld'))
+        band = None
+        if has_spectra:
+            band = 'Sdss_r' if 'MagNoDust_Sdss_r' in group else next(
+                k[len('MagNoDust_'):] for k in group if k.startswith('MagNoDust_'))
+    points = Points(max_points)
+
+    def add(path):
+        if not has_spectra:
+            return
+        mags = sed_read(path, snapshot, f'MagNoDust_{band}')
+        rows = np.flatnonzero(np.isfinite(mags))
+        ids = sed_read(path, snapshot, 'GalaxyIndex')
+        points.add(ids[rows], rows, mags[rows].astype(np.float64), np.full(len(rows), FILE_INDEX), rows)
+
+    def draw():
+        if not has_spectra:
             print('  Skipping sed_spectra: the SED files hold no spectra (MentariOutput 2).\n')
             return
-        band = 'Sdss_r' if 'MagNoDust_Sdss_r' in group else next(
-            k[len('MagNoDust_'):] for k in group if k.startswith('MagNoDust_'))
-    mags, where = [], []    # this rank's galaxies with light: magnitude, (file, row)
-    for path in sed_files:
-        with h5.File(path, 'r') as f:
-            m = f[snapshot][f'MagNoDust_{band}'][:]
-        rows = np.flatnonzero(np.isfinite(m))
-        mags.append(m[rows].astype(np.float64))
-        where += [(path, int(i)) for i in rows]
-    mags = np.concatenate(mags) if mags else np.array([])
-    n = gcount(mags)
-    if n == 0:
-        print('  Skipping sed_spectra: no galaxies with light.\n')
-        return
-    chosen = []
-    for q in (0.1, 0.5, 0.9):
-        mag = _order_statistics(mags, [round(q * (n - 1))])[0]
-        hits = np.flatnonzero(mags == mag)
-        mine = (mag,) + where[hits[0]] if len(hits) else None
-        chosen.append(next(c for c in (COMM.allgather(mine) if NRANKS > 1 else [mine]) if c is not None))
-    if not IS_ROOT:
-        return
-    fig, ax = plt.subplots(figsize=(8.34, 6.25))
-    for mag, path, row in chosen:
-        with h5.File(path, 'r') as f:
-            group = f[snapshot]
-            wave = group['Wavelength'][:]
-            dusty, stars = group['Spectrum'][row], group['SpectrumYoung'][row] + group['SpectrumOld'][row]
-            galaxy = int(group['GalaxyIndex'][row])
-        w = dusty > 0
-        line, = ax.plot(wave[w], (wave * dusty)[w], label=f'GalaxyIndex {galaxy}, M({band}) = {mag:.1f}')
-        w = stars > 0
-        ax.plot(wave[w], (wave * stars)[w], ls=':', color=line.get_color(), alpha=0.8)
-    ax.plot([], [], ls=':', color='grey', label='no dust')
-    top = ax.get_ylim()[1]
-    ax.set(xscale='log', yscale='log', ylim=(top * 1e-8, top * 3))
-    ax.set_xlabel(r'Rest-frame wavelength ($\AA$)')
-    ax.set_ylabel(r'$\lambda L_\lambda\ (L_\odot)$')
-    ax.legend(frameon=False, fontsize=9)
-    sed_save(fig, 'sed_spectra')
+        mags, files, rows = points.total()
+        n = gsum(len(mags))    # (rank 0 holds them all)
+        if n == 0:
+            print('  Skipping sed_spectra: no galaxies with light.\n')
+            return
+        if not IS_ROOT:
+            return
+        order = np.lexsort((rows, files, mags))
+        fig, ax = plt.subplots(figsize=(8.34, 6.25))
+        for q in (0.1, 0.5, 0.9):
+            k = order[round(q * (n - 1))]
+            mag, path, row = mags[k], SED_FILES_ALL[int(files[k])], int(rows[k])
+            with h5.File(path, 'r') as f:
+                group = f[snapshot]
+                wave = group['Wavelength'][:]
+                dusty, stars = group['Spectrum'][row], group['SpectrumYoung'][row] + group['SpectrumOld'][row]
+                galaxy = int(group['GalaxyIndex'][row])
+            w = dusty > 0
+            line, = ax.plot(wave[w], (wave * dusty)[w], label=f'GalaxyIndex {galaxy}, M({band}) = {mag:.1f}')
+            w = stars > 0
+            ax.plot(wave[w], (wave * stars)[w], ls=':', color=line.get_color(), alpha=0.8)
+        ax.plot([], [], ls=':', color='grey', label='no dust')
+        top = ax.get_ylim()[1]
+        ax.set(xscale='log', yscale='log', ylim=(top * 1e-8, top * 3))
+        ax.set_xlabel(r'Rest-frame wavelength ($\AA$)')
+        ax.set_ylabel(r'$\lambda L_\lambda\ (L_\odot)$')
+        ax.legend(frameon=False, fontsize=9)
+        sed_save(fig, 'sed_spectra')
+
+    return add, draw
 
 
 def sed_save(fig, name):
@@ -1105,2106 +1408,2084 @@ if __name__ == '__main__':
     # Galaxy fields are read when a plot first uses them (gals.StellarMass, ...) and dropped
     # before the next plot (gals.clear()), so the memory held is one plot's fields rather
     # than every field of the snapshot.
+    CHUNK = []    # the file being read (one at a time)
     gals = LazyFields()
 
-    gals.define('CentralMvir', lambda: read_hdf(rank_files, Snapshot, 'CentralMvir') * 1.0e10 / Hubble_h)
-    gals.define('Mvir', lambda: read_hdf(rank_files, Snapshot, 'Mvir') * 1.0e10 / Hubble_h)
-    gals.define('StellarMass', lambda: read_hdf(rank_files, Snapshot, 'StellarMass') * 1.0e10 / Hubble_h)
-    gals.define('MetalsStellarMass', lambda: read_hdf(rank_files, Snapshot, 'MetalsStellarMass') * 1.0e10 / Hubble_h)
-    gals.define('BulgeMass', lambda: read_hdf(rank_files, Snapshot, 'BulgeMass') * 1.0e10 / Hubble_h)
-    gals.define('BlackHoleMass', lambda: read_hdf(rank_files, Snapshot, 'BlackHoleMass') * 1.0e10 / Hubble_h)
-    gals.define('ColdGas', lambda: read_hdf(rank_files, Snapshot, 'ColdGas') * 1.0e10 / Hubble_h)
-    gals.define('MetalsColdGas', lambda: read_hdf(rank_files, Snapshot, 'MetalsColdGas') * 1.0e10 / Hubble_h)
-    gals.define('MetalsEjectedMass', lambda: read_hdf(rank_files, Snapshot, 'MetalsEjectedMass') * 1.0e10 / Hubble_h)
-    gals.define('HotGas', lambda: read_hdf(rank_files, Snapshot, 'HotGas') * 1.0e10 / Hubble_h)
-    gals.define('MetalsHotGas', lambda: read_hdf(rank_files, Snapshot, 'MetalsHotGas') * 1.0e10 / Hubble_h)
-    gals.define('EjectedMass', lambda: read_hdf(rank_files, Snapshot, 'EjectedMass') * 1.0e10 / Hubble_h)
-    gals.define('CGMgas', lambda: read_hdf(rank_files, Snapshot, 'CGMgas') * 1.0e10 / Hubble_h)
-    gals.define('MetalsCGMgas', lambda: read_hdf(rank_files, Snapshot, 'MetalsCGMgas') * 1.0e10 / Hubble_h)
+    gals.define('CentralMvir', lambda: read_hdf(CHUNK, Snapshot, 'CentralMvir') * 1.0e10 / Hubble_h)
+    gals.define('Mvir', lambda: read_hdf(CHUNK, Snapshot, 'Mvir') * 1.0e10 / Hubble_h)
+    gals.define('StellarMass', lambda: read_hdf(CHUNK, Snapshot, 'StellarMass') * 1.0e10 / Hubble_h)
+    gals.define('MetalsStellarMass', lambda: read_hdf(CHUNK, Snapshot, 'MetalsStellarMass') * 1.0e10 / Hubble_h)
+    gals.define('BulgeMass', lambda: read_hdf(CHUNK, Snapshot, 'BulgeMass') * 1.0e10 / Hubble_h)
+    gals.define('BlackHoleMass', lambda: read_hdf(CHUNK, Snapshot, 'BlackHoleMass') * 1.0e10 / Hubble_h)
+    gals.define('ColdGas', lambda: read_hdf(CHUNK, Snapshot, 'ColdGas') * 1.0e10 / Hubble_h)
+    gals.define('MetalsColdGas', lambda: read_hdf(CHUNK, Snapshot, 'MetalsColdGas') * 1.0e10 / Hubble_h)
+    gals.define('MetalsEjectedMass', lambda: read_hdf(CHUNK, Snapshot, 'MetalsEjectedMass') * 1.0e10 / Hubble_h)
+    gals.define('HotGas', lambda: read_hdf(CHUNK, Snapshot, 'HotGas') * 1.0e10 / Hubble_h)
+    gals.define('MetalsHotGas', lambda: read_hdf(CHUNK, Snapshot, 'MetalsHotGas') * 1.0e10 / Hubble_h)
+    gals.define('EjectedMass', lambda: read_hdf(CHUNK, Snapshot, 'EjectedMass') * 1.0e10 / Hubble_h)
+    gals.define('CGMgas', lambda: read_hdf(CHUNK, Snapshot, 'CGMgas') * 1.0e10 / Hubble_h)
+    gals.define('MetalsCGMgas', lambda: read_hdf(CHUNK, Snapshot, 'MetalsCGMgas') * 1.0e10 / Hubble_h)
 
-    gals.define('IntraClusterStars', lambda: read_hdf(rank_files, Snapshot, 'IntraClusterStars') * 1.0e10 / Hubble_h)
-    gals.define('DiskRadius', lambda: read_hdf(rank_files, Snapshot, 'DiskRadius'))
-    gals.define('BulgeRadius', lambda: read_hdf(rank_files, Snapshot, 'BulgeRadius'))
-    gals.define('MergerBulgeRadius', lambda: read_hdf(rank_files, Snapshot, 'MergerBulgeRadius'))
-    gals.define('InstabilityBulgeRadius', lambda: read_hdf(rank_files, Snapshot, 'InstabilityBulgeRadius'))
-    gals.define('MergerBulgeMass', lambda: read_hdf(rank_files, Snapshot, 'MergerBulgeMass') * 1.0e10 / Hubble_h)
-    gals.define('InstabilityBulgeMass', lambda: read_hdf(rank_files, Snapshot, 'InstabilityBulgeMass') * 1.0e10 / Hubble_h)
+    gals.define('IntraClusterStars', lambda: read_hdf(CHUNK, Snapshot, 'IntraClusterStars') * 1.0e10 / Hubble_h)
+    gals.define('DiskRadius', lambda: read_hdf(CHUNK, Snapshot, 'DiskRadius'))
+    gals.define('BulgeRadius', lambda: read_hdf(CHUNK, Snapshot, 'BulgeRadius'))
+    gals.define('MergerBulgeRadius', lambda: read_hdf(CHUNK, Snapshot, 'MergerBulgeRadius'))
+    gals.define('InstabilityBulgeRadius', lambda: read_hdf(CHUNK, Snapshot, 'InstabilityBulgeRadius'))
+    gals.define('MergerBulgeMass', lambda: read_hdf(CHUNK, Snapshot, 'MergerBulgeMass') * 1.0e10 / Hubble_h)
+    gals.define('InstabilityBulgeMass', lambda: read_hdf(CHUNK, Snapshot, 'InstabilityBulgeMass') * 1.0e10 / Hubble_h)
 
-    gals.define('H2gas', lambda: read_hdf(rank_files, Snapshot, 'H2gas') * 1.0e10 / Hubble_h)
-    gals.define('H1gas', lambda: read_hdf(rank_files, Snapshot, 'H1gas') * 1.0e10 / Hubble_h)
-    gals.define('Vvir', lambda: read_hdf(rank_files, Snapshot, 'Vvir'))
-    gals.define('Vmax', lambda: read_hdf(rank_files, Snapshot, 'Vmax'))
-    gals.define('Rvir', lambda: read_hdf(rank_files, Snapshot, 'Rvir'))
-    gals.define('SfrDisk', lambda: read_hdf(rank_files, Snapshot, 'SfrDisk'))
-    gals.define('SfrBulge', lambda: read_hdf(rank_files, Snapshot, 'SfrBulge'))
+    gals.define('H2gas', lambda: read_hdf(CHUNK, Snapshot, 'H2gas') * 1.0e10 / Hubble_h)
+    gals.define('H1gas', lambda: read_hdf(CHUNK, Snapshot, 'H1gas') * 1.0e10 / Hubble_h)
+    gals.define('Vvir', lambda: read_hdf(CHUNK, Snapshot, 'Vvir'))
+    gals.define('Vmax', lambda: read_hdf(CHUNK, Snapshot, 'Vmax'))
+    gals.define('Rvir', lambda: read_hdf(CHUNK, Snapshot, 'Rvir'))
+    gals.define('SfrDisk', lambda: read_hdf(CHUNK, Snapshot, 'SfrDisk'))
+    gals.define('SfrBulge', lambda: read_hdf(CHUNK, Snapshot, 'SfrBulge'))
 
-    gals.define('GalaxyIndex', lambda: read_hdf(rank_files, Snapshot, 'GalaxyIndex'))
-    gals.define('CentralGalaxyIndex', lambda: read_hdf(rank_files, Snapshot, 'CentralGalaxyIndex'))
-    gals.define('Type', lambda: read_hdf(rank_files, Snapshot, 'Type'))
-    gals.define('Posx', lambda: read_hdf(rank_files, Snapshot, 'Posx'))
-    gals.define('Posy', lambda: read_hdf(rank_files, Snapshot, 'Posy'))
-    gals.define('Posz', lambda: read_hdf(rank_files, Snapshot, 'Posz'))
+    gals.define('GalaxyIndex', lambda: read_hdf(CHUNK, Snapshot, 'GalaxyIndex'))
+    gals.define('CentralGalaxyIndex', lambda: read_hdf(CHUNK, Snapshot, 'CentralGalaxyIndex'))
+    gals.define('Type', lambda: read_hdf(CHUNK, Snapshot, 'Type'))
+    gals.define('Posx', lambda: read_hdf(CHUNK, Snapshot, 'Posx'))
+    gals.define('Posy', lambda: read_hdf(CHUNK, Snapshot, 'Posy'))
+    gals.define('Posz', lambda: read_hdf(CHUNK, Snapshot, 'Posz'))
 
-    gals.define('OutflowRate', lambda: read_hdf(rank_files, Snapshot, 'OutflowRate'))
-    gals.define('MassLoading', lambda: read_hdf(rank_files, Snapshot, 'MassLoading'))
-    gals.define('Cooling', lambda: read_hdf(rank_files, Snapshot, 'Cooling'))
-    gals.define('Regime', lambda: read_hdf(rank_files, Snapshot, 'Regime'))
-    gals.define('MdotCool', lambda: read_hdf(rank_files, Snapshot, 'mdot_cool'))
-    gals.define('MdotStream', lambda: read_hdf(rank_files, Snapshot, 'mdot_stream'))
+    gals.define('OutflowRate', lambda: read_hdf(CHUNK, Snapshot, 'OutflowRate'))
+    gals.define('MassLoading', lambda: read_hdf(CHUNK, Snapshot, 'MassLoading'))
+    gals.define('Cooling', lambda: read_hdf(CHUNK, Snapshot, 'Cooling'))
+    gals.define('Regime', lambda: read_hdf(CHUNK, Snapshot, 'Regime'))
+    gals.define('MdotCool', lambda: read_hdf(CHUNK, Snapshot, 'mdot_cool'))
+    gals.define('MdotStream', lambda: read_hdf(CHUNK, Snapshot, 'mdot_stream'))
 
-    w = np.where(gals.StellarMass > 1.0e10)[0]
-    print('Number of galaxies read:', gcount(gals.StellarMass))
-    print('Galaxies more massive than 10^10 h-1 Msun:', gcount(w), '\n')
+    n_read = sum(_layout(f, Snapshot)['GalaxyIndex'][0][0] for f in rank_files if _layout(f, Snapshot))
+    print('Number of galaxies:', gsum(n_read), '\n')
 
     gals.define('Tvir', lambda: 35.9 * (gals.Vvir)**2)  # in Kelvin
     Tmax = 2.5e5  # K, corresponds to Vvir ~52.7 km/s
 
-    gals.define('Concentration', lambda: read_hdf(rank_files, Snapshot, 'Concentration'))
+    gals.define('Concentration', lambda: read_hdf(CHUNK, Snapshot, 'Concentration'))
+    gals.define('CoolingRate', lambda: read_hdf(CHUNK, Snapshot, 'CoolingRate'))
 
 
 # --------------------------------------------------------
 
-    def thin(w, n):
-        """
-        Of the galaxies w (this rank's indices), those to draw so that about n are drawn over
-        every rank: chosen by a hash of their GalaxyIndex, so the same galaxies however the run
-        is split over files and ranks. Every rank must call it (it counts over all of them).
-        """
-        w = np.asarray(w)
-        return w[pick(gals.GalaxyIndex[w], n)]
-
     def _plot_01():
-        gals.clear(globals())
-        print('Plotting the stellar mass function, divided by sSFR')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        binwidth = 0.1  # mass function histogram bin width
-
-        # Load GAMA morphological SMF data
-        # Columns: log_M, E_HE, E_HE_err, cBD, cBD_err, dBD, dBD_err, D, D_err
-        gama = np.genfromtxt(os.path.join(DataDir, 'smf', 'gama_smf_morph.ecsv'), comments='#', skip_header=1)
-        gama_mass = gama[:, 0]
-        gama_E_HE = gama[:, 1]
-        gama_E_HE_err = gama[:, 2]
-        gama_D = gama[:, 7]
-        gama_D_err = gama[:, 8]
-
-        # Load Baldry et al. blue/red SMF data
-        # Columns: SF_mass, SF_phi, Q_mass, Q_phi (all in log)
-        baldry = np.genfromtxt(os.path.join(DataDir, 'morphology', 'baldry_blue_red.csv'), delimiter=',', skip_header=2)
-        baldry_sf_mass = baldry[:, 0]
-        baldry_sf_phi = baldry[:, 1]
-        baldry_q_mass = baldry[:, 2]
-        baldry_q_phi = baldry[:, 3]
-
-        # calculate all
-        w = np.where(gals.StellarMass > 0.0)[0]
-        mass = np.log10(gals.StellarMass[w])
-        sSFR = np.log10( (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w] )
-
-        # Bin parameters for original model
-        mi = np.floor(gmin(mass)) - 2
-        ma = np.floor(gmax(mass)) + 2
-        NB = int((ma - mi) / binwidth)
-        (counts, binedges) = ghistogram(mass, range=(mi, ma), bins=NB)
-        xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
-
-        # additionally calculate red for original model
-        w = np.where(sSFR < sSFRcut)[0]
-        massRED = mass[w]
-        (countsRED, binedges) = ghistogram(massRED, range=(mi, ma), bins=NB)
-
-        # additionally calculate blue for original model
-        w = np.where(sSFR > sSFRcut)[0]
-        massBLU = mass[w]
-        (countsBLU, binedges) = ghistogram(massBLU, range=(mi, ma), bins=NB)
-
-
-        # Overplot the model histograms (in log10 space)
-        # plt.plot(xaxeshisto, np.log10(counts / volume / binwidth), 'k-', label='SAGE26')
-        plt.plot(xaxeshisto, np.log10(counts / volume / binwidth), color='k', lw=4, label='SAGE26 Total')
-        plt.plot(xaxeshisto, np.log10(countsRED / volume / binwidth), color='firebrick', lw=4, label='SAGE26 Quiescent')
-        plt.plot(xaxeshisto, np.log10(countsBLU / volume / binwidth), color='dodgerblue', lw=4, label='SAGE26 Star Forming')
-
-
-        # Create shaded regions from observations (GAMA + Baldry combined)
-        from scipy import interpolate
-
-        # Common mass grid for interpolation
-        mass_grid = np.linspace(8, 12, 100)
-
-        # Star-forming: combine GAMA D and Baldry SF
-        valid_D = ~np.isnan(gama_D)
-        gama_sf_interp = interpolate.interp1d(gama_mass[valid_D], gama_D[valid_D],
-                                               bounds_error=False, fill_value=np.nan)
-        baldry_sf_interp = interpolate.interp1d(baldry_sf_mass, baldry_sf_phi,
-                                                 bounds_error=False, fill_value=np.nan)
-        sf_gama = gama_sf_interp(mass_grid)
-        sf_baldry = baldry_sf_interp(mass_grid)
-        sf_lower = np.nanmin([sf_gama, sf_baldry], axis=0)
-        sf_upper = np.nanmax([sf_gama, sf_baldry], axis=0)
-
-        # Quiescent: combine GAMA E+HE and Baldry Q
-        valid_E = ~np.isnan(gama_E_HE)
-        gama_q_interp = interpolate.interp1d(gama_mass[valid_E], gama_E_HE[valid_E],
-                                              bounds_error=False, fill_value=np.nan)
-        baldry_q_interp = interpolate.interp1d(baldry_q_mass, baldry_q_phi,
-                                                bounds_error=False, fill_value=np.nan)
-        q_gama = gama_q_interp(mass_grid)
-        q_baldry = baldry_q_interp(mass_grid)
-        q_lower = np.nanmin([q_gama, q_baldry], axis=0)
-        q_upper = np.nanmax([q_gama, q_baldry], axis=0)
-
-        # Plot shaded regions
-        plt.fill_between(mass_grid, sf_lower, sf_upper, color='dodgerblue', alpha=0.3, edgecolor='none', label='Observations SF')
-        plt.fill_between(mass_grid, q_lower, q_upper, color='firebrick', alpha=0.3, edgecolor='none', label='Observations Q')
-
-        plt.axis([8, 12, -6, -1])
-        ax.xaxis.set_major_locator(plt.MultipleLocator(1))
-        ax.yaxis.set_major_locator(plt.MultipleLocator(1))
-
-        plt.ylabel(r'$\log_{10}\ \phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')
-        plt.xlabel(r'$\log_{10} M_{\mathrm{*}}\ (M_{\odot})$')
-
-        leg = plt.legend(loc='lower left', numpoints=1, labelspacing=0.1)
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'StellarMassFunction' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved to', outputFile, '\n')
-        plt.close()
-
-    # ---------------------------------------------------------
-
-
-    def _plot_02():
-        gals.clear(globals())
-        print('Plotting the baryonic mass function')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        binwidth = 0.1  # mass function histogram bin width
-  
-        # calculate BMF
-        w = np.where(gals.StellarMass + gals.ColdGas > 0.0)[0]
-        mass = np.log10( (gals.StellarMass[w] + gals.ColdGas[w]) )
-
-        mi = np.floor(gmin(mass)) - 2
-        ma = np.floor(gmax(mass)) + 2
-        NB = int((ma - mi) / binwidth)
-        (counts, binedges) = ghistogram(mass, range=(mi, ma), bins=NB)
-        xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
-
-        centrals = np.where(gals.Type[w] == 0)[0]
-        satellites = np.where(gals.Type[w] >= 1)[0]
-
-        centrals_mass = mass[centrals]
-        satellites_mass = mass[satellites]
-
-        mi = np.floor(gmin(centrals_mass)) - 2
-        ma = np.floor(gmax(centrals_mass)) + 2
-        NB = int((ma - mi) / binwidth)
-        (counts_centrals, binedges_centrals) = ghistogram(centrals_mass, range=(mi, ma), bins=NB)
-        xaxeshisto_centrals = binedges_centrals[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
-
-        if gcount(satellites_mass) > 0:
-            mi = np.floor(gmin(satellites_mass)) - 2
-            ma = np.floor(gmax(satellites_mass)) + 2
-            NB = int((ma - mi) / binwidth)
-            (counts_satellites, binedges_satellites) = ghistogram(satellites_mass, range=(mi, ma), bins=NB)
-            xaxeshisto_satellites = binedges_satellites[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
-        else:
-            counts_satellites = np.array([])
-            xaxeshisto_satellites = np.array([])
-
-        # Bell et al. 2003 BMF (h=1.0 converted to h=0.73)
-        M = np.arange(7.0, 13.0, 0.01)
-        Mstar = np.log10(5.3*1.0e10 /Hubble_h/Hubble_h)
-        alpha = -1.21
-        phistar = 0.0108 *Hubble_h*Hubble_h*Hubble_h
-        xval = 10.0 ** (M-Mstar)
-        yval = np.log(10.) * phistar * xval ** (alpha+1) * np.exp(-xval)
-    
-        if(whichimf == 0):
-            # converted diet Salpeter IMF to Salpeter IMF
-            plt.plot(np.log10(10.0**M /0.7), yval, 'b-', lw=2.0, label='Bell et al. 2003')  # Plot the SMF
-        elif(whichimf == 1):
-            # converted diet Salpeter IMF to Salpeter IMF, then to Chabrier IMF
-            plt.plot(np.log10(10.0**M /0.7 /1.8), yval, 'g--', lw=1.5, label='Bell et al. 2003')  # Plot the SMF
-
-        # Overplot the model histograms
-        plt.plot(xaxeshisto, counts / volume / binwidth, 'k-', label='Model')
-        plt.plot(xaxeshisto_centrals, counts_centrals / volume / binwidth, 'b:', lw=2, label='Model - Centrals')
-        if len(counts_satellites) > 0:
-            plt.plot(xaxeshisto_satellites, counts_satellites / volume / binwidth, 'g--', lw=1.5, label='Model - Satellites')
-
-        plt.yscale('log')
-        plt.axis([8.0, 12.2, 1.0e-6, 1.0e-1])
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
-
-        plt.ylabel(r'$\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')  # Set the y...
-        plt.xlabel(r'$\log_{10}\ M_{\mathrm{bar}}\ (M_{\odot})$')  # and the x-axis labels
-
-        leg = plt.legend(loc='lower left', numpoints=1, labelspacing=0.1)
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-    
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'BaryonicMassFunction' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # ---------------------------------------------------------
-
-
-    def _plot_03():
-        gals.clear(globals())
-        print('Plotting the cold gas mass function')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        binwidth = 0.1  # mass function histogram bin width
-
-        # calculate all
-        # (each field is dropped once used, so they are not all held at once)
-        w = np.where((gals.ColdGas > 0.0) & (gals.Type==0))[0]
-        del gals.Type
-        mass = np.log10(gals.ColdGas[w])
-        del gals.ColdGas
-        H2mass = np.log10(gals.H2gas[w])
-        del gals.H2gas
-        H1mass = np.log10(gals.H1gas[w])  # Now read directly from model output
-        del gals.H1gas
-        sSFR = (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w]
-        del gals.SfrDisk, gals.SfrBulge, gals.StellarMass
-
-        mi = np.floor(gmin(mass)) - 2
-        ma = np.floor(gmax(mass)) + 2
-        NB = int((ma - mi) / binwidth)
-
-        (counts, binedges) = ghistogram(mass, range=(mi, ma), bins=NB)
-        xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
-
-        (counts_h2, binedges_h2) = ghistogram(H2mass, range=(mi, ma), bins=NB)
-        xaxeshisto_h2 = binedges_h2[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
-
-        (counts_h1, binedges_h1) = ghistogram(H1mass, range=(mi, ma), bins=NB)
-        xaxeshisto_h1 = binedges_h1[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
-
-        # Baldry+ 2008 modified data used for the MCMC fitting
-        Zwaan = np.array([[6.933,   -0.333],
-            [7.057,   -0.490],
-            [7.209,   -0.698],
-            [7.365,   -0.667],
-            [7.528,   -0.823],
-            [7.647,   -0.958],
-            [7.809,   -0.917],
-            [7.971,   -0.948],
-            [8.112,   -0.927],
-            [8.263,   -0.917],
-            [8.404,   -1.062],
-            [8.566,   -1.177],
-            [8.707,   -1.177],
-            [8.853,   -1.312],
-            [9.010,   -1.344],
-            [9.161,   -1.448],
-            [9.302,   -1.604],
-            [9.448,   -1.792],
-            [9.599,   -2.021],
-            [9.740,   -2.406],
-            [9.897,   -2.615],
-            [10.053,  -3.031],
-            [10.178,  -3.677],
-            [10.335,  -4.448],
-            [10.492,  -5.083]        ], dtype=np.float32)
-    
-        ObrRaw = np.array([
-            [7.300,   -1.104],
-            [7.576,   -1.302],
-            [7.847,   -1.250],
-            [8.133,   -1.240],
-            [8.409,   -1.344],
-            [8.691,   -1.479],
-            [8.956,   -1.792],
-            [9.231,   -2.271],
-            [9.507,   -3.198],
-            [9.788,   -5.062 ]        ], dtype=np.float32)
-        ObrCold = np.array([
-            [8.009,   -1.042],
-            [8.215,   -1.156],
-            [8.409,   -0.990],
-            [8.604,   -1.156],
-            [8.799,   -1.208],
-            [9.020,   -1.333],
-            [9.194,   -1.385],
-            [9.404,   -1.552],
-            [9.599,   -1.677],
-            [9.788,   -1.812],
-            [9.999,   -2.312],
-            [10.172,  -2.656],
-            [10.362,  -3.500],
-            [10.551,  -3.635],
-            [10.740,  -5.010]        ], dtype=np.float32)
-    
-        ObrCold_xval = np.log10(10**(ObrCold[:, 0])  /Hubble_h/Hubble_h)
-        ObrCold_yval = (10**(ObrCold[:, 1]) * Hubble_h*Hubble_h*Hubble_h)
-        Zwaan_xval = np.log10(10**(Zwaan[:, 0]) /Hubble_h/Hubble_h)
-        Zwaan_yval = (10**(Zwaan[:, 1]) * Hubble_h*Hubble_h*Hubble_h)
-        ObrRaw_xval = np.log10(10**(ObrRaw[:, 0])  /Hubble_h/Hubble_h)
-        ObrRaw_yval = (10**(ObrRaw[:, 1]) * Hubble_h*Hubble_h*Hubble_h)
-
-        plt.plot(ObrCold_xval, ObrCold_yval, color='k', lw = 7, alpha=0.25, label='Obr. & Raw. 2009 (Cold Gas)')
-        plt.plot(Zwaan_xval, Zwaan_yval, color='cyan', lw = 7, alpha=0.25, label='Zwaan et al. 2005 (HI)')
-        plt.plot(ObrRaw_xval, ObrRaw_yval, color='magenta', lw = 7, alpha=0.25, label='Obr. & Raw. 2009 (H2)')
-
-        plt.plot(xaxeshisto_h2, counts_h2 / volume / binwidth, 'magenta', linestyle='-', label='Model - H2 Gas')
-        plt.plot(xaxeshisto_h1, counts_h1 / volume / binwidth, 'cyan', linestyle='-', label='Model - HI Gas')
-    
-        # Overplot the model histograms
-        plt.plot(xaxeshisto, counts / volume / binwidth, 'k-', label='Model - Cold Gas')
-
-        plt.yscale('log')
-        plt.axis([8.0, 11.5, 1.0e-6, 1.0e-1])
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
-
-        plt.ylabel(r'$\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')  # Set the y...
-        plt.xlabel(r'$\log_{10} M_{\mathrm{X}}\ (M_{\odot})$')  # and the x-axis labels
-
-        leg = plt.legend(loc='lower left', numpoints=1, labelspacing=0.1)
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'GasMassFunction' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # ---------------------------------------------------------
-
-
-    def _plot_04():
-        gals.clear(globals())
-        print('Plotting the baryonic TF relationship')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        w = np.where((gals.Type == 0) & (gals.StellarMass + gals.ColdGas > 0.0) & 
-          (gals.BulgeMass / gals.StellarMass > 0.1) & (gals.BulgeMass / gals.StellarMass < 0.5))[0]
-        w = thin(w, dilute)
-
-        mass = np.log10( (gals.StellarMass[w] + gals.ColdGas[w]) )
-        vel = np.log10(gals.Vmax[w])
-                
-        plt.scatter(*gather(vel, mass), marker='x', s=1, c='k', alpha=0.9, label='Model Sb/c galaxies')
-            
-        # overplot Stark, McGaugh & Swatters 2009 (assumes h=0.75? ... what IMF?)
-        w = np.arange(0.5, 10.0, 0.5)
-        TF = 3.94*w + 1.79
-        TF_upper = TF + 0.26
-        TF_lower = TF - 0.26
-
-        # plt.plot(w, TF, 'b-', alpha=0.5, label='Stark, McGaugh & Swatters 2009')
-        plt.fill_between(w, TF_lower, TF_upper, color='blue', alpha=0.2)
-
-        
-        plt.ylabel(r'$\log_{10}\ M_{\mathrm{bar}}\ (M_{\odot})$')  # Set the y...
-        plt.xlabel(r'$\log_{10}V_{max}\ (km/s)$')  # and the x-axis labels
-        
-        # Set the x and y axis minor ticks
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-        
-        plt.axis([1.4, 2.9, 7.5, 12.0])
-        
-        leg = plt.legend(loc='lower right')
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-        
-        outputFile = OutputDir + 'BaryonicTullyFisher' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # ---------------------------------------------------------
-
-
-    def _plot_05():
-        gals.clear(globals())
-        print('Plotting the specific sSFR')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        w = np.where(gals.StellarMass > 0.01)[0]
-        w = thin(w, dilute)
-        mass = np.log10(gals.StellarMass[w])
-        sSFR = np.log10( (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w] )
-        plt.scatter(*gather(mass, sSFR), marker='x', s=1, c='k', alpha=0.9, label='Model galaxies')
-
-        # overplot dividing line between SF and passive
-        w = np.arange(7.0, 13.0, 1.0)
-        plt.plot(w, w/w*sSFRcut, 'b:', lw=2.0)
-
-        plt.ylabel(r'$\log_{10}\ s\mathrm{SFR}\ (\mathrm{yr^{-1}})$')  # Set the y...
-        plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
-
-        # Set the x and y axis minor ticks
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-
-        plt.axis([8.0, 12.0, -16.0, -8.0])
-
-        leg = plt.legend(loc='lower right')
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'SpecificStarFormationRate' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved to', outputFile, '\n')
-        plt.close()
-
-    # ---------------------------------------------------------
-
-
-    def _plot_06():
-        gals.clear(globals())
-        print('Plotting the gas fractions')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        w = np.where((gals.StellarMass + gals.ColdGas > 0.0) & 
-          (gals.BulgeMass / gals.StellarMass > 0.1) & (gals.BulgeMass / gals.StellarMass < 0.5))[0]
-        w = thin(w, dilute)
-    
-        mass = np.log10(gals.StellarMass[w])
-        fraction = gals.ColdGas[w] / (gals.StellarMass[w] + gals.ColdGas[w])
-
-        plt.scatter(*gather(mass, fraction), marker='x', s=1, c='k', alpha=0.9, label='Model Sb/c galaxies')
-        
-        plt.ylabel(r'$\mathrm{Cold\ Mass\ /\ (Cold+Stellar\ Mass)}$')  # Set the y...
-        plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
-        
-        # Set the x and y axis minor ticks
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-        
-        plt.axis([8.0, 12.0, 0.0, 1.0])
-        
-        leg = plt.legend(loc='upper right')
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-        
-        outputFile = OutputDir + 'GasFraction' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_07():
-        gals.clear(globals())
-        print('Plotting the metallicities')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        w = np.where((gals.Type == 0) & (gals.ColdGas / (gals.StellarMass + gals.ColdGas) > 0.1) & (gals.StellarMass > mass_cut(1.0e8)))[0]
-        w = thin(w, dilute)
-    
-        mass = np.log10(gals.StellarMass[w])
-        Z = np.log10((gals.MetalsColdGas[w]) / gals.ColdGas[w] / 0.02) + 9.0  # Convert to 12 + log(O/H) scale, assuming solar metallicity of 0.02 and that all metals are oxygen (for simplicity)    
-        plt.scatter(*gather(mass, Z), marker='x', s=1, c='gray', alpha=0.9, label='Model galaxies')
-
-        # Tremonti et al. 2004 - the primary observational reference
-        try:
-            tremonti_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'Tremonti04.dat'))
-            tremonti_mass = tremonti_data[:, 0]
-            tremonti_Z = tremonti_data[:, 1]
-            tremonti_Z_err_low = tremonti_data[:, 2]
-            tremonti_Z_err_high = tremonti_data[:, 3]
-            # Tremonti+04 masses are Kroupa, per the file header.
-            tremonti_mass_corrected = tremonti_mass + imf_shift('kroupa')
-            # Plot main line
-            ax.plot(tremonti_mass_corrected, tremonti_Z, '-', color='red', linewidth=1.5, alpha=0.7, label='Tremonti+04')
-            # Plot error shading
-            ax.fill_between(tremonti_mass_corrected, tremonti_Z_err_low, tremonti_Z_err_high, color='firebrick', alpha=0.2, zorder=5)
-        except Exception as e:
-            print(f"Warning: Could not load Tremonti04.dat: {e}. Using fallback polynomial fit.")
-            w_obs = np.arange(7.0, 13.0, 0.1)
-            Zobs = -1.492 + 1.847*w_obs - 0.08026*w_obs*w_obs
-            ax.plot(w_obs + imf_shift('kroupa'), Zobs, 'o-', linewidth=3,
-                    label='Tremonti et al. 2004 (poly fit)')
-    
-        # Curti et al. 2020
-        try:
-            curti_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'Curti2020.dat'))
-            # Kroupa: Curti+20 takes its masses from the MPA-JHU catalogue, as
-            # Tremonti+04 and Andrews & Martini+13 do. Previously left unshifted while
-            # its Kroupa peers were moved.
-            curti_mass = curti_data[:, 0] + imf_shift('kroupa')
-            curti_Z = curti_data[:, 1]
-            curti_Z_low = curti_data[:, 2]
-            curti_Z_high = curti_data[:, 3]
-            # Plot main line
-            ax.plot(curti_mass, curti_Z, linestyle='-', color='blue', linewidth=2, label='Curti+20')
-            # Plot error shading
-            ax.fill_between(curti_mass, curti_Z_low, curti_Z_high, color='darkblue', alpha=0.2, zorder=5)
-        except Exception as e:
-            print(f"Warning: Could not load Curti2020.dat: {e}")
-    
-        # Andrews & Martini 2013
-        try:
-            andrews_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'MMAdrews13.dat'))
-            andrews_mass = andrews_data[:, 0]
-            andrews_Z = andrews_data[:, 1]
-            # Kroupa, per the file header.
-            andrews_mass_corrected = andrews_mass + imf_shift('kroupa')
-            ax.scatter(andrews_mass_corrected, andrews_Z, marker='s', s=30, color='green', edgecolors='darkgreen', linewidth=0.5, alpha=0.8, label='Andrews & Martini 2013')
-        except Exception as e:
-            print(f"Warning: Could not load MMAdrews13.dat: {e}")
-    
-        # Kewley & Ellison 2008 - T04 calibration (most commonly used)
-        try:
-            kewley_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'MMR-Kewley08.dat'))
-            t04_start = 59
-            t04_end = 74
-            kewley_mass_t04 = kewley_data[t04_start:t04_end, 0]
-            kewley_Z_t04 = kewley_data[t04_start:t04_end, 1]
-            # Kroupa, per the file header.
-            kewley_mass_corrected = kewley_mass_t04 + imf_shift('kroupa')
-            ax.scatter(kewley_mass_corrected, kewley_Z_t04, marker='D', s=40, color='yellow', edgecolors='goldenrod', linewidth=0.8, alpha=0.8, label='Kewley & Ellison 2008')
-        except Exception as e:
-            print(f"Warning: Could not load MMR-Kewley08.dat: {e}")
-    
-        # Gallazzi et al. 2005 - Stellar metallicity (note: this is different from gas metallicity)
-        try:
-            gallazzi_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'MSZR-Gallazzi05.dat'))
-            gallazzi_mass = gallazzi_data[7:, 0]
-            gallazzi_Z_stellar = gallazzi_data[7:, 1]
-            gallazzi_Z_gas_approx = gallazzi_Z_stellar + 8.69
-            # Chabrier, per the file header.
-            gallazzi_mass_corrected = gallazzi_mass + imf_shift('chabrier')
-            ax.scatter(gallazzi_mass_corrected, gallazzi_Z_gas_approx, marker='P', s=100, color='k', edgecolors='gray', linewidth=0.5, alpha=0.8, label='Gallazzi+05')
-        except Exception as e:
-            print(f"Warning: Could not load MSZR-Gallazzi05.dat: {e}")
-        
-        plt.ylabel(r'$12\ +\ \log_{10}(\mathrm{O/H})$')  # Set the y...
-        plt.xlabel(r'$\log_{10} M_{\mathrm{*}}\ (M_{\odot})$')  # and the x-axis labels
-        
-        # Set the x and y axis minor ticks
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(1))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(1))
-        
-        plt.axis([8.0, 12.0, 8.0, 9.5])
-        
-        leg = plt.legend(loc='lower right')
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-        
-        outputFile = OutputDir + 'Metallicity' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_08():
-        gals.clear(globals())
-        print('Plotting the black hole-bulge relationship')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        w = np.where((gals.BulgeMass > mass_cut(1.0e8)) & (gals.BlackHoleMass > mass_cut(1.0e6)))[0]
-        w = thin(w, dilute)
-
-        bh = np.log10(gals.BlackHoleMass[w])
-        bulge = np.log10(gals.BulgeMass[w])
-                
-        plt.scatter(*gather(bulge, bh), marker='x', s=1, c='k', alpha=0.9, label='Model galaxies', zorder=10)
-            
-        # overplot Haring & Rix 2004
-        w = 10. ** np.arange(20)
-        BHdata = 10. ** (8.2 + 1.12 * np.log10(w / 1.0e11))
-        plt.plot(np.log10(w), np.log10(BHdata), 'b-', label=r"Haring \& Rix 2004")
-
-        # Observational points
-        M_BH_obs = (0.7/Hubble_h)**2*1e8*np.array([39, 11, 0.45, 25, 24, 0.044, 1.4, 0.73, 9.0, 58, 0.10, 8.3, 0.39, 0.42, 0.084, 0.66, 0.73, 15, 4.7, 0.083, 0.14, 0.15, 0.4, 0.12, 1.7, 0.024, 8.8, 0.14, 2.0, 0.073, 0.77, 4.0, 0.17, 0.34, 2.4, 0.058, 3.1, 1.3, 2.0, 97, 8.1, 1.8, 0.65, 0.39, 5.0, 3.3, 4.5, 0.075, 0.68, 1.2, 0.13, 4.7, 0.59, 6.4, 0.79, 3.9, 47, 1.8, 0.06, 0.016, 210, 0.014, 7.4, 1.6, 6.8, 2.6, 11, 37, 5.9, 0.31, 0.10, 3.7, 0.55, 13, 0.11])
-        M_BH_hi = (0.7/Hubble_h)**2*1e8*np.array([4, 2, 0.17, 7, 10, 0.044, 0.9, 0.0, 0.9, 3.5, 0.10, 2.7, 0.26, 0.04, 0.003, 0.03, 0.69, 2, 0.6, 0.004, 0.02, 0.09, 0.04, 0.005, 0.2, 0.024, 10, 0.1, 0.5, 0.015, 0.04, 1.0, 0.01, 0.02, 0.3, 0.008, 1.4, 0.5, 1.1, 30, 2.0, 0.6, 0.07, 0.01, 1.0, 0.9, 2.3, 0.002, 0.13, 0.4, 0.08, 0.5, 0.03, 0.4, 0.38, 0.4, 10, 0.2, 0.014, 0.004, 160, 0.014, 4.7, 0.3, 0.7, 0.4, 1, 18, 2.0, 0.004, 0.001, 2.6, 0.26, 5, 0.005])
-        M_BH_lo = (0.7/Hubble_h)**2*1e8*np.array([5, 2, 0.10, 7, 10, 0.022, 0.3, 0.0, 0.8, 3.5, 0.05, 1.3, 0.09, 0.04, 0.003, 0.03, 0.35, 2, 0.6, 0.004, 0.13, 0.1, 0.05, 0.005, 0.2, 0.012, 2.7, 0.06, 0.5, 0.015, 0.06, 1.0, 0.02, 0.02, 0.3, 0.008, 0.6, 0.5, 0.6, 26, 1.9, 0.3, 0.07, 0.01, 1.0, 2.5, 1.5, 0.002, 0.13, 0.9, 0.08, 0.5, 0.09, 0.4, 0.33, 0.4, 10, 0.1, 0.014, 0.004, 160, 0.007, 3.0, 0.4, 0.7, 1.5, 1, 11, 2.0, 0.004, 0.001, 1.5, 0.19, 4, 0.005])
-        M_sph_obs = (0.7/Hubble_h)**2*1e10*np.array([69, 37, 1.4, 55, 27, 2.4, 0.46, 1.0, 19, 23, 0.61, 4.6, 11, 1.9, 4.5, 1.4, 0.66, 4.7, 26, 2.0, 0.39, 0.35, 0.30, 3.5, 6.7, 0.88, 1.9, 0.93, 1.24, 0.86, 2.0, 5.4, 1.2, 4.9, 2.0, 0.66, 5.1, 2.6, 3.2, 100, 1.4, 0.88, 1.3, 0.56, 29, 6.1, 0.65, 3.3, 2.0, 6.9, 1.4, 7.7, 0.9, 3.9, 1.8, 8.4, 27, 6.0, 0.43, 1.0, 122, 0.30, 29, 11, 20, 2.8, 24, 78, 96, 3.6, 2.6, 55, 1.4, 64, 1.2])
-        M_sph_hi = (0.7/Hubble_h)**2*1e10*np.array([59, 32, 2.0, 80, 23, 3.5, 0.68, 1.5, 16, 19, 0.89, 6.6, 9, 2.7, 6.6, 2.1, 0.91, 6.9, 22, 2.9, 0.57, 0.52, 0.45, 5.1, 5.7, 1.28, 2.7, 1.37, 1.8, 1.26, 1.7, 4.7, 1.7, 7.1, 2.9, 0.97, 7.4, 3.8, 2.7, 86, 2.1, 1.30, 1.9, 0.82, 25, 5.2, 0.96, 4.9, 3.0, 5.9, 1.2, 6.6, 1.3, 5.7, 2.7, 7.2, 23, 5.2, 0.64, 1.5, 105, 0.45, 25, 10, 17, 2.4, 20, 67, 83, 5.2, 3.8, 48, 2.0, 55, 1.8])
-        M_sph_lo = (0.7/Hubble_h)**2*1e10*np.array([32, 17, 0.8, 33, 12, 1.4, 0.28, 0.6, 9, 10, 0.39, 2.7, 5, 1.1, 2.7, 0.8, 0.40, 2.8, 12, 1.2, 0.23, 0.21, 0.18, 2.1, 3.1, 0.52, 1.1, 0.56, 0.7, 0.51, 0.9, 2.5, 0.7, 2.9, 1.2, 0.40, 3.0, 1.5, 1.5, 46, 0.9, 0.53, 0.8, 0.34, 13, 2.8, 0.39, 2.0, 1.2, 3.2, 0.6, 3.6, 0.5, 2.3, 1.1, 3.9, 12, 2.8, 0.26, 0.6, 57, 0.18, 13, 5, 9, 1.3, 11, 36, 44, 2.1, 1.5, 26, 0.8, 30, 0.7])
-        core = np.array([1,1,0,1,1,0,0,0,1,1,0,1,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,0,0,0,1,1,0,0,0,0,0,1,0,1,0,0,1,0,0,0,1,0,1,0,1,0,1,1,1,0,0,1,0,1,0])
-        yerr2, yerr1 = np.log10((M_BH_obs+M_BH_hi)/M_BH_obs), -np.log10((M_BH_obs-M_BH_lo)/M_BH_obs)
-        xerr2, xerr1 = np.log10((M_sph_obs+M_sph_hi)/M_sph_obs), -np.log10((M_sph_obs-M_sph_lo)/M_sph_obs)
-        plt.errorbar(np.log10(M_sph_obs[core==0]), np.log10(M_BH_obs[core==0]), yerr=[yerr1[core==0],yerr2[core==0]], xerr=[xerr1[core==0],xerr2[core==0]], color='orange', alpha=0.6, label=r'S13 core', ls='none', lw=2, ms=0)
-        plt.errorbar(np.log10(M_sph_obs[core==1]), np.log10(M_BH_obs[core==1]), yerr=[yerr1[core==1],yerr2[core==1]], xerr=[xerr1[core==1],xerr2[core==1]], color='c', alpha=0.6, label=r'S13 Sersic', ls='none', lw=2, ms=0)
-    
-        plt.ylabel(r'$\log\ M_{\mathrm{BH}}\ (M_{\odot})$')  # Set the y...
-        plt.xlabel(r'$\log\ M_{\mathrm{bulge}}\ (M_{\odot})$')  # and the x-axis labels
-
-        # how many black holes are there in this plot?
-        print(f"Number of model black holes plotted: {gcount(gals.BlackHoleMass)}")
-
-        # black holes greater than 0 
-        w_bh = np.where(gals.BlackHoleMass > 0)[0]
-        print(f"Number of model black holes with mass > 0: {gcount(w_bh)}")
-        
-        # Set the x and y axis minor ticks
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-        
-        plt.axis([8.0, 12.0, 6.0, 10.0])
-        
-        leg = plt.legend(loc='upper left')
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-        
-        outputFile = OutputDir + 'BlackHoleBulgeRelationship' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_09():
-        gals.clear(globals())
-        print('Plotting the quiescent fraction vs stellar mass')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-    
-        groupscale = 12.5
-    
-        w = np.where(gals.StellarMass > 0.0)[0]
-        stars = np.log10(gals.StellarMass[w])
-        halo = np.log10(gals.CentralMvir[w])
-        galtype = gals.Type[w]
-        sSFR = (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w]
-
-        MinRange = mass_bins_from(9.5)
-        MaxRange = 12.5
-        Interval = 0.1
-        Nbins = int((MaxRange-MinRange)/Interval)
-        Range = np.arange(MinRange, MaxRange, Interval)
-    
-        Mass = []
-        Fraction = []
-        CentralFraction = []
-        SatelliteFraction = []
-        SatelliteFractionLo = []
-        SatelliteFractionHi = []
-
-        for i in range(Nbins-1):
-        
-            w = np.where((stars >= Range[i]) & (stars < Range[i+1]))[0]
-            if gcount(w) > 0:
-                wQ = np.where((stars >= Range[i]) & (stars < Range[i+1]) & (sSFR < 10.0**sSFRcut))[0]
-                Fraction.append(1.0*gcount(wQ) / gcount(w))
-            else:
-                Fraction.append(0.0)
-        
-            w = np.where((galtype == 0) & (stars >= Range[i]) & (stars < Range[i+1]))[0]
-            if gcount(w) > 0:
-                wQ = np.where((galtype == 0) & (stars >= Range[i]) & (stars < Range[i+1]) & (sSFR < 10.0**sSFRcut))[0]
-                CentralFraction.append(1.0*gcount(wQ) / gcount(w))
-            else:
-                CentralFraction.append(0.0)
-        
-            w = np.where((galtype == 1) & (stars >= Range[i]) & (stars < Range[i+1]))[0]
-            if gcount(w) > 0:
-                wQ = np.where((galtype == 1) & (stars >= Range[i]) & (stars < Range[i+1]) & (sSFR < 10.0**sSFRcut))[0]
-                SatelliteFraction.append(1.0*gcount(wQ) / gcount(w))
-                wQ = np.where((galtype == 1) & (stars >= Range[i]) & (stars < Range[i+1]) & (sSFR < 10.0**sSFRcut) & (halo < groupscale))[0]
-                SatelliteFractionLo.append(1.0*gcount(wQ) / gcount(w))
-                wQ = np.where((galtype == 1) & (stars >= Range[i]) & (stars < Range[i+1]) & (sSFR < 10.0**sSFRcut) & (halo > groupscale))[0]
-                SatelliteFractionHi.append(1.0*gcount(wQ) / gcount(w))                
-            else:
-                SatelliteFraction.append(0.0)
-                SatelliteFractionLo.append(0.0)
-                SatelliteFractionHi.append(0.0)
-            
-            Mass.append((Range[i] + Range[i+1]) / 2.0)                
-    
-        Mass = np.array(Mass)
-        Fraction = np.array(Fraction)
-        CentralFraction = np.array(CentralFraction)
-        SatelliteFraction = np.array(SatelliteFraction)
-        SatelliteFractionLo = np.array(SatelliteFractionLo)
-        SatelliteFractionHi = np.array(SatelliteFractionHi)
-    
-        w = np.where(Fraction > 0)[0]
-        plt.plot(Mass[w], Fraction[w], label='All')
-
-        w = np.where(CentralFraction > 0)[0]
-        plt.plot(Mass[w], CentralFraction[w], color='Blue', label='Centrals')
-
-        w = np.where(SatelliteFraction > 0)[0]
-        plt.plot(Mass[w], SatelliteFraction[w], color='Red', label='Satellites')
-
-        w = np.where(SatelliteFractionLo > 0)[0]
-        plt.plot(Mass[w], SatelliteFractionLo[w], 'r--', label='Satellites-Lo')
-
-        w = np.where(SatelliteFractionHi > 0)[0]
-        plt.plot(Mass[w], SatelliteFractionHi[w], 'r-.', label='Satellites-Hi')
-    
-        plt.xlabel(r'$\log_{10} M_{\mathrm{stellar}}\ (M_{\odot})$')  # Set the x-axis label
-        plt.ylabel(r'$\mathrm{Quescient\ Fraction}$')  # Set the y-axis label
-    
-        # Set the x and y axis minor ticks
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-    
-        plt.axis([9.5, 12.5, 0.0, 1.05])
-    
-        leg = plt.legend(loc='lower right')
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-    
-        outputFile = OutputDir + 'QuiescentFraction' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_10():
-        gals.clear(globals())
-        print('Plotting the mass fraction of galaxies')
-
-        w = np.where(gals.StellarMass > 0.0)[0]
-        fBulge = gals.BulgeMass[w] / gals.StellarMass[w]
-        fDisk = 1.0 - fBulge
-        mass = np.log10(gals.StellarMass[w])
-        sSFR = np.log10((gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w])
-    
-        binwidth = 0.5
-        shift = binwidth/2.0
-        mass_range = np.arange(mass_bins_from(8.5)-shift, 12.5+shift, binwidth)
-        bins = len(mass_range)
-    
-        fBulge_ave = np.zeros(bins)
-        fBulge_var = np.zeros(bins)
-        fDisk_ave = np.zeros(bins)
-        fDisk_var = np.zeros(bins)
-    
-        for i in range(bins-1):
-            w = np.where( (mass >= mass_range[i]) & (mass < mass_range[i+1]))[0]
-            if(gcount(w) > 0):
-                fBulge_ave[i] = gmean(fBulge[w])
-                fBulge_var[i] = gstd(fBulge[w])**2
-                fDisk_ave[i] = gmean(fDisk[w])
-                fDisk_var[i] = gstd(fDisk[w])**2
-    
-        w = np.where(fBulge_ave > 0.0)[0]
-        plt.plot(mass_range[w]+shift, fBulge_ave[w], 'r-', label='bulge')
-        plt.fill_between(mass_range[w]+shift, 
-            fBulge_ave[w]+fBulge_var[w], 
-            fBulge_ave[w]-fBulge_var[w], 
-            facecolor='red', alpha=0.25)
-    
-        w = np.where(fDisk_ave > 0.0)[0]
-        plt.plot(mass_range[w]+shift, fDisk_ave[w], 'k-', label='disk stars')
-        plt.fill_between(mass_range[w]+shift, 
-            fDisk_ave[w]+fDisk_var[w], 
-            fDisk_ave[w]-fDisk_var[w], 
-            facecolor='k', alpha=0.25)
-    
-        plt.axis([8.5-shift, mass_range[bins-1], 0.0, 1.05])    # (lowered with resolution as the figure is saved)
-
-        plt.ylabel(r'$\mathrm{Stellar\ Mass\ Fraction}$')  # Set the y...
-        plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
-
-        leg = plt.legend(loc='upper right', numpoints=1, labelspacing=0.1)
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
+        h_all, h_red, h_blu = RangeHist(0.1), RangeHist(0.1), RangeHist(0.1)
+
+        def add():
+            w = np.where(gals.StellarMass > 0.0)[0]
+            mass = np.log10(gals.StellarMass[w])
+            sSFR = np.log10( (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w] )
+            h_all.add(mass)
+            h_red.add(mass[sSFR < sSFRcut])
+            h_blu.add(mass[sSFR > sSFRcut])
+
+        def draw():
+            print('Plotting the stellar mass function, divided by sSFR')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            binwidth = 0.1  # mass function histogram bin width
+
+            # Load GAMA morphological SMF data
+            # Columns: log_M, E_HE, E_HE_err, cBD, cBD_err, dBD, dBD_err, D, D_err
+            gama = np.genfromtxt(os.path.join(DataDir, 'smf', 'gama_smf_morph.ecsv'), comments='#', skip_header=1)
+            gama_mass = gama[:, 0]
+            gama_E_HE = gama[:, 1]
+            gama_E_HE_err = gama[:, 2]
+            gama_D = gama[:, 7]
+            gama_D_err = gama[:, 8]
+
+            # Load Baldry et al. blue/red SMF data
+            # Columns: SF_mass, SF_phi, Q_mass, Q_phi (all in log)
+            baldry = np.genfromtxt(os.path.join(DataDir, 'morphology', 'baldry_blue_red.csv'), delimiter=',', skip_header=2)
+            baldry_sf_mass = baldry[:, 0]
+            baldry_sf_phi = baldry[:, 1]
+            baldry_q_mass = baldry[:, 2]
+            baldry_q_phi = baldry[:, 3]
+
+            # all, quiescent (red) and star-forming (blue), in the range of all
+            (counts, binedges) = h_all.total()
+            xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
+            (countsRED, binedges) = h_red.total(h_all.span)
+            (countsBLU, binedges) = h_blu.total(h_all.span)
+
+
+            # Overplot the model histograms (in log10 space)
+            # plt.plot(xaxeshisto, np.log10(counts / volume / binwidth), 'k-', label='SAGE26')
+            plt.plot(xaxeshisto, np.log10(counts / volume / binwidth), color='k', lw=4, label='SAGE26 Total')
+            plt.plot(xaxeshisto, np.log10(countsRED / volume / binwidth), color='firebrick', lw=4, label='SAGE26 Quiescent')
+            plt.plot(xaxeshisto, np.log10(countsBLU / volume / binwidth), color='dodgerblue', lw=4, label='SAGE26 Star Forming')
+
+
+            # Create shaded regions from observations (GAMA + Baldry combined)
+            from scipy import interpolate
+
+            # Common mass grid for interpolation
+            mass_grid = np.linspace(8, 12, 100)
+
+            # Star-forming: combine GAMA D and Baldry SF
+            valid_D = ~np.isnan(gama_D)
+            gama_sf_interp = interpolate.interp1d(gama_mass[valid_D], gama_D[valid_D],
+                                                   bounds_error=False, fill_value=np.nan)
+            baldry_sf_interp = interpolate.interp1d(baldry_sf_mass, baldry_sf_phi,
+                                                     bounds_error=False, fill_value=np.nan)
+            sf_gama = gama_sf_interp(mass_grid)
+            sf_baldry = baldry_sf_interp(mass_grid)
+            sf_lower = np.nanmin([sf_gama, sf_baldry], axis=0)
+            sf_upper = np.nanmax([sf_gama, sf_baldry], axis=0)
+
+            # Quiescent: combine GAMA E+HE and Baldry Q
+            valid_E = ~np.isnan(gama_E_HE)
+            gama_q_interp = interpolate.interp1d(gama_mass[valid_E], gama_E_HE[valid_E],
+                                                  bounds_error=False, fill_value=np.nan)
+            baldry_q_interp = interpolate.interp1d(baldry_q_mass, baldry_q_phi,
+                                                    bounds_error=False, fill_value=np.nan)
+            q_gama = gama_q_interp(mass_grid)
+            q_baldry = baldry_q_interp(mass_grid)
+            q_lower = np.nanmin([q_gama, q_baldry], axis=0)
+            q_upper = np.nanmax([q_gama, q_baldry], axis=0)
+
+            # Plot shaded regions
+            plt.fill_between(mass_grid, sf_lower, sf_upper, color='dodgerblue', alpha=0.3, edgecolor='none', label='Observations SF')
+            plt.fill_between(mass_grid, q_lower, q_upper, color='firebrick', alpha=0.3, edgecolor='none', label='Observations Q')
+
+            plt.axis([8, 12, -6, -1])
+            ax.xaxis.set_major_locator(plt.MultipleLocator(1))
+            ax.yaxis.set_major_locator(plt.MultipleLocator(1))
+
+            plt.ylabel(r'$\log_{10}\ \phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')
+            plt.xlabel(r'$\log_{10} M_{\mathrm{*}}\ (M_{\odot})$')
+
+            leg = plt.legend(loc='lower left', numpoints=1, labelspacing=0.1)
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
                 t.set_fontsize('medium')
-
-        plt.tight_layout()
-    
-        outputFile = OutputDir + 'BulgeMassFraction' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_11():
-        gals.clear(globals())
-        print('Plotting the bulge-to-total ratio')
-
-        plt.figure()  # New figure
-
-        w = np.where((gals.StellarMass > 0.0) & (gals.BulgeMass > 0.0))[0]
-        mass = np.log10(gals.StellarMass[w])
-        BtoT = gals.BulgeMass[w] / gals.StellarMass[w]
-        BtoT_merger = gals.MergerBulgeMass[w] / gals.StellarMass[w]
-        BtoT_instab = gals.InstabilityBulgeMass[w] / gals.StellarMass[w]
-
-        binwidth = 0.25
-        bin_edges = np.arange(mass_bins_from(8.5), 12.5 + binwidth, binwidth)
-        bin_centres = bin_edges[:-1] + binwidth / 2.0
-        digitized = np.digitize(mass, bin_edges)
-
-        # Median B/T with the 16-84 percentile spread, plus the mean split into the
-        # merger-driven and disc-instability-driven bulge components. The two
-        # components are means rather than medians so that they add to the mean B/T.
-        BtoT_med = np.full(len(bin_centres), np.nan)
-        BtoT_lo = np.full(len(bin_centres), np.nan)
-        BtoT_hi = np.full(len(bin_centres), np.nan)
-        merger_ave = np.full(len(bin_centres), np.nan)
-        instab_ave = np.full(len(bin_centres), np.nan)
-
-        for i in range(len(bin_centres)):
-            sel = digitized == i + 1
-            if gcount(sel) < 5:  # too few galaxies for a meaningful percentile
-                continue
-            BtoT_med[i] = gmedian(BtoT[sel])
-            BtoT_lo[i], BtoT_hi[i] = gpercentile(BtoT[sel], [16.0, 84.0])
-            merger_ave[i] = gmean(BtoT_merger[sel])
-            instab_ave[i] = gmean(BtoT_instab[sel])
-
-        good = np.isfinite(BtoT_med)
-        plt.fill_between(bin_centres[good], BtoT_lo[good], BtoT_hi[good],
-            facecolor='k', alpha=0.2, label='Model 16-84th percentile')
-        plt.plot(bin_centres[good], BtoT_med[good], 'k-', lw=2, label='Model median')
-        plt.plot(bin_centres[good], merger_ave[good], '--', color='firebrick', lw=1.5,
-            label='Mean merger-driven')
-        plt.plot(bin_centres[good], instab_ave[good], '-.', color='royalblue', lw=1.5,
-            label='Mean instability-driven')
-
-        pts = np.searchsorted(w, np.sort(thin(w, max_points)))   # medians above use every galaxy
-        plt.scatter(*gather(mass[pts], BtoT[pts]), color='k', s=0.5, zorder=10, alpha=0.45)  # points on top of lines
-
-        # Moffett et al. (2016) GAMA bulge mass fractions
-        moffett = read_obs_data(os.path.join(DataDir, 'morphology'), 'Moffet16.dat')
-        if moffett is not None:
-            obs_mass = moffett[:, 0] + imf_shift('chabrier')
-            plt.errorbar(obs_mass, moffett[:, 1],
-                yerr=[moffett[:, 1] - moffett[:, 2], moffett[:, 3] - moffett[:, 1]],
-                fmt='o', ms=4, color='darkorange', mfc='darkorange', ecolor='darkorange',
-                elinewidth=1, capsize=2, zorder=5, label='Moffett et al. (2016)')
-
-        plt.axis([8.5, 12.5, 0.0, 1.05])
-        plt.ylabel(r'$M_{\mathrm{bulge}} / M_{\mathrm{stars}}$')  # Set the y...
-        plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
-
-        leg = plt.legend(loc='upper left', numpoints=1, labelspacing=0.1)
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-                t.set_fontsize('medium')
-
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'BulgeToTotal' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_12():
-        gals.clear(globals())
-        print('Plotting the average baryon fraction vs halo mass (can take time)')
-
-        plt.figure()
-        ax = plt.subplot(111)
-
-        MinHalo, MaxHalo, Interval = mass_bins_from(11.0), 16.0, 0.1
-        HaloBins = np.arange(MinHalo, MaxHalo + Interval, Interval)
-        Nbins = len(HaloBins) - 1
-
-        MeanCentralHaloMass = []
-        MeanBaryonFraction = []
-        MeanBaryonFractionU = []
-        MeanBaryonFractionL = []
-        MeanStars = []
-        MeanStarsU = []
-        MeanStarsL = []
-        MeanCold = []
-        MeanColdU = []
-        MeanColdL = []
-        MeanHot = []
-        MeanHotU = []
-        MeanHotL = []
-        MeanCGM = []
-        MeanCGMU = []
-        MeanCGML = []
-        MeanICS = []
-        MeanICSU = []
-        MeanICSL = []
-        MeanBH = []
-        MeanBHU = []
-        MeanBHL = []
-        MeanEjected = []
-        MeanEjectedU = []
-        MeanEjectedL = []
-
-        # Centrals binned by log Mvir: for each bin with more than 10, the centrals' Mvir and
-        # CentralGalaxyIndex (all that is needed of them below)
-        halo_centrals = np.flatnonzero(gals.Type == 0)
-        halo_central_bins = np.digitize(np.log10(gals.Mvir[halo_centrals]), HaloBins) - 1
-        halo_bins = []
-        for i in range(Nbins - 1):
-            w1 = halo_centrals[halo_central_bins == i]
-            if gcount(w1) > 10:    # over every rank (a halo's galaxies are all in one file)
-                halo_bins.append([gals.Mvir[w1], gals.CentralGalaxyIndex[w1]])
-        del halo_centrals, halo_central_bins, w1
-        del gals.Type, gals.Mvir
-
-        # Sum each reservoir over the galaxies of every halo (grouped by CentralGalaxyIndex), summed
-        # in galaxy order as before; a central's sums are then found by its CentralGalaxyIndex.
-        # (A per-galaxy dictionary and a per-halo loop took hours and many GB on the large boxes.)
-        halo_order = np.argsort(gals.CentralGalaxyIndex, kind='stable')
-        halo_sorted = gals.CentralGalaxyIndex[halo_order]
-        del gals.CentralGalaxyIndex
-        halo_starts = np.flatnonzero(np.r_[True, halo_sorted[1:] != halo_sorted[:-1]])
-        halo_keys = halo_sorted[halo_starts]
-        del halo_sorted
-        pos_dtype = np.uint32 if len(halo_keys) < 2**32 else np.int64
-        for b in halo_bins:
-            b[1] = np.searchsorted(halo_keys, b[1]).astype(pos_dtype)   # each central's halo
-        del halo_keys
-
-        # One reservoir at a time, each dropped once summed and its per-halo sums dropped once
-        # the bins' means and errors are taken: only one reservoir is held with the galaxy total
-        # (Baryons, added up in the same order as before).
-        halo_stats = {}
-
-        def halo_fraction_stats(name, halo_sum):
-            # mean, and error of the mean, of the reservoir over each central's Mvir, per bin
-            halo_stats[name] = []
-            for halo_mvir, halo_pos in halo_bins:
-                fractions = (halo_sum[halo_pos] / halo_mvir).astype(np.float64)
-                halo_stats[name].append((gmean(fractions), gstd(fractions) / np.sqrt(gcount(fractions))))
-
-        Baryons = None
-        for name in ('StellarMass', 'ColdGas', 'HotGas', 'CGMgas', 'IntraClusterStars',
-                     'BlackHoleMass', 'EjectedMass'):
-            values = getattr(gals, name)
-            halo_sum = np.add.reduceat(values[halo_order], halo_starts)
-            Baryons = values.copy() if Baryons is None else np.add(Baryons, values, out=Baryons)
-            delattr(gals, name)
-            del values
-            halo_fraction_stats(name, halo_sum)
-            del halo_sum
-        halo_fraction_stats('Baryons', np.add.reduceat(Baryons[halo_order], halo_starts))
-        del Baryons, halo_order, halo_starts
-
-        for k, (halo_mvir, halo_pos) in enumerate(halo_bins):
-            means = [halo_stats[name][k][0] for name in ('Baryons', 'StellarMass', 'ColdGas', 'HotGas',
-                     'CGMgas', 'IntraClusterStars', 'BlackHoleMass', 'EjectedMass')]
-            stds = [halo_stats[name][k][1] for name in ('Baryons', 'StellarMass', 'ColdGas', 'HotGas',
-                    'CGMgas', 'IntraClusterStars', 'BlackHoleMass', 'EjectedMass')]
-
-            CentralHaloMass = np.log10(halo_mvir)
-            MeanCentralHaloMass.append(gmean(CentralHaloMass))
-        
-            # Append all means and bounds
-            MeanBaryonFraction.append(means[0])
-            MeanBaryonFractionU.append(means[0] + stds[0])
-            MeanBaryonFractionL.append(means[0] - stds[0])
-        
-            MeanStars.append(means[1])
-            MeanStarsU.append(means[1] + stds[1])
-            MeanStarsL.append(means[1] - stds[1])
-        
-            MeanCold.append(means[2])
-            MeanColdU.append(means[2] + stds[2])
-            MeanColdL.append(means[2] - stds[2])
-        
-            MeanHot.append(means[3])
-            MeanHotU.append(means[3] + stds[3])
-            MeanHotL.append(means[3] - stds[3])
-        
-            MeanCGM.append(means[4])
-            MeanCGMU.append(means[4] + stds[4])
-            MeanCGML.append(means[4] - stds[4])
-        
-            MeanICS.append(means[5])
-            MeanICSU.append(means[5] + stds[5])
-            MeanICSL.append(means[5] - stds[5])
-        
-            MeanBH.append(means[6])
-            MeanBHU.append(means[6] + stds[6])
-            MeanBHL.append(means[6] - stds[6])
-
-            MeanEjected.append(means[7])
-            MeanEjectedU.append(means[7] + stds[7])
-            MeanEjectedL.append(means[7] - stds[7])
-
-        # Convert lists to arrays and ensure positive values for log scale
-        del halo_stats, halo_bins
-        MeanCentralHaloMass = np.array(MeanCentralHaloMass)
-        MeanBaryonFraction = np.array(MeanBaryonFraction)
-        MeanBaryonFractionU = np.array(MeanBaryonFractionU)
-        MeanBaryonFractionL = np.maximum(np.array(MeanBaryonFractionL), 1e-6)  # Prevent negative values on log scale
-    
-        MeanStars = np.array(MeanStars)
-        MeanStarsU = np.array(MeanStarsU)
-        MeanStarsL = np.maximum(np.array(MeanStarsL), 1e-6)
-    
-        MeanCold = np.array(MeanCold)
-        MeanColdU = np.array(MeanColdU)
-        MeanColdL = np.maximum(np.array(MeanColdL), 1e-6)
-    
-        MeanHot = np.array(MeanHot)
-        MeanHotU = np.array(MeanHotU)
-        MeanHotL = np.maximum(np.array(MeanHotL), 1e-6)
-    
-        MeanCGM = np.array(MeanCGM)
-        MeanCGMU = np.array(MeanCGMU)
-        MeanCGML = np.maximum(np.array(MeanCGML), 1e-6)
-    
-        MeanICS = np.array(MeanICS)
-        MeanICSU = np.array(MeanICSU)
-        MeanICSL = np.maximum(np.array(MeanICSL), 1e-6)
-
-        MeanBH = np.array(MeanBH)
-        MeanBHU = np.array(MeanBHU)
-        MeanBHL = np.maximum(np.array(MeanBHL), 1e-6)
-
-        MeanEjected = np.array(MeanEjected)
-        MeanEjectedU = np.array(MeanEjectedU)
-        MeanEjectedL = np.maximum(np.array(MeanEjectedL), 1e-6)
-
-        baryon_frac = 0.17
-
-        print('  Total baryon fraction per halo mass bin (cosmic f_b = {:.3f}):'.format(baryon_frac))
-        over_bins = 0
-        for hm, bf in zip(MeanCentralHaloMass, MeanBaryonFraction):
-            flag = '  <-- ABOVE cosmic f_b' if bf > baryon_frac else ''
-            if bf > baryon_frac:
-                over_bins += 1
-            print('    log10(Mvir) = {:5.2f}   f_b = {:.4f}{}'.format(hm, bf, flag))
-        if over_bins > 0:
-            print('  WARNING: {} bin(s) exceed cosmic baryon fraction.'.format(over_bins))
-        else:
-            print('  All bins are below the cosmic baryon fraction.')
-
-        plt.axhline(y=baryon_frac, color='grey', linestyle='--', linewidth=1.0,
-                label='Baryon Fraction = {:.2f}'.format(baryon_frac))
-
-        # Add 1-sigma shading for each mass reservoir
-        plt.fill_between(MeanCentralHaloMass, MeanBaryonFractionL, MeanBaryonFractionU, 
-                         color='k', alpha=0.2)
-        plt.fill_between(MeanCentralHaloMass, MeanStarsL, MeanStarsU, 
-                         color='magenta', alpha=0.2)
-        plt.fill_between(MeanCentralHaloMass, MeanColdL, MeanColdU, 
-                         color='blue', alpha=0.2)
-        plt.fill_between(MeanCentralHaloMass, MeanHotL, MeanHotU, 
-                         color='red', alpha=0.2)
-        plt.fill_between(MeanCentralHaloMass, MeanCGML, MeanCGMU, 
-                         color='green', alpha=0.2)
-        plt.fill_between(MeanCentralHaloMass, MeanICSL, MeanICSU, 
-                         color='orange', alpha=0.2)
-        plt.fill_between(MeanCentralHaloMass, MeanEjectedL, MeanEjectedU, 
-                         color='yellow', alpha=0.2)
-
-        plt.plot(MeanCentralHaloMass, MeanBaryonFraction, 'k-', label='Total')
-        plt.plot(MeanCentralHaloMass, MeanStars, label='Stars', color='magenta', linestyle='--')
-        plt.plot(MeanCentralHaloMass, MeanCold, label='Cold gas', color='blue', linestyle=':')
-        plt.plot(MeanCentralHaloMass, MeanHot, label='Hot gas', color='red')
-        plt.plot(MeanCentralHaloMass, MeanCGM, label='Circumgalactic Medium', color='green', linestyle='-.')
-        plt.plot(MeanCentralHaloMass, MeanICS, label='Intracluster Stars', color='orange', linestyle='-.')
-        plt.plot(MeanCentralHaloMass, MeanEjected, label='Ejected gas', color='yellow', linestyle='--')
-
-        #plt.yscale('log')
-
-        plt.xlabel(r'$\log_{10} M_{\mathrm{vir}}\ (M_{\odot})$')
-        plt.ylabel(r'$\log_{10} \mathrm{Baryon\ Fraction}$')
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-        plt.axis([11.1, 15.0, 0.0, 0.2])
-
-        leg = plt.legend(loc='upper right', numpoints=1, labelspacing=0.1, bbox_to_anchor=(1.0, 0.5))
-        leg.draw_frame(False)
-        for t in leg.get_texts():
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'BaryonFraction' + OutputFormat
-        plt.savefig(outputFile)
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-
-    # -------------------------------------------------------
-
-
-    def _plot_13():
-        gals.clear(globals())
-        print('Plotting the mass in stellar, cold, hot, ejected, ICS reservoirs')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        w = np.where((gals.Type == 0) & (gals.Mvir > mass_cut(1.0e10)) & (gals.StellarMass > 0.0))[0]
-        dilute_mass_reservoir = dilute
-        w = thin(w, dilute_mass_reservoir)
-
-        HaloMass, StarsW, ColdW, HotW, EjectedW, ICSW, CGMW = gather(
-            np.log10(gals.Mvir[w]), np.log10(gals.StellarMass[w]), np.log10(gals.ColdGas[w]),
-            np.log10(gals.HotGas[w]), np.log10(gals.EjectedMass[w]), np.log10(gals.IntraClusterStars[w]),
-            np.log10(gals.CGMgas[w]))
-        plt.scatter(HaloMass, StarsW, marker='x', s=0.3, c='w', alpha=0.5, label='Stars')
-        plt.scatter(HaloMass, ColdW, marker='x', s=0.3, color='blue', alpha=0.5, label='Cold gas')
-        plt.scatter(HaloMass, HotW, marker='x', s=0.3, color='red', alpha=0.5, label='Hot gas')
-        plt.scatter(HaloMass, EjectedW, marker='x', s=0.3, color='green', alpha=0.5, label='Ejected gas')
-        plt.scatter(HaloMass, ICSW, marker='x', s=0.3, color='yellow', alpha=0.5, label='Intracluster stars')
-        plt.scatter(HaloMass, CGMW, marker='x', s=0.3, color='orange', alpha=0.5, label='CGM gas')
-
-        plt.ylabel(r'$\mathrm{stellar,\ cold,\ hot,\ ejected,\ CGM,\ ICS\ mass}$')  # Set the y...
-        plt.xlabel(r'$\log\ M_{\mathrm{vir}}\ (h^{-1}\ M_{\odot})$')  # and the x-axis labels
-    
-        plt.axis([10.0, 15.0, 7.5, 14.0])
-
-        leg = plt.legend(loc='upper left')
-        leg.draw_frame(False)  # Don't want a box frame
-        for t in leg.get_texts():  # Reduce the size of the text
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-        
-        outputFile = OutputDir + 'MassReservoirScatter' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_14():
-        gals.clear(globals())
-        print('Plotting the spatial distribution of all galaxies')
-
-        plt.figure(figsize=(18, 5))  # New figure
-
-        w = np.where((gals.Mvir > 0.0) & (gals.StellarMass > 1.0e9))[0]
-        w = thin(w, dilute_kde)
-
-        xx, yy, zz = gather(gals.Posx[w], gals.Posy[w], gals.Posz[w])
-        if not IS_ROOT:    # nothing more to work out together: rank 0 draws
-            plt.close('all')
-            return
-
-        buff = BoxSize*0.1
-
-        ax = plt.subplot(131)  # 1 plot on the figure
-        xy = np.vstack([xx,yy])
-        z_xy = gaussian_kde(xy)(xy)
-        plt.scatter(xx, yy, marker='o', s=0.3, c=z_xy, cmap='plasma', alpha=0.5)
-        plt.axis([0.0-buff, BoxSize+buff, 0.0-buff, BoxSize+buff])
-        plt.ylabel(r'$\mathrm{x}$')  # Set the y...
-        plt.xlabel(r'$\mathrm{y}$')  # and the x-axis labels
-    
-        ax = plt.subplot(132)  # 1 plot on the figure
-        xz = np.vstack([xx,zz])
-        z_xz = gaussian_kde(xz)(xz)
-        plt.scatter(xx, zz, marker='o', s=0.3, c=z_xz, cmap='plasma', alpha=0.5)
-        plt.axis([0.0-buff, BoxSize+buff, 0.0-buff, BoxSize+buff])
-        plt.ylabel(r'$\mathrm{x}$')  # Set the y...
-        plt.xlabel(r'$\mathrm{z}$')  # and the x-axis labels
-    
-        ax = plt.subplot(133)  # 1 plot on the figure
-        yz = np.vstack([yy,zz])
-        z_yz = gaussian_kde(yz)(yz)
-        plt.scatter(yy, zz, marker='o', s=0.3, c=z_yz, cmap='plasma', alpha=0.5)
-        plt.axis([0.0-buff, BoxSize+buff, 0.0-buff, BoxSize+buff])
-        plt.ylabel(r'$\mathrm{y}$')  # Set the y...
-        plt.xlabel(r'$\mathrm{z}$')  # and the x-axis labels
-
-        # Set face color to black for all 2D plots
-        for ax in plt.gcf().axes:
-            ax.set_facecolor('black')
-            ax.grid(False) # No grid
-            # Set axis ticks to white
-            ax.tick_params(axis='x', colors='w')
-            ax.tick_params(axis='y', colors='w') 
-
-
-        plt.tight_layout()
-        
-        outputFile = OutputDir + 'SpatialDistribution' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_15():
-        gals.clear(globals())
-        print('Plotting the spatial distribution of all galaxies in 3D Box')
-
-        fig = plt.figure()
-        ax = fig.add_subplot(111, projection='3d')
-
-        w = np.where((gals.Mvir > 0.0) & (gals.StellarMass > 1.0e9))[0]
-        w = thin(w, dilute_kde)
-
-        xx, yy, zz = gather(gals.Posx[w], gals.Posy[w], gals.Posz[w])
-        if not IS_ROOT:    # nothing more to work out together: rank 0 draws
-            plt.close('all')
-            return
-
-        # Scatter plot
-        xyz = np.vstack([xx,yy,zz])
-        density = gaussian_kde(xyz)(xyz)
-        ax.scatter(xx, yy, zz, s=0.3, c=density, cmap='plasma', alpha=0.8)
-
-        # Draw the box edges
-        points = np.array([[0,0,0], [BoxSize,0,0], [BoxSize,BoxSize,0], [0,BoxSize,0],
-                           [0,0,BoxSize], [BoxSize,0,BoxSize], [BoxSize,BoxSize,BoxSize], [0,BoxSize,BoxSize]])
-
-        edges = [[points[0], points[1]], [points[1], points[2]], [points[2], points[3]], [points[3], points[0]],
-                 [points[4], points[5]], [points[5], points[6]], [points[6], points[7]], [points[7], points[4]],
-                 [points[0], points[4]], [points[1], points[5]], [points[2], points[6]], [points[3], points[7]]]
-    
-        line_collection = Line3DCollection(edges, colors='k')
-        ax.add_collection3d(line_collection)
-
-        ax.set_xlabel('X (Mpc/h)')
-        ax.set_ylabel('Y (Mpc/h)')
-        ax.set_zlabel('Z (Mpc/h)')
-
-        ax.set_xlim([0, BoxSize])
-        ax.set_ylim([0, BoxSize])
-        ax.set_zlim([0, BoxSize])
-
-        # Set background color to black for the 3D plot
-        ax.xaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
-        ax.yaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
-        ax.zaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
-    
-        ax.grid(False) # No grid
-    
-        # Set axis ticks to white
-        ax.tick_params(axis='x', colors='k')
-        ax.tick_params(axis='y', colors='k')
-        ax.tick_params(axis='z', colors='k')
-
-        # Make the aspect ratio equal
-        ax.set_box_aspect([1,1,1])
-
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'SpatialDistribution3D_Box' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # -------------------------------------------------------
-
-
-    def _plot_16():
-        gals.clear(globals())
-        print('Plotting the SFR')
-
-        plt.figure()  # New figure
-        ax = plt.subplot(111)  # 1 plot on the figure
-
-        w2 = np.where(gals.StellarMass > 0.01)[0]
-        dilute_sfr = dilute
-        w2 = thin(w2, dilute_sfr)
-        mass = np.log10(gals.StellarMass[w2])
-        starformationrate =  (gals.SfrDisk[w2] + gals.SfrBulge[w2])
-
-        # Create scatter plot with metallicity coloring
-        plt.scatter(*gather(mass, np.log10(starformationrate)), c='k', marker='x', s=1, alpha=0.9)
-
-        plt.ylabel(r'$\log_{10} \mathrm{SFR}\ (M_{\odot}\ \mathrm{yr^{-1}})$')  # Set the y...
-        plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
-
-        # Set the x and y axis minor ticks
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-
-        plt.xlim(6.0, 12.2)
-        plt.ylim(-5, 3)  # Set y-axis limits for SFR
-
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'StarFormationRate' + OutputFormat
-        plt.savefig(outputFile)  # Save the figure
-        print('Saved to', outputFile, '\n')
-        plt.close()
-
-        # -------------------------------------------------------
-
-
-    def _plot_17():
-        gals.clear(globals())
-        print('Plotting mass loading factor vs Vvir')
-
-        plt.figure()
-        w = np.where((gals.StellarMass > 0.0) & (gals.MassLoading > 0.0))[0]
-        if gcount(w) == 0:
-            print('  Skipping mass_loading_vs_vvir: no galaxies with MassLoading > 0 '
-                  '(FIRE mass-loading mode off).\n')
-            plt.close()
-        else:
-            w = thin(w, dilute)
-
-            log10_stellar_mass = np.log10(gals.StellarMass[w])
-            mass_loading = gals.MassLoading[w]
-
-            plt.scatter(*gather(np.log10(gals.Vvir[w]), mass_loading), c='k', marker='x', s=1, alpha=0.9)
-
-            plt.xlabel(r'$\log_{10} V_{\mathrm{vir}}\ (\mathrm{km/s})$')
-            plt.ylabel(r'$\eta_{\mathrm{reheat}} = \dot{M}_{\mathrm{reheat}} / \dot{M}_{\star}$')
-
-            # plt.xlim(min(np.log10(Vvir[w])), 2.477)
-            # plt.ylim(0.01, max(mass_loading)*1.1)
 
             plt.tight_layout()
 
-            outputFile = OutputDir + 'mass_loading_vs_vvir' + OutputFormat
+            outputFile = OutputDir + 'StellarMassFunction' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved to', outputFile, '\n')
+            plt.close()
+
+        # ---------------------------------------------------------
+
+        return add, draw
+
+    def _plot_02():
+        h_all, h_cen, h_sat = RangeHist(0.1), RangeHist(0.1), RangeHist(0.1)
+
+        def add():
+            w = np.where(gals.StellarMass + gals.ColdGas > 0.0)[0]
+            mass = np.log10( (gals.StellarMass[w] + gals.ColdGas[w]) )
+            h_all.add(mass)
+            h_cen.add(mass[gals.Type[w] == 0])
+            h_sat.add(mass[gals.Type[w] >= 1])
+
+        def draw():
+            print('Plotting the baryonic mass function')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            binwidth = 0.1  # mass function histogram bin width
+  
+            # BMF of all, centrals and satellites (each in its own range)
+            (counts, binedges) = h_all.total()
+            xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
+            (counts_centrals, binedges_centrals) = h_cen.total()
+            xaxeshisto_centrals = binedges_centrals[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
+
+            satellites = h_sat.total()
+            if satellites is not None:
+                (counts_satellites, binedges_satellites) = satellites
+                xaxeshisto_satellites = binedges_satellites[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
+            else:
+                counts_satellites = np.array([])
+                xaxeshisto_satellites = np.array([])
+
+            # Bell et al. 2003 BMF (h=1.0 converted to h=0.73)
+            M = np.arange(7.0, 13.0, 0.01)
+            Mstar = np.log10(5.3*1.0e10 /Hubble_h/Hubble_h)
+            alpha = -1.21
+            phistar = 0.0108 *Hubble_h*Hubble_h*Hubble_h
+            xval = 10.0 ** (M-Mstar)
+            yval = np.log(10.) * phistar * xval ** (alpha+1) * np.exp(-xval)
+    
+            if(whichimf == 0):
+                # converted diet Salpeter IMF to Salpeter IMF
+                plt.plot(np.log10(10.0**M /0.7), yval, 'b-', lw=2.0, label='Bell et al. 2003')  # Plot the SMF
+            elif(whichimf == 1):
+                # converted diet Salpeter IMF to Salpeter IMF, then to Chabrier IMF
+                plt.plot(np.log10(10.0**M /0.7 /1.8), yval, 'g--', lw=1.5, label='Bell et al. 2003')  # Plot the SMF
+
+            # Overplot the model histograms
+            plt.plot(xaxeshisto, counts / volume / binwidth, 'k-', label='Model')
+            plt.plot(xaxeshisto_centrals, counts_centrals / volume / binwidth, 'b:', lw=2, label='Model - Centrals')
+            if len(counts_satellites) > 0:
+                plt.plot(xaxeshisto_satellites, counts_satellites / volume / binwidth, 'g--', lw=1.5, label='Model - Satellites')
+
+            plt.yscale('log')
+            plt.axis([8.0, 12.2, 1.0e-6, 1.0e-1])
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
+
+            plt.ylabel(r'$\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')  # Set the y...
+            plt.xlabel(r'$\log_{10}\ M_{\mathrm{bar}}\ (M_{\odot})$')  # and the x-axis labels
+
+            leg = plt.legend(loc='lower left', numpoints=1, labelspacing=0.1)
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+    
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'BaryonicMassFunction' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # ---------------------------------------------------------
+
+        return add, draw
+
+    def _plot_03():
+        h_cold, h_h2, h_h1 = RangeHist(0.1), RangeHist(0.1), RangeHist(0.1)
+
+        def add():
+            w = np.where((gals.ColdGas > 0.0) & (gals.Type==0))[0]
+            h_cold.add(np.log10(gals.ColdGas[w]))
+            with np.errstate(divide='ignore'):
+                h_h2.add(np.log10(gals.H2gas[w]))
+                h_h1.add(np.log10(gals.H1gas[w]))  # read directly from model output
+
+        def draw():
+            print('Plotting the cold gas mass function')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            binwidth = 0.1  # mass function histogram bin width
+
+            # cold gas, and H2 and HI in the cold gas's range
+            (counts, binedges) = h_cold.total()
+            xaxeshisto = binedges[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
+
+            (counts_h2, binedges_h2) = h_h2.total(h_cold.span)
+            xaxeshisto_h2 = binedges_h2[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
+
+            (counts_h1, binedges_h1) = h_h1.total(h_cold.span)
+            xaxeshisto_h1 = binedges_h1[:-1] + 0.5 * binwidth  # Set the x-axis values to be the centre of the bins
+
+            # Baldry+ 2008 modified data used for the MCMC fitting
+            Zwaan = np.array([[6.933,   -0.333],
+                [7.057,   -0.490],
+                [7.209,   -0.698],
+                [7.365,   -0.667],
+                [7.528,   -0.823],
+                [7.647,   -0.958],
+                [7.809,   -0.917],
+                [7.971,   -0.948],
+                [8.112,   -0.927],
+                [8.263,   -0.917],
+                [8.404,   -1.062],
+                [8.566,   -1.177],
+                [8.707,   -1.177],
+                [8.853,   -1.312],
+                [9.010,   -1.344],
+                [9.161,   -1.448],
+                [9.302,   -1.604],
+                [9.448,   -1.792],
+                [9.599,   -2.021],
+                [9.740,   -2.406],
+                [9.897,   -2.615],
+                [10.053,  -3.031],
+                [10.178,  -3.677],
+                [10.335,  -4.448],
+                [10.492,  -5.083]        ], dtype=np.float32)
+    
+            ObrRaw = np.array([
+                [7.300,   -1.104],
+                [7.576,   -1.302],
+                [7.847,   -1.250],
+                [8.133,   -1.240],
+                [8.409,   -1.344],
+                [8.691,   -1.479],
+                [8.956,   -1.792],
+                [9.231,   -2.271],
+                [9.507,   -3.198],
+                [9.788,   -5.062 ]        ], dtype=np.float32)
+            ObrCold = np.array([
+                [8.009,   -1.042],
+                [8.215,   -1.156],
+                [8.409,   -0.990],
+                [8.604,   -1.156],
+                [8.799,   -1.208],
+                [9.020,   -1.333],
+                [9.194,   -1.385],
+                [9.404,   -1.552],
+                [9.599,   -1.677],
+                [9.788,   -1.812],
+                [9.999,   -2.312],
+                [10.172,  -2.656],
+                [10.362,  -3.500],
+                [10.551,  -3.635],
+                [10.740,  -5.010]        ], dtype=np.float32)
+    
+            ObrCold_xval = np.log10(10**(ObrCold[:, 0])  /Hubble_h/Hubble_h)
+            ObrCold_yval = (10**(ObrCold[:, 1]) * Hubble_h*Hubble_h*Hubble_h)
+            Zwaan_xval = np.log10(10**(Zwaan[:, 0]) /Hubble_h/Hubble_h)
+            Zwaan_yval = (10**(Zwaan[:, 1]) * Hubble_h*Hubble_h*Hubble_h)
+            ObrRaw_xval = np.log10(10**(ObrRaw[:, 0])  /Hubble_h/Hubble_h)
+            ObrRaw_yval = (10**(ObrRaw[:, 1]) * Hubble_h*Hubble_h*Hubble_h)
+
+            plt.plot(ObrCold_xval, ObrCold_yval, color='k', lw = 7, alpha=0.25, label='Obr. & Raw. 2009 (Cold Gas)')
+            plt.plot(Zwaan_xval, Zwaan_yval, color='cyan', lw = 7, alpha=0.25, label='Zwaan et al. 2005 (HI)')
+            plt.plot(ObrRaw_xval, ObrRaw_yval, color='magenta', lw = 7, alpha=0.25, label='Obr. & Raw. 2009 (H2)')
+
+            plt.plot(xaxeshisto_h2, counts_h2 / volume / binwidth, 'magenta', linestyle='-', label='Model - H2 Gas')
+            plt.plot(xaxeshisto_h1, counts_h1 / volume / binwidth, 'cyan', linestyle='-', label='Model - HI Gas')
+    
+            # Overplot the model histograms
+            plt.plot(xaxeshisto, counts / volume / binwidth, 'k-', label='Model - Cold Gas')
+
+            plt.yscale('log')
+            plt.axis([8.0, 11.5, 1.0e-6, 1.0e-1])
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
+
+            plt.ylabel(r'$\phi\ (\mathrm{Mpc}^{-3}\ \mathrm{dex}^{-1})$')  # Set the y...
+            plt.xlabel(r'$\log_{10} M_{\mathrm{X}}\ (M_{\odot})$')  # and the x-axis labels
+
+            leg = plt.legend(loc='lower left', numpoints=1, labelspacing=0.1)
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'GasMassFunction' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # ---------------------------------------------------------
+
+        return add, draw
+
+    def _plot_04():
+        points = Points(dilute)
+
+        def add():
+            w = np.where((gals.Type == 0) & (gals.StellarMass + gals.ColdGas > 0.0) & (gals.BulgeMass / gals.StellarMass > 0.1) & (gals.BulgeMass / gals.StellarMass < 0.5))[0]
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.Vmax[w]), np.log10(gals.StellarMass[w] + gals.ColdGas[w]))
+
+        def draw():
+            print('Plotting the baryonic TF relationship')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            vel, mass = points.total()
+            plt.scatter(vel, mass, marker='x', s=1, c='k', alpha=0.9, label='Model Sb/c galaxies')
+            
+            # overplot Stark, McGaugh & Swatters 2009 (assumes h=0.75? ... what IMF?)
+            w = np.arange(0.5, 10.0, 0.5)
+            TF = 3.94*w + 1.79
+            TF_upper = TF + 0.26
+            TF_lower = TF - 0.26
+
+            # plt.plot(w, TF, 'b-', alpha=0.5, label='Stark, McGaugh & Swatters 2009')
+            plt.fill_between(w, TF_lower, TF_upper, color='blue', alpha=0.2)
+
+        
+            plt.ylabel(r'$\log_{10}\ M_{\mathrm{bar}}\ (M_{\odot})$')  # Set the y...
+            plt.xlabel(r'$\log_{10}V_{max}\ (km/s)$')  # and the x-axis labels
+        
+            # Set the x and y axis minor ticks
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+        
+            plt.axis([1.4, 2.9, 7.5, 12.0])
+        
+            leg = plt.legend(loc='lower right')
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+        
+            outputFile = OutputDir + 'BaryonicTullyFisher' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # ---------------------------------------------------------
+
+        return add, draw
+
+    def _plot_05():
+        points = Points(dilute)
+
+        def add():
+            w = np.where(gals.StellarMass > 0.01)[0]
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.StellarMass[w]), np.log10((gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w]))
+
+        def draw():
+            print('Plotting the specific sSFR')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            mass, sSFR = points.total()
+            plt.scatter(mass, sSFR, marker='x', s=1, c='k', alpha=0.9, label='Model galaxies')
+
+            # overplot dividing line between SF and passive
+            w = np.arange(7.0, 13.0, 1.0)
+            plt.plot(w, w/w*sSFRcut, 'b:', lw=2.0)
+
+            plt.ylabel(r'$\log_{10}\ s\mathrm{SFR}\ (\mathrm{yr^{-1}})$')  # Set the y...
+            plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
+
+            # Set the x and y axis minor ticks
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+
+            plt.axis([8.0, 12.0, -16.0, -8.0])
+
+            leg = plt.legend(loc='lower right')
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'SpecificStarFormationRate' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved to', outputFile, '\n')
+            plt.close()
+
+        # ---------------------------------------------------------
+
+        return add, draw
+
+    def _plot_06():
+        points = Points(dilute)
+
+        def add():
+            w = np.where((gals.StellarMass + gals.ColdGas > 0.0) & (gals.BulgeMass / gals.StellarMass > 0.1) & (gals.BulgeMass / gals.StellarMass < 0.5))[0]
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.StellarMass[w]), gals.ColdGas[w] / (gals.StellarMass[w] + gals.ColdGas[w]))
+
+        def draw():
+            print('Plotting the gas fractions')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            mass, fraction = points.total()
+            plt.scatter(mass, fraction, marker='x', s=1, c='k', alpha=0.9, label='Model Sb/c galaxies')
+        
+            plt.ylabel(r'$\mathrm{Cold\ Mass\ /\ (Cold+Stellar\ Mass)}$')  # Set the y...
+            plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
+        
+            # Set the x and y axis minor ticks
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+        
+            plt.axis([8.0, 12.0, 0.0, 1.0])
+        
+            leg = plt.legend(loc='upper right')
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+        
+            outputFile = OutputDir + 'GasFraction' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_07():
+        points = Points(dilute)
+
+        def add():
+            w = np.where((gals.Type == 0) & (gals.ColdGas / (gals.StellarMass + gals.ColdGas) > 0.1) & (gals.StellarMass > mass_cut(1.0e8)))[0]
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.StellarMass[w]), np.log10((gals.MetalsColdGas[w]) / gals.ColdGas[w] / 0.02) + 9.0)
+
+        def draw():
+            print('Plotting the metallicities')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            mass, Z = points.total()
+            plt.scatter(mass, Z, marker='x', s=1, c='gray', alpha=0.9, label='Model galaxies')
+
+            # Tremonti et al. 2004 - the primary observational reference
+            try:
+                tremonti_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'Tremonti04.dat'))
+                tremonti_mass = tremonti_data[:, 0]
+                tremonti_Z = tremonti_data[:, 1]
+                tremonti_Z_err_low = tremonti_data[:, 2]
+                tremonti_Z_err_high = tremonti_data[:, 3]
+                # Tremonti+04 masses are Kroupa, per the file header.
+                tremonti_mass_corrected = tremonti_mass + imf_shift('kroupa')
+                # Plot main line
+                ax.plot(tremonti_mass_corrected, tremonti_Z, '-', color='red', linewidth=1.5, alpha=0.7, label='Tremonti+04')
+                # Plot error shading
+                ax.fill_between(tremonti_mass_corrected, tremonti_Z_err_low, tremonti_Z_err_high, color='firebrick', alpha=0.2, zorder=5)
+            except Exception as e:
+                print(f"Warning: Could not load Tremonti04.dat: {e}. Using fallback polynomial fit.")
+                w_obs = np.arange(7.0, 13.0, 0.1)
+                Zobs = -1.492 + 1.847*w_obs - 0.08026*w_obs*w_obs
+                ax.plot(w_obs + imf_shift('kroupa'), Zobs, 'o-', linewidth=3,
+                        label='Tremonti et al. 2004 (poly fit)')
+    
+            # Curti et al. 2020
+            try:
+                curti_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'Curti2020.dat'))
+                # Kroupa: Curti+20 takes its masses from the MPA-JHU catalogue, as
+                # Tremonti+04 and Andrews & Martini+13 do. Previously left unshifted while
+                # its Kroupa peers were moved.
+                curti_mass = curti_data[:, 0] + imf_shift('kroupa')
+                curti_Z = curti_data[:, 1]
+                curti_Z_low = curti_data[:, 2]
+                curti_Z_high = curti_data[:, 3]
+                # Plot main line
+                ax.plot(curti_mass, curti_Z, linestyle='-', color='blue', linewidth=2, label='Curti+20')
+                # Plot error shading
+                ax.fill_between(curti_mass, curti_Z_low, curti_Z_high, color='darkblue', alpha=0.2, zorder=5)
+            except Exception as e:
+                print(f"Warning: Could not load Curti2020.dat: {e}")
+    
+            # Andrews & Martini 2013
+            try:
+                andrews_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'MMAdrews13.dat'))
+                andrews_mass = andrews_data[:, 0]
+                andrews_Z = andrews_data[:, 1]
+                # Kroupa, per the file header.
+                andrews_mass_corrected = andrews_mass + imf_shift('kroupa')
+                ax.scatter(andrews_mass_corrected, andrews_Z, marker='s', s=30, color='green', edgecolors='darkgreen', linewidth=0.5, alpha=0.8, label='Andrews & Martini 2013')
+            except Exception as e:
+                print(f"Warning: Could not load MMAdrews13.dat: {e}")
+    
+            # Kewley & Ellison 2008 - T04 calibration (most commonly used)
+            try:
+                kewley_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'MMR-Kewley08.dat'))
+                t04_start = 59
+                t04_end = 74
+                kewley_mass_t04 = kewley_data[t04_start:t04_end, 0]
+                kewley_Z_t04 = kewley_data[t04_start:t04_end, 1]
+                # Kroupa, per the file header.
+                kewley_mass_corrected = kewley_mass_t04 + imf_shift('kroupa')
+                ax.scatter(kewley_mass_corrected, kewley_Z_t04, marker='D', s=40, color='yellow', edgecolors='goldenrod', linewidth=0.8, alpha=0.8, label='Kewley & Ellison 2008')
+            except Exception as e:
+                print(f"Warning: Could not load MMR-Kewley08.dat: {e}")
+    
+            # Gallazzi et al. 2005 - Stellar metallicity (note: this is different from gas metallicity)
+            try:
+                gallazzi_data = np.loadtxt(os.path.join(DataDir, 'metallicity', 'MSZR-Gallazzi05.dat'))
+                gallazzi_mass = gallazzi_data[7:, 0]
+                gallazzi_Z_stellar = gallazzi_data[7:, 1]
+                gallazzi_Z_gas_approx = gallazzi_Z_stellar + 8.69
+                # Chabrier, per the file header.
+                gallazzi_mass_corrected = gallazzi_mass + imf_shift('chabrier')
+                ax.scatter(gallazzi_mass_corrected, gallazzi_Z_gas_approx, marker='P', s=100, color='k', edgecolors='gray', linewidth=0.5, alpha=0.8, label='Gallazzi+05')
+            except Exception as e:
+                print(f"Warning: Could not load MSZR-Gallazzi05.dat: {e}")
+        
+            plt.ylabel(r'$12\ +\ \log_{10}(\mathrm{O/H})$')  # Set the y...
+            plt.xlabel(r'$\log_{10} M_{\mathrm{*}}\ (M_{\odot})$')  # and the x-axis labels
+        
+            # Set the x and y axis minor ticks
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(1))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(1))
+        
+            plt.axis([8.0, 12.0, 8.0, 9.5])
+        
+            leg = plt.legend(loc='lower right')
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+        
+            outputFile = OutputDir + 'Metallicity' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_08():
+        points = Points(dilute)
+        n_all, n_bh = Sum(), Sum()
+
+        def add():
+            w = np.where((gals.BulgeMass > mass_cut(1.0e8)) & (gals.BlackHoleMass > mass_cut(1.0e6)))[0]
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.BulgeMass[w]), np.log10(gals.BlackHoleMass[w]))
+            n_all.add(len(gals.BlackHoleMass))
+            n_bh.add(np.count_nonzero(gals.BlackHoleMass > 0))
+
+        def draw():
+            print('Plotting the black hole-bulge relationship')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            bulge, bh = points.total()
+            plt.scatter(bulge, bh, marker='x', s=1, c='k', alpha=0.9, label='Model galaxies', zorder=10)
+            
+            # overplot Haring & Rix 2004
+            w = 10. ** np.arange(20)
+            BHdata = 10. ** (8.2 + 1.12 * np.log10(w / 1.0e11))
+            plt.plot(np.log10(w), np.log10(BHdata), 'b-', label=r"Haring \& Rix 2004")
+
+            # Observational points
+            M_BH_obs = (0.7/Hubble_h)**2*1e8*np.array([39, 11, 0.45, 25, 24, 0.044, 1.4, 0.73, 9.0, 58, 0.10, 8.3, 0.39, 0.42, 0.084, 0.66, 0.73, 15, 4.7, 0.083, 0.14, 0.15, 0.4, 0.12, 1.7, 0.024, 8.8, 0.14, 2.0, 0.073, 0.77, 4.0, 0.17, 0.34, 2.4, 0.058, 3.1, 1.3, 2.0, 97, 8.1, 1.8, 0.65, 0.39, 5.0, 3.3, 4.5, 0.075, 0.68, 1.2, 0.13, 4.7, 0.59, 6.4, 0.79, 3.9, 47, 1.8, 0.06, 0.016, 210, 0.014, 7.4, 1.6, 6.8, 2.6, 11, 37, 5.9, 0.31, 0.10, 3.7, 0.55, 13, 0.11])
+            M_BH_hi = (0.7/Hubble_h)**2*1e8*np.array([4, 2, 0.17, 7, 10, 0.044, 0.9, 0.0, 0.9, 3.5, 0.10, 2.7, 0.26, 0.04, 0.003, 0.03, 0.69, 2, 0.6, 0.004, 0.02, 0.09, 0.04, 0.005, 0.2, 0.024, 10, 0.1, 0.5, 0.015, 0.04, 1.0, 0.01, 0.02, 0.3, 0.008, 1.4, 0.5, 1.1, 30, 2.0, 0.6, 0.07, 0.01, 1.0, 0.9, 2.3, 0.002, 0.13, 0.4, 0.08, 0.5, 0.03, 0.4, 0.38, 0.4, 10, 0.2, 0.014, 0.004, 160, 0.014, 4.7, 0.3, 0.7, 0.4, 1, 18, 2.0, 0.004, 0.001, 2.6, 0.26, 5, 0.005])
+            M_BH_lo = (0.7/Hubble_h)**2*1e8*np.array([5, 2, 0.10, 7, 10, 0.022, 0.3, 0.0, 0.8, 3.5, 0.05, 1.3, 0.09, 0.04, 0.003, 0.03, 0.35, 2, 0.6, 0.004, 0.13, 0.1, 0.05, 0.005, 0.2, 0.012, 2.7, 0.06, 0.5, 0.015, 0.06, 1.0, 0.02, 0.02, 0.3, 0.008, 0.6, 0.5, 0.6, 26, 1.9, 0.3, 0.07, 0.01, 1.0, 2.5, 1.5, 0.002, 0.13, 0.9, 0.08, 0.5, 0.09, 0.4, 0.33, 0.4, 10, 0.1, 0.014, 0.004, 160, 0.007, 3.0, 0.4, 0.7, 1.5, 1, 11, 2.0, 0.004, 0.001, 1.5, 0.19, 4, 0.005])
+            M_sph_obs = (0.7/Hubble_h)**2*1e10*np.array([69, 37, 1.4, 55, 27, 2.4, 0.46, 1.0, 19, 23, 0.61, 4.6, 11, 1.9, 4.5, 1.4, 0.66, 4.7, 26, 2.0, 0.39, 0.35, 0.30, 3.5, 6.7, 0.88, 1.9, 0.93, 1.24, 0.86, 2.0, 5.4, 1.2, 4.9, 2.0, 0.66, 5.1, 2.6, 3.2, 100, 1.4, 0.88, 1.3, 0.56, 29, 6.1, 0.65, 3.3, 2.0, 6.9, 1.4, 7.7, 0.9, 3.9, 1.8, 8.4, 27, 6.0, 0.43, 1.0, 122, 0.30, 29, 11, 20, 2.8, 24, 78, 96, 3.6, 2.6, 55, 1.4, 64, 1.2])
+            M_sph_hi = (0.7/Hubble_h)**2*1e10*np.array([59, 32, 2.0, 80, 23, 3.5, 0.68, 1.5, 16, 19, 0.89, 6.6, 9, 2.7, 6.6, 2.1, 0.91, 6.9, 22, 2.9, 0.57, 0.52, 0.45, 5.1, 5.7, 1.28, 2.7, 1.37, 1.8, 1.26, 1.7, 4.7, 1.7, 7.1, 2.9, 0.97, 7.4, 3.8, 2.7, 86, 2.1, 1.30, 1.9, 0.82, 25, 5.2, 0.96, 4.9, 3.0, 5.9, 1.2, 6.6, 1.3, 5.7, 2.7, 7.2, 23, 5.2, 0.64, 1.5, 105, 0.45, 25, 10, 17, 2.4, 20, 67, 83, 5.2, 3.8, 48, 2.0, 55, 1.8])
+            M_sph_lo = (0.7/Hubble_h)**2*1e10*np.array([32, 17, 0.8, 33, 12, 1.4, 0.28, 0.6, 9, 10, 0.39, 2.7, 5, 1.1, 2.7, 0.8, 0.40, 2.8, 12, 1.2, 0.23, 0.21, 0.18, 2.1, 3.1, 0.52, 1.1, 0.56, 0.7, 0.51, 0.9, 2.5, 0.7, 2.9, 1.2, 0.40, 3.0, 1.5, 1.5, 46, 0.9, 0.53, 0.8, 0.34, 13, 2.8, 0.39, 2.0, 1.2, 3.2, 0.6, 3.6, 0.5, 2.3, 1.1, 3.9, 12, 2.8, 0.26, 0.6, 57, 0.18, 13, 5, 9, 1.3, 11, 36, 44, 2.1, 1.5, 26, 0.8, 30, 0.7])
+            core = np.array([1,1,0,1,1,0,0,0,1,1,0,1,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,0,0,0,1,1,0,0,0,0,0,1,0,1,0,0,1,0,0,0,1,0,1,0,1,0,1,1,1,0,0,1,0,1,0])
+            yerr2, yerr1 = np.log10((M_BH_obs+M_BH_hi)/M_BH_obs), -np.log10((M_BH_obs-M_BH_lo)/M_BH_obs)
+            xerr2, xerr1 = np.log10((M_sph_obs+M_sph_hi)/M_sph_obs), -np.log10((M_sph_obs-M_sph_lo)/M_sph_obs)
+            plt.errorbar(np.log10(M_sph_obs[core==0]), np.log10(M_BH_obs[core==0]), yerr=[yerr1[core==0],yerr2[core==0]], xerr=[xerr1[core==0],xerr2[core==0]], color='orange', alpha=0.6, label=r'S13 core', ls='none', lw=2, ms=0)
+            plt.errorbar(np.log10(M_sph_obs[core==1]), np.log10(M_BH_obs[core==1]), yerr=[yerr1[core==1],yerr2[core==1]], xerr=[xerr1[core==1],xerr2[core==1]], color='c', alpha=0.6, label=r'S13 Sersic', ls='none', lw=2, ms=0)
+    
+            plt.ylabel(r'$\log\ M_{\mathrm{BH}}\ (M_{\odot})$')  # Set the y...
+            plt.xlabel(r'$\log\ M_{\mathrm{bulge}}\ (M_{\odot})$')  # and the x-axis labels
+
+            # how many black holes are there in this plot?
+            print(f"Number of model black holes plotted: {int(n_all.total())}")
+
+            # black holes greater than 0 
+            print(f"Number of model black holes with mass > 0: {int(n_bh.total())}")
+        
+            # Set the x and y axis minor ticks
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+        
+            plt.axis([8.0, 12.0, 6.0, 10.0])
+        
+            leg = plt.legend(loc='upper left')
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+        
+            outputFile = OutputDir + 'BlackHoleBulgeRelationship' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_09():
+        groupscale = 12.5
+        qf_edges = np.arange(mass_bins_from(9.5), 12.5, 0.1)
+        qf = {k: Hist(qf_edges) for k in ('all', 'allQ', 'cen', 'cenQ', 'sat', 'satQ', 'satQlo', 'satQhi')}
+
+        def add():
+            w = np.where(gals.StellarMass > 0.0)[0]
+            stars = np.log10(gals.StellarMass[w])
+            halo = np.log10(gals.CentralMvir[w])
+            galtype = gals.Type[w]
+            q = (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w] < 10.0**sSFRcut
+            cen, sat = galtype == 0, galtype == 1
+            for key, sel in (('all', None), ('allQ', q), ('cen', cen), ('cenQ', cen & q), ('sat', sat), ('satQ', sat & q),
+                             ('satQlo', sat & q & (halo < groupscale)), ('satQhi', sat & q & (halo > groupscale))):
+                qf[key].add(stars if sel is None else stars[sel])
+
+        def draw():
+            print('Plotting the quiescent fraction vs stellar mass')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+    
+            groupscale = 12.5
+    
+            n = {k: h.total() for k, h in qf.items()}
+            Range = qf_edges
+            Nbins = len(Range)
+
+            def frac(top, bottom):
+                return [top[i] / bottom[i] if bottom[i] > 0 else 0.0 for i in range(Nbins - 1)]
+
+            Mass = [(Range[i] + Range[i+1]) / 2.0 for i in range(Nbins - 1)]
+            Fraction = frac(n['allQ'], n['all'])
+            CentralFraction = frac(n['cenQ'], n['cen'])
+            SatelliteFraction = frac(n['satQ'], n['sat'])
+            SatelliteFractionLo = frac(n['satQlo'], n['sat'])
+            SatelliteFractionHi = frac(n['satQhi'], n['sat'])
+
+            Mass = np.array(Mass)
+            Fraction = np.array(Fraction)
+            CentralFraction = np.array(CentralFraction)
+            SatelliteFraction = np.array(SatelliteFraction)
+            SatelliteFractionLo = np.array(SatelliteFractionLo)
+            SatelliteFractionHi = np.array(SatelliteFractionHi)
+    
+            w = np.where(Fraction > 0)[0]
+            plt.plot(Mass[w], Fraction[w], label='All')
+
+            w = np.where(CentralFraction > 0)[0]
+            plt.plot(Mass[w], CentralFraction[w], color='Blue', label='Centrals')
+
+            w = np.where(SatelliteFraction > 0)[0]
+            plt.plot(Mass[w], SatelliteFraction[w], color='Red', label='Satellites')
+
+            w = np.where(SatelliteFractionLo > 0)[0]
+            plt.plot(Mass[w], SatelliteFractionLo[w], 'r--', label='Satellites-Lo')
+
+            w = np.where(SatelliteFractionHi > 0)[0]
+            plt.plot(Mass[w], SatelliteFractionHi[w], 'r-.', label='Satellites-Hi')
+    
+            plt.xlabel(r'$\log_{10} M_{\mathrm{stellar}}\ (M_{\odot})$')  # Set the x-axis label
+            plt.ylabel(r'$\mathrm{Quescient\ Fraction}$')  # Set the y-axis label
+    
+            # Set the x and y axis minor ticks
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+    
+            plt.axis([9.5, 12.5, 0.0, 1.05])
+    
+            leg = plt.legend(loc='lower right')
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+    
+            outputFile = OutputDir + 'QuiescentFraction' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_10():
+        binwidth = 0.5
+        shift = binwidth/2.0
+        mass_range = np.arange(mass_bins_from(8.5)-shift, 12.5+shift, binwidth)
+        bulge_stats, disk_stats = BinStats(mass_range), BinStats(mass_range)
+
+        def add():
+            w = np.where(gals.StellarMass > 0.0)[0]
+            fBulge = gals.BulgeMass[w] / gals.StellarMass[w]
+            mass = np.log10(gals.StellarMass[w])
+            bulge_stats.add(mass, fBulge)
+            disk_stats.add(mass, 1.0 - fBulge)
+
+        def draw():
+            print('Plotting the mass fraction of galaxies')
+
+            bins = len(mass_range)
+            bulge_stats.total(); disk_stats.total()
+            fBulge_ave = np.zeros(bins)
+            fBulge_var = np.zeros(bins)
+            fDisk_ave = np.zeros(bins)
+            fDisk_var = np.zeros(bins)
+            has = bulge_stats.n > 0
+            fBulge_ave[:-1][has] = bulge_stats.mean()[has]
+            fBulge_var[:-1][has] = bulge_stats.std()[has]**2
+            fDisk_ave[:-1][has] = disk_stats.mean()[has]
+            fDisk_var[:-1][has] = disk_stats.std()[has]**2
+
+            w = np.where(fBulge_ave > 0.0)[0]
+            plt.plot(mass_range[w]+shift, fBulge_ave[w], 'r-', label='bulge')
+            plt.fill_between(mass_range[w]+shift, 
+                fBulge_ave[w]+fBulge_var[w], 
+                fBulge_ave[w]-fBulge_var[w], 
+                facecolor='red', alpha=0.25)
+    
+            w = np.where(fDisk_ave > 0.0)[0]
+            plt.plot(mass_range[w]+shift, fDisk_ave[w], 'k-', label='disk stars')
+            plt.fill_between(mass_range[w]+shift, 
+                fDisk_ave[w]+fDisk_var[w], 
+                fDisk_ave[w]-fDisk_var[w], 
+                facecolor='k', alpha=0.25)
+    
+            plt.axis([8.5-shift, mass_range[bins-1], 0.0, 1.05])    # (lowered with resolution as the figure is saved)
+
+            plt.ylabel(r'$\mathrm{Stellar\ Mass\ Fraction}$')  # Set the y...
+            plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
+
+            leg = plt.legend(loc='upper right', numpoints=1, labelspacing=0.1)
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                    t.set_fontsize('medium')
+
+            plt.tight_layout()
+    
+            outputFile = OutputDir + 'BulgeMassFraction' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_11():
+        binwidth = 0.25
+        bin_edges = np.arange(mass_bins_from(8.5), 12.5 + binwidth, binwidth)
+        btot_stats = BinStats(bin_edges, value_range=(0.0, 1.0))
+        merger_stats, instab_stats = BinStats(bin_edges), BinStats(bin_edges)
+        points = Points(max_points)
+
+        def add():
+            w = np.where((gals.StellarMass > 0.0) & (gals.BulgeMass > 0.0))[0]
+            mass = np.log10(gals.StellarMass[w])
+            BtoT = gals.BulgeMass[w] / gals.StellarMass[w]
+            btot_stats.add(mass, BtoT)
+            merger_stats.add(mass, gals.MergerBulgeMass[w] / gals.StellarMass[w])
+            instab_stats.add(mass, gals.InstabilityBulgeMass[w] / gals.StellarMass[w])
+            points.add(gals.GalaxyIndex[w], w, mass, BtoT)
+
+        def draw():
+            print('Plotting the bulge-to-total ratio')
+
+            plt.figure()  # New figure
+
+            bin_centres = bin_edges[:-1] + binwidth / 2.0
+            btot_stats.total(); merger_stats.total(); instab_stats.total()
+
+            # Median B/T with the 16-84 percentile spread, plus the mean split into the
+            # merger-driven and disc-instability-driven bulge components. The two
+            # components are means rather than medians so that they add to the mean B/T.
+            BtoT_med = np.full(len(bin_centres), np.nan)
+            BtoT_lo = np.full(len(bin_centres), np.nan)
+            BtoT_hi = np.full(len(bin_centres), np.nan)
+            merger_ave = np.full(len(bin_centres), np.nan)
+            instab_ave = np.full(len(bin_centres), np.nan)
+
+            enough = btot_stats.n >= 5    # too few galaxies for a meaningful percentile otherwise
+            BtoT_med[enough] = btot_stats.percentile(50.0)[enough]
+            BtoT_lo[enough] = btot_stats.percentile(16.0)[enough]
+            BtoT_hi[enough] = btot_stats.percentile(84.0)[enough]
+            merger_ave[enough] = merger_stats.mean()[enough]
+            instab_ave[enough] = instab_stats.mean()[enough]
+
+            good = np.isfinite(BtoT_med)
+            plt.fill_between(bin_centres[good], BtoT_lo[good], BtoT_hi[good],
+                facecolor='k', alpha=0.2, label='Model 16-84th percentile')
+            plt.plot(bin_centres[good], BtoT_med[good], 'k-', lw=2, label='Model median')
+            plt.plot(bin_centres[good], merger_ave[good], '--', color='firebrick', lw=1.5,
+                label='Mean merger-driven')
+            plt.plot(bin_centres[good], instab_ave[good], '-.', color='royalblue', lw=1.5,
+                label='Mean instability-driven')
+
+            pts_mass, pts_btot = points.total()   # medians above use every galaxy
+            plt.scatter(pts_mass, pts_btot, color='k', s=0.5, zorder=10, alpha=0.45)  # points on top of lines
+
+            # Moffett et al. (2016) GAMA bulge mass fractions
+            moffett = read_obs_data(os.path.join(DataDir, 'morphology'), 'Moffet16.dat')
+            if moffett is not None:
+                obs_mass = moffett[:, 0] + imf_shift('chabrier')
+                plt.errorbar(obs_mass, moffett[:, 1],
+                    yerr=[moffett[:, 1] - moffett[:, 2], moffett[:, 3] - moffett[:, 1]],
+                    fmt='o', ms=4, color='darkorange', mfc='darkorange', ecolor='darkorange',
+                    elinewidth=1, capsize=2, zorder=5, label='Moffett et al. (2016)')
+
+            plt.axis([8.5, 12.5, 0.0, 1.05])
+            plt.ylabel(r'$M_{\mathrm{bulge}} / M_{\mathrm{stars}}$')  # Set the y...
+            plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
+
+            leg = plt.legend(loc='upper left', numpoints=1, labelspacing=0.1)
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                    t.set_fontsize('medium')
+
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'BulgeToTotal' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_12():
+        MinHalo, MaxHalo, Interval = mass_bins_from(11.0), 16.0, 0.1
+        HaloBins = np.arange(MinHalo, MaxHalo + Interval, Interval)
+        reservoirs = ('StellarMass', 'ColdGas', 'HotGas', 'CGMgas', 'IntraClusterStars', 'BlackHoleMass', 'EjectedMass')
+        halo_stats = {name: BinStats(HaloBins) for name in ('Baryons',) + reservoirs}
+        mvir_stats = BinStats(HaloBins)
+
+        def add():
+            # Each reservoir summed over the galaxies of every halo (grouped by CentralGalaxyIndex; a
+            # halo's galaxies are all in one file), as a fraction of its central's Mvir, by log Mvir.
+            cen = np.flatnonzero(gals.Type == 0)
+            if len(cen):
+                cen_mvir = gals.Mvir[cen]
+                log_mvir = np.log10(cen_mvir)
+                mvir_stats.add(log_mvir, log_mvir)
+                halo_order = np.argsort(gals.CentralGalaxyIndex, kind='stable')
+                halo_sorted = gals.CentralGalaxyIndex[halo_order]
+                halo_starts = np.flatnonzero(np.r_[True, halo_sorted[1:] != halo_sorted[:-1]])
+                halo_pos = np.searchsorted(halo_sorted[halo_starts], gals.CentralGalaxyIndex[cen])   # each central's halo
+                del halo_sorted
+                Baryons = None
+                for name in reservoirs:
+                    values = getattr(gals, name)
+                    halo_stats[name].add(log_mvir, np.add.reduceat(values[halo_order], halo_starts)[halo_pos] / cen_mvir)
+                    Baryons = values.copy() if Baryons is None else np.add(Baryons, values, out=Baryons)
+                    delattr(gals, name)
+                halo_stats['Baryons'].add(log_mvir, np.add.reduceat(Baryons[halo_order], halo_starts)[halo_pos] / cen_mvir)
+
+        def draw():
+            print('Plotting the average baryon fraction vs halo mass (can take time)')
+
+            plt.figure()
+            ax = plt.subplot(111)
+
+
+            MeanCentralHaloMass = []
+            MeanBaryonFraction = []
+            MeanBaryonFractionU = []
+            MeanBaryonFractionL = []
+            MeanStars = []
+            MeanStarsU = []
+            MeanStarsL = []
+            MeanCold = []
+            MeanColdU = []
+            MeanColdL = []
+            MeanHot = []
+            MeanHotU = []
+            MeanHotL = []
+            MeanCGM = []
+            MeanCGMU = []
+            MeanCGML = []
+            MeanICS = []
+            MeanICSU = []
+            MeanICSL = []
+            MeanBH = []
+            MeanBHU = []
+            MeanBHL = []
+            MeanEjected = []
+            MeanEjectedU = []
+            MeanEjectedL = []
+
+            Nbins = len(HaloBins) - 1
+            for stats in list(halo_stats.values()) + [mvir_stats]:
+                stats.total()
+            names = ('Baryons',) + reservoirs
+            for k in range(Nbins - 1):
+                if halo_stats['Baryons'].n[k] <= 10:    # bins with more than 10 centrals
+                    continue
+                means = [halo_stats[name].mean()[k] for name in names]
+                stds = [halo_stats[name].std()[k] / np.sqrt(halo_stats[name].n[k]) for name in names]
+                MeanCentralHaloMass.append(mvir_stats.mean()[k])
+
+                # Append all means and bounds
+                MeanBaryonFraction.append(means[0])
+                MeanBaryonFractionU.append(means[0] + stds[0])
+                MeanBaryonFractionL.append(means[0] - stds[0])
+        
+                MeanStars.append(means[1])
+                MeanStarsU.append(means[1] + stds[1])
+                MeanStarsL.append(means[1] - stds[1])
+        
+                MeanCold.append(means[2])
+                MeanColdU.append(means[2] + stds[2])
+                MeanColdL.append(means[2] - stds[2])
+        
+                MeanHot.append(means[3])
+                MeanHotU.append(means[3] + stds[3])
+                MeanHotL.append(means[3] - stds[3])
+        
+                MeanCGM.append(means[4])
+                MeanCGMU.append(means[4] + stds[4])
+                MeanCGML.append(means[4] - stds[4])
+        
+                MeanICS.append(means[5])
+                MeanICSU.append(means[5] + stds[5])
+                MeanICSL.append(means[5] - stds[5])
+        
+                MeanBH.append(means[6])
+                MeanBHU.append(means[6] + stds[6])
+                MeanBHL.append(means[6] - stds[6])
+
+                MeanEjected.append(means[7])
+                MeanEjectedU.append(means[7] + stds[7])
+                MeanEjectedL.append(means[7] - stds[7])
+
+            # Convert lists to arrays and ensure positive values for log scale
+            MeanCentralHaloMass = np.array(MeanCentralHaloMass)
+            MeanBaryonFraction = np.array(MeanBaryonFraction)
+            MeanBaryonFractionU = np.array(MeanBaryonFractionU)
+            MeanBaryonFractionL = np.maximum(np.array(MeanBaryonFractionL), 1e-6)  # Prevent negative values on log scale
+    
+            MeanStars = np.array(MeanStars)
+            MeanStarsU = np.array(MeanStarsU)
+            MeanStarsL = np.maximum(np.array(MeanStarsL), 1e-6)
+    
+            MeanCold = np.array(MeanCold)
+            MeanColdU = np.array(MeanColdU)
+            MeanColdL = np.maximum(np.array(MeanColdL), 1e-6)
+    
+            MeanHot = np.array(MeanHot)
+            MeanHotU = np.array(MeanHotU)
+            MeanHotL = np.maximum(np.array(MeanHotL), 1e-6)
+    
+            MeanCGM = np.array(MeanCGM)
+            MeanCGMU = np.array(MeanCGMU)
+            MeanCGML = np.maximum(np.array(MeanCGML), 1e-6)
+    
+            MeanICS = np.array(MeanICS)
+            MeanICSU = np.array(MeanICSU)
+            MeanICSL = np.maximum(np.array(MeanICSL), 1e-6)
+
+            MeanBH = np.array(MeanBH)
+            MeanBHU = np.array(MeanBHU)
+            MeanBHL = np.maximum(np.array(MeanBHL), 1e-6)
+
+            MeanEjected = np.array(MeanEjected)
+            MeanEjectedU = np.array(MeanEjectedU)
+            MeanEjectedL = np.maximum(np.array(MeanEjectedL), 1e-6)
+
+            baryon_frac = 0.17
+
+            print('  Total baryon fraction per halo mass bin (cosmic f_b = {:.3f}):'.format(baryon_frac))
+            over_bins = 0
+            for hm, bf in zip(MeanCentralHaloMass, MeanBaryonFraction):
+                flag = '  <-- ABOVE cosmic f_b' if bf > baryon_frac else ''
+                if bf > baryon_frac:
+                    over_bins += 1
+                print('    log10(Mvir) = {:5.2f}   f_b = {:.4f}{}'.format(hm, bf, flag))
+            if over_bins > 0:
+                print('  WARNING: {} bin(s) exceed cosmic baryon fraction.'.format(over_bins))
+            else:
+                print('  All bins are below the cosmic baryon fraction.')
+
+            plt.axhline(y=baryon_frac, color='grey', linestyle='--', linewidth=1.0,
+                    label='Baryon Fraction = {:.2f}'.format(baryon_frac))
+
+            # Add 1-sigma shading for each mass reservoir
+            plt.fill_between(MeanCentralHaloMass, MeanBaryonFractionL, MeanBaryonFractionU, 
+                             color='k', alpha=0.2)
+            plt.fill_between(MeanCentralHaloMass, MeanStarsL, MeanStarsU, 
+                             color='magenta', alpha=0.2)
+            plt.fill_between(MeanCentralHaloMass, MeanColdL, MeanColdU, 
+                             color='blue', alpha=0.2)
+            plt.fill_between(MeanCentralHaloMass, MeanHotL, MeanHotU, 
+                             color='red', alpha=0.2)
+            plt.fill_between(MeanCentralHaloMass, MeanCGML, MeanCGMU, 
+                             color='green', alpha=0.2)
+            plt.fill_between(MeanCentralHaloMass, MeanICSL, MeanICSU, 
+                             color='orange', alpha=0.2)
+            plt.fill_between(MeanCentralHaloMass, MeanEjectedL, MeanEjectedU, 
+                             color='yellow', alpha=0.2)
+
+            plt.plot(MeanCentralHaloMass, MeanBaryonFraction, 'k-', label='Total')
+            plt.plot(MeanCentralHaloMass, MeanStars, label='Stars', color='magenta', linestyle='--')
+            plt.plot(MeanCentralHaloMass, MeanCold, label='Cold gas', color='blue', linestyle=':')
+            plt.plot(MeanCentralHaloMass, MeanHot, label='Hot gas', color='red')
+            plt.plot(MeanCentralHaloMass, MeanCGM, label='Circumgalactic Medium', color='green', linestyle='-.')
+            plt.plot(MeanCentralHaloMass, MeanICS, label='Intracluster Stars', color='orange', linestyle='-.')
+            plt.plot(MeanCentralHaloMass, MeanEjected, label='Ejected gas', color='yellow', linestyle='--')
+
+            #plt.yscale('log')
+
+            plt.xlabel(r'$\log_{10} M_{\mathrm{vir}}\ (M_{\odot})$')
+            plt.ylabel(r'$\log_{10} \mathrm{Baryon\ Fraction}$')
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+            plt.axis([11.1, 15.0, 0.0, 0.2])
+
+            leg = plt.legend(loc='upper right', numpoints=1, labelspacing=0.1, bbox_to_anchor=(1.0, 0.5))
+            leg.draw_frame(False)
+            for t in leg.get_texts():
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'BaryonFraction' + OutputFormat
             plt.savefig(outputFile)
             print('Saved file to', outputFile, '\n')
             plt.close()
 
-        # -------------------------------------------------------
-    
-
-    def _plot_18():
-        gals.clear(globals())
-        print('Plotting stellar mass vs halo mass colored by regime')
-
-        plt.figure()
-
-        w = np.where((gals.Mvir > 0.0) & (gals.StellarMass > 0.0))[0]
-        w = thin(w, dilute)
-
-        log10_halo_mass, log10_stellar_mass, regime_values = gather(
-            np.log10(gals.Mvir[w]), np.log10(gals.StellarMass[w]), gals.Regime[w])
-    
-        # Separate the data by regime for different colors
-        cgm_regime = (regime_values == 0)
-        hot_regime = (regime_values == 1)
-    
-        # Plot each regime separately with different colors
-        if np.any(cgm_regime):
-            plt.scatter(log10_halo_mass[cgm_regime], log10_stellar_mass[cgm_regime], 
-                       c='blue', s=1, alpha=0.6, label='CGM Regime')
-    
-        if np.any(hot_regime):
-            plt.scatter(log10_halo_mass[hot_regime], log10_stellar_mass[hot_regime], 
-                       c='red', s=1, alpha=0.6, label='Hot Regime')
-
-        plt.xlabel(r'$\log_{10} M_{\mathrm{vir}}\ (M_{\odot})$')
-        plt.ylabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')
-        plt.xlim(10, 15)
-        plt.ylim(8, 12)
-    
-        # Add legend
-        plt.legend(loc='upper left', frameon=False)
-        plt.tight_layout()
-
-
-        outputFile = OutputDir + 'stellar_vs_halo_mass_by_regime' + OutputFormat
-        plt.savefig(outputFile)
-        print('Saved file to', outputFile, '\n')
-        plt.close()
 
         # -------------------------------------------------------
 
+        return add, draw
 
-    def _plot_19():
-        gals.clear(globals())
-        print('Plotting specific SFR vs stellar mass')
+    def _plot_13():
+        points = Points(dilute)
 
-        plt.figure(figsize=(10, 8))
-        ax = plt.subplot(111)
+        def add():
+            w = np.where((gals.Type == 0) & (gals.Mvir > mass_cut(1.0e10)) & (gals.StellarMass > 0.0))[0]
+            with np.errstate(divide='ignore'):
+                points.add(gals.GalaxyIndex[w], w, np.log10(gals.Mvir[w]), np.log10(gals.StellarMass[w]), np.log10(gals.ColdGas[w]),
+                           np.log10(gals.HotGas[w]), np.log10(gals.EjectedMass[w]), np.log10(gals.IntraClusterStars[w]),
+                           np.log10(gals.CGMgas[w]))
 
-        w2 = np.where(gals.StellarMass > 0.0)[0]
-        w2 = thin(w2, dilute)
-        mass = np.log10(gals.StellarMass[w2])
-        starformationrate = (gals.SfrDisk[w2] + gals.SfrBulge[w2])
-        sSFR = np.full_like(starformationrate, -99.0)
-        mask = (gals.StellarMass[w2] > 0)
-        sSFR[mask] = np.log10(starformationrate[mask] / gals.StellarMass[w2][mask])
+        def draw():
+            print('Plotting the mass in stellar, cold, hot, ejected, ICS reservoirs')
 
-        sSFRcut = -11.0
-        # print(f'sSFR cut at {sSFRcut} yr^-1')
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
 
-        # Separate populations
-        sf_mask = (sSFR > sSFRcut) & (sSFR > -99.0)  # Star-forming
-        q_mask = (sSFR <= sSFRcut) & (sSFR > -99.0)  # Quiescent
+            HaloMass, StarsW, ColdW, HotW, EjectedW, ICSW, CGMW = points.total()
+            plt.scatter(HaloMass, StarsW, marker='x', s=0.3, c='w', alpha=0.5, label='Stars')
+            plt.scatter(HaloMass, ColdW, marker='x', s=0.3, color='blue', alpha=0.5, label='Cold gas')
+            plt.scatter(HaloMass, HotW, marker='x', s=0.3, color='red', alpha=0.5, label='Hot gas')
+            plt.scatter(HaloMass, EjectedW, marker='x', s=0.3, color='green', alpha=0.5, label='Ejected gas')
+            plt.scatter(HaloMass, ICSW, marker='x', s=0.3, color='yellow', alpha=0.5, label='Intracluster stars')
+            plt.scatter(HaloMass, CGMW, marker='x', s=0.3, color='orange', alpha=0.5, label='CGM gas')
 
-        mass_sf = mass[sf_mask]
-        sSFR_sf = sSFR[sf_mask]
-        mass_q = mass[q_mask]
-        sSFR_q = sSFR[q_mask]
+            plt.ylabel(r'$\mathrm{stellar,\ cold,\ hot,\ ejected,\ CGM,\ ICS\ mass}$')  # Set the y...
+            plt.xlabel(r'$\log\ M_{\mathrm{vir}}\ (h^{-1}\ M_{\odot})$')  # and the x-axis labels
+    
+            plt.axis([10.0, 15.0, 7.5, 14.0])
 
-        # Define grid for density calculation
-        x_bins = np.linspace(mass_bins_from(8.0), 12.2, 100)
-        y_bins = np.linspace(-13, -8, 100)
-
-        def plot_density_contours(x, y, color, label, clip_above=None, clip_below=None):
-            """Plot filled contours with 1, 2, 3 sigma levels"""
-            if gcount(x) < 10:
-                return
-        
-            # Create 2D histogram
-            H, xedges, yedges = ghistogram2d(x, y, bins=[x_bins, y_bins])
-            H = H.T  # Transpose for correct orientation
-        
-            # Smooth the histogram
-            from scipy.ndimage import gaussian_filter
-            H_smooth = gaussian_filter(H, sigma=1.5)
-        
-            # Apply clipping if specified
-            y_centers = (yedges[:-1] + yedges[1:]) / 2
-            if clip_above is not None:
-                # Mask out regions above the clip line
-                mask_2d = y_centers[:, np.newaxis] <= clip_above
-                H_smooth = H_smooth * mask_2d
-            if clip_below is not None:
-                # Mask out regions below the clip line
-                mask_2d = y_centers[:, np.newaxis] >= clip_below
-                H_smooth = H_smooth * mask_2d
-        
-            # Calculate contour levels
-            sorted_H = np.sort(H_smooth.flatten())[::-1]
-            sorted_H = sorted_H[sorted_H > 0]  # Remove zeros
-            if len(sorted_H) == 0:
-                return
-            
-            cumsum = np.cumsum(sorted_H)
-            cumsum = cumsum / cumsum[-1]
-        
-            level_3sigma = sorted_H[np.where(cumsum >= 0.997)[0][0]] if np.any(cumsum >= 0.997) else sorted_H[-1]
-            level_2sigma = sorted_H[np.where(cumsum >= 0.95)[0][0]] if np.any(cumsum >= 0.95) else sorted_H[-1]
-            level_1sigma = sorted_H[np.where(cumsum >= 0.68)[0][0]] if np.any(cumsum >= 0.68) else sorted_H[-1]
-        
-            levels = [level_3sigma, level_2sigma, level_1sigma]
-            alphas = [0.3, 0.5, 0.7]
-        
-            x_centers = (xedges[:-1] + xedges[1:]) / 2
-        
-            # Plot filled contours
-            for i, (level, alpha) in enumerate(zip(levels, alphas)):
-                if i == len(levels) - 1:
-                    ax.contourf(x_centers, y_centers, H_smooth, 
-                            levels=[level, H_smooth.max()],
-                            colors=[color], alpha=alpha)
-                else:
-                    ax.contourf(x_centers, y_centers, H_smooth, 
-                            levels=[level, levels[i+1] if i+1 < len(levels) else H_smooth.max()],
-                            colors=[color], alpha=alpha)
-        
-            # Add contour lines
-            ax.contour(x_centers, y_centers, H_smooth, 
-                    levels=levels, colors=color, linewidths=1.0, alpha=0.8)
-
-            # contourf takes no legend label, so add an empty proxy patch for the legend
-            ax.fill_between([], [], color=color, alpha=0.6, label=label)
-
-        # Plot quiescent population (red) - clip above -11
-        if gcount(mass_q) > 0:
-            plot_density_contours(mass_q, sSFR_q, 'firebrick', 'Quiescent', clip_above=sSFRcut)
-
-        # Plot star-forming population (blue) - clip below -11
-        if gcount(mass_sf) > 0:
-            plot_density_contours(mass_sf, sSFR_sf, 'dodgerblue', 'Star-forming', clip_below=sSFRcut)
-        # Add the sSFR cut line
-        plt.axhline(y=sSFRcut, color='k', linestyle='--', linewidth=2, 
-                label=f'sSFR cut = {sSFRcut}', zorder=10)
-
-        plt.ylabel(r'$\log_{10} \mathrm{sSFR}\ (\mathrm{yr^{-1}})$', fontsize=14)
-        plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$', fontsize=14)
-
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-
-        plt.xlim(8.0, 12.2)
-        plt.ylim(-13, -8)
-
-        plt.legend(loc='upper right', fontsize=12, frameon=False)
-        # plt.grid(True, alpha=0.3, linestyle=':', linewidth=0.5)
-        plt.tight_layout()
-
-        outputFile = OutputDir + 'specific_star_formation_rate' + OutputFormat
-        plt.savefig(outputFile, dpi=150)
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    # --------------------------------------------------------
-
-
-    def _plot_20():
-        gals.clear(globals())
-        print('Plotting concentration vs Mvir colored by stellar mass (centrals & satellites)')
-
-        fig, (ax_cen, ax_sat) = plt.subplots(1, 2, figsize=(16, 7), sharey=True)
-
-        base = np.where((gals.Concentration > 0) & (gals.Mvir > 0) & (gals.StellarMass > mass_cut(1.0e8)))[0]
-        if gcount(base) == 0:
-            print('  Skipping concentration_vs_mvir: no galaxies with Concentration > 0 and M* > 1e8.\n')
-            plt.close()
-        else:
-            # (base is sorted, so these are what intersect1d gave, without its full-length sorts)
-            w_cen = base[gals.Type[base] == 0]
-            w_sat = base[gals.Type[base] > 0]
-
-            # Shared color limits
-            vmin = gmin(np.log10(gals.StellarMass[base]))
-            vmax = gmax(np.log10(gals.StellarMass[base]))
-
-            for ax, w, title in [(ax_cen, w_cen, 'Centrals'), (ax_sat, w_sat, 'Satellites')]:
-                sel = thin(w, dilute)
-                x_sel, c_sel, m_sel = gather(np.log10(gals.Mvir[sel]), gals.Concentration[sel],
-                                             np.log10(gals.StellarMass[sel]))
-                sc = ax.scatter(x_sel, c_sel,
-                                c=m_sel, s=3, alpha=0.4,
-                                cmap='viridis', vmin=vmin, vmax=vmax, rasterized=True)
-                ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ [M_{\odot}]$', fontsize=14)
-                ax.set_title(f'{title} — z = {redshift:.2f}', fontsize=14)
-                ax.set_xlim(9.5, 15.0)
-                ax.set_ylim(0, 40)
-
-            ax_cen.set_ylabel(r'Concentration $c$', fontsize=14)
-
-            cbar = fig.colorbar(sc, ax=ax_sat, pad=0.02)
-            cbar.set_label(r'$\log_{10} M_{\star}\ [M_{\odot}]$', fontsize=14)
-            cbar.solids.set_alpha(1.0)
+            leg = plt.legend(loc='upper left')
+            leg.draw_frame(False)  # Don't want a box frame
+            for t in leg.get_texts():  # Reduce the size of the text
+                t.set_fontsize('medium')
 
             plt.tight_layout()
-            outputFile = OutputDir + 'concentration_vs_mvir' + OutputFormat
+        
+            outputFile = OutputDir + 'MassReservoirScatter' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_14():
+        kde_points = Points(dilute_kde)
+
+        def add():
+            w = np.where((gals.Mvir > 0.0) & (gals.StellarMass > 1.0e9))[0]
+            kde_points.add(gals.GalaxyIndex[w], w, gals.Posx[w], gals.Posy[w], gals.Posz[w])
+
+        def draw():
+            print('Plotting the spatial distribution of all galaxies')
+
+            plt.figure(figsize=(18, 5))  # New figure
+
+            xx, yy, zz = kde_points.total()
+            if not IS_ROOT:    # nothing more to work out together: rank 0 draws
+                plt.close('all')
+                return
+
+            buff = BoxSize*0.1
+
+            ax = plt.subplot(131)  # 1 plot on the figure
+            xy = np.vstack([xx,yy])
+            z_xy = gaussian_kde(xy)(xy)
+            plt.scatter(xx, yy, marker='o', s=0.3, c=z_xy, cmap='plasma', alpha=0.5)
+            plt.axis([0.0-buff, BoxSize+buff, 0.0-buff, BoxSize+buff])
+            plt.ylabel(r'$\mathrm{x}$')  # Set the y...
+            plt.xlabel(r'$\mathrm{y}$')  # and the x-axis labels
+    
+            ax = plt.subplot(132)  # 1 plot on the figure
+            xz = np.vstack([xx,zz])
+            z_xz = gaussian_kde(xz)(xz)
+            plt.scatter(xx, zz, marker='o', s=0.3, c=z_xz, cmap='plasma', alpha=0.5)
+            plt.axis([0.0-buff, BoxSize+buff, 0.0-buff, BoxSize+buff])
+            plt.ylabel(r'$\mathrm{x}$')  # Set the y...
+            plt.xlabel(r'$\mathrm{z}$')  # and the x-axis labels
+    
+            ax = plt.subplot(133)  # 1 plot on the figure
+            yz = np.vstack([yy,zz])
+            z_yz = gaussian_kde(yz)(yz)
+            plt.scatter(yy, zz, marker='o', s=0.3, c=z_yz, cmap='plasma', alpha=0.5)
+            plt.axis([0.0-buff, BoxSize+buff, 0.0-buff, BoxSize+buff])
+            plt.ylabel(r'$\mathrm{y}$')  # Set the y...
+            plt.xlabel(r'$\mathrm{z}$')  # and the x-axis labels
+
+            # Set face color to black for all 2D plots
+            for ax in plt.gcf().axes:
+                ax.set_facecolor('black')
+                ax.grid(False) # No grid
+                # Set axis ticks to white
+                ax.tick_params(axis='x', colors='w')
+                ax.tick_params(axis='y', colors='w') 
+
+
+            plt.tight_layout()
+        
+            outputFile = OutputDir + 'SpatialDistribution' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_15():
+        kde_points = Points(dilute_kde)
+
+        def add():
+            w = np.where((gals.Mvir > 0.0) & (gals.StellarMass > 1.0e9))[0]
+            kde_points.add(gals.GalaxyIndex[w], w, gals.Posx[w], gals.Posy[w], gals.Posz[w])
+
+        def draw():
+            print('Plotting the spatial distribution of all galaxies in 3D Box')
+
+            fig = plt.figure()
+            ax = fig.add_subplot(111, projection='3d')
+
+            xx, yy, zz = kde_points.total()
+            if not IS_ROOT:    # nothing more to work out together: rank 0 draws
+                plt.close('all')
+                return
+
+            # Scatter plot
+            xyz = np.vstack([xx,yy,zz])
+            density = gaussian_kde(xyz)(xyz)
+            ax.scatter(xx, yy, zz, s=0.3, c=density, cmap='plasma', alpha=0.8)
+
+            # Draw the box edges
+            points = np.array([[0,0,0], [BoxSize,0,0], [BoxSize,BoxSize,0], [0,BoxSize,0],
+                               [0,0,BoxSize], [BoxSize,0,BoxSize], [BoxSize,BoxSize,BoxSize], [0,BoxSize,BoxSize]])
+
+            edges = [[points[0], points[1]], [points[1], points[2]], [points[2], points[3]], [points[3], points[0]],
+                     [points[4], points[5]], [points[5], points[6]], [points[6], points[7]], [points[7], points[4]],
+                     [points[0], points[4]], [points[1], points[5]], [points[2], points[6]], [points[3], points[7]]]
+    
+            line_collection = Line3DCollection(edges, colors='k')
+            ax.add_collection3d(line_collection)
+
+            ax.set_xlabel('X (Mpc/h)')
+            ax.set_ylabel('Y (Mpc/h)')
+            ax.set_zlabel('Z (Mpc/h)')
+
+            ax.set_xlim([0, BoxSize])
+            ax.set_ylim([0, BoxSize])
+            ax.set_zlim([0, BoxSize])
+
+            # Set background color to black for the 3D plot
+            ax.xaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
+            ax.yaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
+            ax.zaxis.set_pane_color((0.0, 0.0, 0.0, 1.0))
+    
+            ax.grid(False) # No grid
+    
+            # Set axis ticks to white
+            ax.tick_params(axis='x', colors='k')
+            ax.tick_params(axis='y', colors='k')
+            ax.tick_params(axis='z', colors='k')
+
+            # Make the aspect ratio equal
+            ax.set_box_aspect([1,1,1])
+
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'SpatialDistribution3D_Box' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_16():
+        points = Points(dilute)
+
+        def add():
+            w = np.where(gals.StellarMass > 0.01)[0]
+            with np.errstate(divide='ignore'):
+                points.add(gals.GalaxyIndex[w], w, np.log10(gals.StellarMass[w]), np.log10(gals.SfrDisk[w] + gals.SfrBulge[w]))
+
+        def draw():
+            print('Plotting the SFR')
+
+            plt.figure()  # New figure
+            ax = plt.subplot(111)  # 1 plot on the figure
+
+            mass, log_sfr = points.total()
+
+            # Create scatter plot with metallicity coloring
+            plt.scatter(mass, log_sfr, c='k', marker='x', s=1, alpha=0.9)
+
+            plt.ylabel(r'$\log_{10} \mathrm{SFR}\ (M_{\odot}\ \mathrm{yr^{-1}})$')  # Set the y...
+            plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
+
+            # Set the x and y axis minor ticks
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.05))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+
+            plt.xlim(6.0, 12.2)
+            plt.ylim(-5, 3)  # Set y-axis limits for SFR
+
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'StarFormationRate' + OutputFormat
+            plt.savefig(outputFile)  # Save the figure
+            print('Saved to', outputFile, '\n')
+            plt.close()
+
+            # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_17():
+        points, n_sel = Points(dilute), Sum()
+
+        def add():
+            w = np.where((gals.StellarMass > 0.0) & (gals.MassLoading > 0.0))[0]
+            n_sel.add(len(w))
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.Vvir[w]), gals.MassLoading[w])
+
+        def draw():
+            print('Plotting mass loading factor vs Vvir')
+
+            plt.figure()
+            log_vvir, mass_loading = points.total()
+            if n_sel.total() == 0:
+                print('  Skipping mass_loading_vs_vvir: no galaxies with MassLoading > 0 '
+                      '(FIRE mass-loading mode off).\n')
+                plt.close()
+            else:
+                plt.scatter(log_vvir, mass_loading, c='k', marker='x', s=1, alpha=0.9)
+
+                plt.xlabel(r'$\log_{10} V_{\mathrm{vir}}\ (\mathrm{km/s})$')
+                plt.ylabel(r'$\eta_{\mathrm{reheat}} = \dot{M}_{\mathrm{reheat}} / \dot{M}_{\star}$')
+
+                # plt.xlim(min(np.log10(Vvir[w])), 2.477)
+                # plt.ylim(0.01, max(mass_loading)*1.1)
+
+                plt.tight_layout()
+
+                outputFile = OutputDir + 'mass_loading_vs_vvir' + OutputFormat
+                plt.savefig(outputFile)
+                print('Saved file to', outputFile, '\n')
+                plt.close()
+
+            # -------------------------------------------------------
+    
+
+        return add, draw
+
+    def _plot_18():
+        points = Points(dilute)
+
+        def add():
+            w = np.where((gals.Mvir > 0.0) & (gals.StellarMass > 0.0))[0]
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.Mvir[w]), np.log10(gals.StellarMass[w]), gals.Regime[w])
+
+        def draw():
+            print('Plotting stellar mass vs halo mass colored by regime')
+
+            plt.figure()
+
+            log10_halo_mass, log10_stellar_mass, regime_values = points.total()
+    
+            # Separate the data by regime for different colors
+            cgm_regime = (regime_values == 0)
+            hot_regime = (regime_values == 1)
+    
+            # Plot each regime separately with different colors
+            if np.any(cgm_regime):
+                plt.scatter(log10_halo_mass[cgm_regime], log10_stellar_mass[cgm_regime], 
+                           c='blue', s=1, alpha=0.6, label='CGM Regime')
+    
+            if np.any(hot_regime):
+                plt.scatter(log10_halo_mass[hot_regime], log10_stellar_mass[hot_regime], 
+                           c='red', s=1, alpha=0.6, label='Hot Regime')
+
+            plt.xlabel(r'$\log_{10} M_{\mathrm{vir}}\ (M_{\odot})$')
+            plt.ylabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')
+            plt.xlim(10, 15)
+            plt.ylim(8, 12)
+    
+            # Add legend
+            plt.legend(loc='upper left', frameon=False)
+            plt.tight_layout()
+
+
+            outputFile = OutputDir + 'stellar_vs_halo_mass_by_regime' + OutputFormat
+            plt.savefig(outputFile)
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+            # -------------------------------------------------------
+
+        return add, draw
+
+    def _plot_19():
+        points = Points(dilute)
+
+        def add():
+            w2 = np.where(gals.StellarMass > 0.0)[0]
+            with np.errstate(divide='ignore'):
+                points.add(gals.GalaxyIndex[w2], w2, np.log10(gals.StellarMass[w2]),
+                           np.log10((gals.SfrDisk[w2] + gals.SfrBulge[w2]) / gals.StellarMass[w2]))
+
+        def draw():
+            print('Plotting specific SFR vs stellar mass')
+
+            plt.figure(figsize=(10, 8))
+            ax = plt.subplot(111)
+
+            mass, sSFR = points.total()
+            sSFR = np.where(np.isfinite(sSFR), sSFR, -99.0)
+
+            sSFRcut = -11.0
+            # print(f'sSFR cut at {sSFRcut} yr^-1')
+
+            # Separate populations
+            sf_mask = (sSFR > sSFRcut) & (sSFR > -99.0)  # Star-forming
+            q_mask = (sSFR <= sSFRcut) & (sSFR > -99.0)  # Quiescent
+
+            mass_sf = mass[sf_mask]
+            sSFR_sf = sSFR[sf_mask]
+            mass_q = mass[q_mask]
+            sSFR_q = sSFR[q_mask]
+
+            # Define grid for density calculation
+            x_bins = np.linspace(mass_bins_from(8.0), 12.2, 100)
+            y_bins = np.linspace(-13, -8, 100)
+
+            def plot_density_contours(x, y, color, label, clip_above=None, clip_below=None):
+                """Plot filled contours with 1, 2, 3 sigma levels"""
+                if gcount(x) < 10:
+                    return
+        
+                # Create 2D histogram
+                H, xedges, yedges = ghistogram2d(x, y, bins=[x_bins, y_bins])
+                H = H.T  # Transpose for correct orientation
+        
+                # Smooth the histogram
+                from scipy.ndimage import gaussian_filter
+                H_smooth = gaussian_filter(H, sigma=1.5)
+        
+                # Apply clipping if specified
+                y_centers = (yedges[:-1] + yedges[1:]) / 2
+                if clip_above is not None:
+                    # Mask out regions above the clip line
+                    mask_2d = y_centers[:, np.newaxis] <= clip_above
+                    H_smooth = H_smooth * mask_2d
+                if clip_below is not None:
+                    # Mask out regions below the clip line
+                    mask_2d = y_centers[:, np.newaxis] >= clip_below
+                    H_smooth = H_smooth * mask_2d
+        
+                # Calculate contour levels
+                sorted_H = np.sort(H_smooth.flatten())[::-1]
+                sorted_H = sorted_H[sorted_H > 0]  # Remove zeros
+                if len(sorted_H) == 0:
+                    return
+            
+                cumsum = np.cumsum(sorted_H)
+                cumsum = cumsum / cumsum[-1]
+        
+                level_3sigma = sorted_H[np.where(cumsum >= 0.997)[0][0]] if np.any(cumsum >= 0.997) else sorted_H[-1]
+                level_2sigma = sorted_H[np.where(cumsum >= 0.95)[0][0]] if np.any(cumsum >= 0.95) else sorted_H[-1]
+                level_1sigma = sorted_H[np.where(cumsum >= 0.68)[0][0]] if np.any(cumsum >= 0.68) else sorted_H[-1]
+        
+                levels = [level_3sigma, level_2sigma, level_1sigma]
+                alphas = [0.3, 0.5, 0.7]
+        
+                x_centers = (xedges[:-1] + xedges[1:]) / 2
+        
+                # Plot filled contours
+                for i, (level, alpha) in enumerate(zip(levels, alphas)):
+                    if i == len(levels) - 1:
+                        ax.contourf(x_centers, y_centers, H_smooth, 
+                                levels=[level, H_smooth.max()],
+                                colors=[color], alpha=alpha)
+                    else:
+                        ax.contourf(x_centers, y_centers, H_smooth, 
+                                levels=[level, levels[i+1] if i+1 < len(levels) else H_smooth.max()],
+                                colors=[color], alpha=alpha)
+        
+                # Add contour lines
+                ax.contour(x_centers, y_centers, H_smooth, 
+                        levels=levels, colors=color, linewidths=1.0, alpha=0.8)
+
+                # contourf takes no legend label, so add an empty proxy patch for the legend
+                ax.fill_between([], [], color=color, alpha=0.6, label=label)
+
+            # Plot quiescent population (red) - clip above -11
+            if gcount(mass_q) > 0:
+                plot_density_contours(mass_q, sSFR_q, 'firebrick', 'Quiescent', clip_above=sSFRcut)
+
+            # Plot star-forming population (blue) - clip below -11
+            if gcount(mass_sf) > 0:
+                plot_density_contours(mass_sf, sSFR_sf, 'dodgerblue', 'Star-forming', clip_below=sSFRcut)
+            # Add the sSFR cut line
+            plt.axhline(y=sSFRcut, color='k', linestyle='--', linewidth=2, 
+                    label=f'sSFR cut = {sSFRcut}', zorder=10)
+
+            plt.ylabel(r'$\log_{10} \mathrm{sSFR}\ (\mathrm{yr^{-1}})$', fontsize=14)
+            plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$', fontsize=14)
+
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.1))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+
+            plt.xlim(8.0, 12.2)
+            plt.ylim(-13, -8)
+
+            plt.legend(loc='upper right', fontsize=12, frameon=False)
+            # plt.grid(True, alpha=0.3, linestyle=':', linewidth=0.5)
+            plt.tight_layout()
+
+            outputFile = OutputDir + 'specific_star_formation_rate' + OutputFormat
             plt.savefig(outputFile, dpi=150)
             print('Saved file to', outputFile, '\n')
             plt.close()
 
-    # --------------------------------------------------------
+        # --------------------------------------------------------
 
+        return add, draw
+
+    def _plot_20():
+        pts_cen, pts_sat, mass_range, n_base = Points(dilute), Points(dilute), MinMax(), Sum()
+
+        def add():
+            base = np.where((gals.Concentration > 0) & (gals.Mvir > 0) & (gals.StellarMass > mass_cut(1.0e8)))[0]
+            n_base.add(len(base))
+            mass_range.add(np.log10(gals.StellarMass[base]))
+            for pts, w in ((pts_cen, base[gals.Type[base] == 0]), (pts_sat, base[gals.Type[base] > 0])):
+                pts.add(gals.GalaxyIndex[w], w, np.log10(gals.Mvir[w]), gals.Concentration[w], np.log10(gals.StellarMass[w]))
+
+        def draw():
+            print('Plotting concentration vs Mvir colored by stellar mass (centrals & satellites)')
+
+            fig, (ax_cen, ax_sat) = plt.subplots(1, 2, figsize=(16, 7), sharey=True)
+
+            cen, sat = pts_cen.total(), pts_sat.total()
+            vmin, vmax = mass_range.total()
+            if n_base.total() == 0:
+                print('  Skipping concentration_vs_mvir: no galaxies with Concentration > 0 and M* > 1e8.\n')
+                plt.close()
+            else:
+                # (base is sorted, so these are what intersect1d gave, without its full-length sorts)
+                for ax, (x_sel, c_sel, m_sel), title in [(ax_cen, cen, 'Centrals'), (ax_sat, sat, 'Satellites')]:
+                    sc = ax.scatter(x_sel, c_sel,
+                                    c=m_sel, s=3, alpha=0.4,
+                                    cmap='viridis', vmin=vmin, vmax=vmax, rasterized=True)
+                    ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ [M_{\odot}]$', fontsize=14)
+                    ax.set_title(f'{title} — z = {redshift:.2f}', fontsize=14)
+                    ax.set_xlim(9.5, 15.0)
+                    ax.set_ylim(0, 40)
+
+                ax_cen.set_ylabel(r'Concentration $c$', fontsize=14)
+
+                cbar = fig.colorbar(sc, ax=ax_sat, pad=0.02)
+                cbar.set_label(r'$\log_{10} M_{\star}\ [M_{\odot}]$', fontsize=14)
+                cbar.solids.set_alpha(1.0)
+
+                plt.tight_layout()
+                outputFile = OutputDir + 'concentration_vs_mvir' + OutputFormat
+                plt.savefig(outputFile, dpi=150)
+                print('Saved file to', outputFile, '\n')
+                plt.close()
+
+        # --------------------------------------------------------
+
+        return add, draw
 
     def _plot_21():
-        gals.clear(globals())
-        print('Plotting SFR vs halo accretion rate')
+        points = Points(dilute)
 
-        plt.figure()
-        ax = plt.subplot(111)
+        def add():
+            SFR = gals.SfrDisk + gals.SfrBulge
+            HaloAccretionRate = gals.MdotCool + gals.MdotStream
+            w = np.where((gals.Type == 0) & (SFR > 0.0) & (HaloAccretionRate > 0.0))[0]
+            # (coloured by stellar mass for context)
+            points.add(gals.GalaxyIndex[w], w, np.log10(HaloAccretionRate[w]), np.log10(SFR[w]),
+                       np.log10(np.maximum(gals.StellarMass[w], 1.0)))
 
-        SFR = gals.SfrDisk + gals.SfrBulge
-        HaloAccretionRate = gals.MdotCool + gals.MdotStream
+        def draw():
+            print('Plotting SFR vs halo accretion rate')
 
-        w = np.where(
-            (gals.Type == 0) &
-            (SFR > 0.0) &
-            (HaloAccretionRate > 0.0)
-        )[0]
-        w = thin(w, dilute)
+            plt.figure()
+            ax = plt.subplot(111)
 
-        # (coloured by stellar mass for context)
-        log_acc, log_sfr, log_mstar = gather(np.log10(HaloAccretionRate[w]), np.log10(SFR[w]),
-                                             np.log10(np.maximum(gals.StellarMass[w], 1.0)))
-        sc = ax.scatter(log_acc, log_sfr, c=log_mstar, s=2, alpha=0.5,
-                        cmap='viridis', rasterized=True)
+            log_acc, log_sfr, log_mstar = points.total()
+            sc = ax.scatter(log_acc, log_sfr, c=log_mstar, s=2, alpha=0.5,
+                            cmap='viridis', rasterized=True)
 
-        cbar = plt.colorbar(sc, ax=ax, pad=0.02)
-        cbar.set_label(r'$\log_{10} M_{\star}\ [M_{\odot}]$')
-        cbar.solids.set_alpha(1.0)
-
-        # 1:1 reference line
-        x_ref = np.array([-4.0, 4.0])
-        ax.plot(x_ref, x_ref, 'k--', lw=1.2, alpha=0.5, label='SFR = accretion rate')
-
-        ax.set_xlabel(r'$\log_{10}\ \dot{M}_{\rm acc}\ (M_{\odot}\ \mathrm{yr}^{-1})$')
-        ax.set_ylabel(r'$\log_{10}\ \mathrm{SFR}\ (M_{\odot}\ \mathrm{yr}^{-1})$')
-        ax.set_title(f'Centrals — z = {redshift:.2f}')
-
-        ax.xaxis.set_minor_locator(plt.MultipleLocator(0.25))
-        ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
-
-        ax.set_xlim(0.0, 4.0)
-        ax.set_ylim(-6.0, 4.0)
-
-        leg = ax.legend(loc='upper left')
-        leg.draw_frame(False)
-        for t in leg.get_texts():
-            t.set_fontsize('medium')
-
-        plt.tight_layout()
-        outputFile = OutputDir + 'sfr_vs_halo_accretion_rate' + OutputFormat
-        plt.savefig(outputFile, dpi=150)
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    #--------------------------------------------------------
-
-        # Plotting the cooling rate vs Mvir (centrals only)
-
-
-    def _plot_22():
-        gals.clear(globals())
-
-        plt.figure()
-        ax = plt.subplot(111)
-
-        tcool = read_hdf(rank_files, Snapshot, 'CoolingRate')  # cooling rate (Msun/Gyr), not a time
-        GalType = read_hdf(rank_files, Snapshot, 'Type')
-        gals.Mvir = read_hdf(rank_files, Snapshot, 'Mvir') *1.0e10 / Hubble_h # Convert to solar masses
-        gals.Rvir = read_hdf(rank_files, Snapshot, 'Rvir')
-        gals.Regime = read_hdf(rank_files, Snapshot, 'Regime')
-
-        # Cooled gas rate vs Mvir
-        w = np.where((GalType == 0) & (gals.Mvir > 0.0) & (tcool > 0.0) & (gals.Rvir > 0.0))[0]
-        w = np.sort(thin(w, max_points))
-
-        log_Mvir, tcool, regime, tvir = gather(np.log10(gals.Mvir)[w], tcool[w], gals.Regime[w], gals.Tvir[w])
-        n_points = gcount(w)
-
-        print('  cooled gas rate vs Mvir sample stats:')
-        if n_points > 0 and IS_ROOT:    # (rank 0 holds the points)
-            print(f'    cooled gas rate: {tcool.min():.2f} to {tcool.max():.2f}')
-        else:
-            print('    no positive cooled gas rates found; skipping statistics for this plot')
-    
-        # print(f'  Plotting {len(w)} galaxies with Mvir > 0, tcool/tff > 0, and within 0.1 Rvir and CGM-regime.')
-
-        # Median line and 1-sigma shading
-        # bin_edges = np.arange(10.0, 12.5, 0.25)
-        # bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-        # digitized = np.digitize(log_Mvir[w], bin_edges)
-        # medians = [gmedian(tcool_tff[w][digitized == i]) for i in range(1, len(bin_edges))]
-        # stds = [gstd(tcool_tff[w][digitized == i]) for i in range(1, len(bin_edges))]
-
-        # ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
-        # ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ')
-
-        cgm = regime == 0
-        hot = regime == 1
-        unclassified = ~(cgm | hot)
-        if np.any(cgm):
-            ax.scatter(log_Mvir[cgm], tcool[cgm], s=2, alpha=0.5,
-                       color='tab:blue', label='CGM regime', rasterized=True)
-        if np.any(hot):
-            ax.scatter(log_Mvir[hot], tcool[hot], s=2, alpha=0.5,
-                       color='tab:red', label='Hot regime', rasterized=True)
-        if np.any(unclassified):
-            temperature_points = ax.scatter(log_Mvir[unclassified], tcool[unclassified],
-                                             s=2, alpha=0.5, c=tvir[unclassified],
-                                             cmap='viridis', norm=LogNorm(),
-                                             label='Unclassified',
-                                             rasterized=True)
-            colorbar = plt.colorbar(temperature_points, ax=ax, pad=0.02)
-            colorbar.set_label(r'$T_{\rm vir}$ (K)')
-        ax.set_yscale('log')
-
-        ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ (M_{\odot})$')
-        ax.set_ylabel(r'$\mathrm{Cooling\ rate}\ (M_{\odot}\ \mathrm{Gyr}^{-1})$')
-        ax.legend(frameon=False)
-        # ax.set_xlim(10.0, 12.0)
-        # ax.set_ylim(0.0, 40.0)
-
-        outputFile = OutputDir + 'cooling_rate_vs_mvir' + OutputFormat
-        plt.savefig(outputFile, dpi=150)
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    #--------------------------------------------------------
-
-    # CGM fraction vs Mvir
-
-
-    def _plot_23():
-        gals.clear(globals())
-
-        plt.figure()
-        ax = plt.subplot(111)
-
-        # CGM_gas = read_hdf(rank_files, Snapshot, 'CGMgas') *1.0e10 / Hubble_h # Convert to solar masses
-        # Mvir = read_hdf(rank_files, Snapshot, 'Mvir') *1.0e10 / Hubble_h # Convert to solar masses
-        gals.Regime = read_hdf(rank_files, Snapshot, 'Regime')
-
-        log_Mvir = gals.Mvir
-        log_CGM = gals.CGMgas
-
-        CGM_fraction = np.log10(gals.CGMgas / (0.17 * gals.Mvir))  # CGM mass in units of the cosmic baryon share of Mvir
-
-        print('  CGM fraction vs Mvir sample stats:')
-        print(f'    CGM fraction: {gmin(CGM_fraction):.4f} to {gmax(CGM_fraction):.4f}')
-
-        pts = np.arange(len(CGM_fraction))
-        pts = np.sort(thin(pts, max_points))
-        plt.scatter(*gather(np.log10(gals.Mvir[pts]), CGM_fraction[pts]), s=2, alpha=0.5, rasterized=True)
-
-        ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ (M_{\odot})$')
-        ax.set_ylabel(r'$\log_{10}\ M_{\rm CGM} / (f_{\rm b} M_{\rm vir})$')
-        ax.set_xlim(10.0, 12.0)
-        ax.set_ylim(-2.5, 0.0)
-        # ax.set_xscale('log')
-        # ax.set_yscale('log')
-
-        # ax.set_xlim(1.0e10, 1.0e12)
-
-        outputFile = OutputDir + 'cgm_fraction_vs_mvir' + OutputFormat
-        plt.savefig(outputFile, dpi=150)
-        print('Saved file to', outputFile, '\n')
-        plt.close()
-
-    #--------------------------------------------------------
-
-        # Ejection vs Vvir
-
-
-    def _plot_24():
-        gals.clear(globals())
-
-        plt.figure()
-        ax = plt.subplot(111)
-
-        w = np.where((gals.SfrDisk + gals.SfrBulge > 0.0) & (gals.MassLoading > 0.0) & (gals.Vvir > 0.0) & (gals.Mvir > 0.0))[0]
-        if gcount(w) == 0:
-            print('  Skipping ejection_vs_vvir: no galaxies with SFR > 0, MassLoading > 0, and Vvir > 0.\n')
-            plt.close()
-        else:
-            w = thin(w, dilute)
-
-            gals.MassLoading = read_hdf(rank_files, Snapshot, 'MassLoading')[w]
-            gals.Vvir = read_hdf(rank_files, Snapshot, 'Vvir')[w]
-            gals.SfrDisk = read_hdf(rank_files, Snapshot, 'SfrDisk')[w]
-            gals.SfrBulge = read_hdf(rank_files, Snapshot, 'SfrBulge')[w]
-            V_sn = 501.0  # km/s, characteristic supernova velocity
-
-            # reheat = MassLoading * (SfrDisk + SfrBulge)
-            # E_fb = 0.3 * MassLoading * (SfrDisk + SfrBulge) * (V_sn**2)  # Feedback energy from supernovae
-            # E_lift = 0.5 * reheat * (Vvir**2)  # Energy required to lift gas out of the halo
-            # sfr = SfrDisk + SfrBulge
-            # eject = (E_fb - E_lift) / (0.5 * (Vvir**2))  # Ejection energy
-            # eject = np.maximum(0.0, eject)
-
-            # SAGE26 FIRE constants from your text
-            epsilon_disk = 2.9
-            epsilon_halo = 0.3
-            V_sn = 501.0
-    
-            sfr = gals.SfrDisk + gals.SfrBulge
-            reheat = gals.MassLoading * sfr
-    
-            # Extract the pure scaling factor 'f' from eta_reheat (MassLoading)
-            f_factor = gals.MassLoading / epsilon_disk
-    
-            # Eq. 4: Feedback Energy (using f_factor, not MassLoading)
-            E_fb = 0.5 * epsilon_halo * f_factor * sfr * (V_sn**2)
-    
-            # Eq. 5: Lifting Energy (using the full MassLoading / eta_reheat)
-            E_lift = 0.5 * reheat * (gals.Vvir**2)
-    
-            # Eq. 6: Ejected mass
-            eject = (E_fb - E_lift) / (0.5 * gals.Vvir**2)
-    
-            # Enforce the condition that ejection cannot be negative
-            eject = np.maximum(0.0, eject)
-
-            print('Ejection sample stats:')
-            print(f'    Ejection energy: {gmin(eject):.4f} to {gmax(eject):.4f}')
-
-
-            ejection_efficiency = (eject / sfr) # Ejection efficiency
-
-            print('  Ejection efficiency vs Vvir sample stats:')
-            print(f'    Ejection efficiency: {gmin(ejection_efficiency):.4f} to {gmax(ejection_efficiency):.4f}')
-
-            plt.scatter(*gather(np.log10(gals.Vvir), np.log10(ejection_efficiency)), s=2, alpha=0.5, rasterized=True)
-
-            # Median line and 1-sigma shading
-            bin_edges = np.arange(1.0, 3.0, 0.1)
-            bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-            digitized = np.digitize(np.log10(gals.Vvir), bin_edges)
-            medians = [gmedian(np.log10(ejection_efficiency[digitized == i])) for i in range(1, len(bin_edges))]
-            stds = [gstd(np.log10(ejection_efficiency[digitized == i])) for i in range(1, len(bin_edges))]
-
-            ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
-            ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ')
-
-            ax.set_xlabel(r'$\log_{10} V_{\rm vir}\ (\mathrm{km/s})$')
-            ax.set_ylabel(r'$\mathrm{Ejection\ Efficiency}$')
-            # ax.set_xlim(1.0, 3.0)
-
-            outputFile = OutputDir + 'ejection_efficiency_vs_vvir' + OutputFormat
-            plt.savefig(outputFile, dpi=150)
-            print('Saved file to', outputFile, '\n')
-
-
-    #--------------------------------------------------------
-
-    # Plotting disk radii vs stellar mass
-
-
-    def _plot_25():
-        gals.clear(globals())
-
-        plt.figure()
-        ax = plt.subplot(111)
-
-        gals.DiskRadius = read_hdf(rank_files, Snapshot, 'DiskRadius')  # in Mpc/h
-        gals.DiskRadius = gals.DiskRadius * 1.0e3  # Convert to kpc/h
-        # DiskRadius is the exponential scale length of the MMW98 disk (src/model_misc.c).
-        # Sizes are measured as effective (half-light/half-mass) radii, so put the model on
-        # that scale rather than pulling the observations down onto a scale length:
-        # r_e = 1.68 r_d for a pure exponential -- the same constant the model itself uses
-        # for this conversion (DISK_HALF_MASS_FRAC in src/model_mergers.c).
-        gals.DiskRadius = gals.DiskRadius * 1.68  # Scale length -> effective radius
-        gals.StellarMass = read_hdf(rank_files, Snapshot, 'StellarMass') * 1.0e10 / Hubble_h  # Convert to solar masses
-        gals.Rvir = read_hdf(rank_files, Snapshot, 'Rvir')  # in Mpc/h
-        gals.Rvir = gals.Rvir * 1.0e3  # Convert to kpc/h
-
-        w = np.where((gals.Rvir > 0.0) & (gals.DiskRadius > 0.0) & (np.log10(gals.StellarMass) > 9.3) & (np.log10(gals.StellarMass) < 11.3))[0]
-        if gcount(w) == 0:
-            print('  Skipping disk_radius_vs_stellar_mass: no galaxies with StellarMass > 0 and DiskRadius > 0.\n')
-            plt.close()
-        else:
-            w = thin(w, dilute)
-
-            # log_stellar_mass = np.log10(StellarMass[w])
-            # log_disk_radius = np.log10(DiskRadius[w])
-            # log_rvir = np.log10(Rvir[w])
-
-            plt.scatter(*gather(gals.Rvir[w], gals.DiskRadius[w]), s=2, alpha=0.5, rasterized=True)
-
-            # Median line and 1-sigma shading
-            bin_edges = np.logspace(np.log10(gmin(gals.Rvir[w])), np.log10(gmax(gals.Rvir[w])), 50)
-            bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-            digitized = np.digitize(gals.Rvir[w], bin_edges)
-            medians = [gmedian(gals.DiskRadius[w][digitized == i]) for i in range(1, len(bin_edges))]
-            stds = [gstd(gals.DiskRadius[w][digitized == i]) for i in range(1, len(bin_edges))]
-
-            ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
-            ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ (matching Somerville+18 selection)')
-
-            # Somerville et al. (2018), GAMA at z=0.1: the stellar-to-halo size ratio
-            # SRHR = r_e / Rvir, tabulated in eight stellar mass bins from log(M*)=9.25 to 11.34.
-            # Taken as published -- the model has already been converted to r_e above.
-            # Both radii are kpc/h here, so the ratio carries no h and needs no correction.
-            try:
-                srhr = np.loadtxt(os.path.join(DataDir, 'SizesAndAM', 'RSRHSomerville.dat'))
-                re_over_rvir = srhr[:, 1]
-                rvir_ref = np.array([gmin(gals.Rvir[w]), gmax(gals.Rvir[w])])
-                ax.fill_between(rvir_ref, re_over_rvir.min() * rvir_ref, re_over_rvir.max() * rvir_ref,
-                                color='firebrick', alpha=0.25, zorder=5,
-                                label=r'Somerville+18 SRHR (9.3 < $\log M_\star$ < 11.3)')
-                ax.plot(rvir_ref, np.median(re_over_rvir) * rvir_ref, '--', color='firebrick',
-                        lw=2, zorder=6)
-            except Exception as e:
-                print(f"Warning: Could not load RSRHSomerville.dat: {e}")
-
-            ax.set_xlabel(r'$R_{\rm vir}\ (\mathrm{kpc}/h)$')
-            ax.set_ylabel(r'$R_{\rm e,disk}\ (\mathrm{kpc}/h)$')
-            # ax.set_xlim(8.0, 12.0)
-            ax.set_ylim(10**-2, 10**2)
-            ax.set_xscale('log')
-            ax.set_yscale('log')
-            ax.legend(loc='upper left', frameon=False, fontsize=11)
-
-            outputFile = OutputDir + 'disk_radius_vs_stellar_mass' + OutputFormat
-            plt.savefig(outputFile, dpi=150)
-            print('Saved file to', outputFile, '\n')
-
-    #--------------------------------------------------------
-
-        # Plotting half-mass radius vs stellar mass coloured by sSFR
-
-
-    def _plot_26():
-        gals.clear(globals())
-        print('Plotting half-mass radius vs stellar mass coloured by sSFR')
-
-        plt.figure()
-        ax = plt.subplot(111)
-
-        # SAGE26 has no light, so this is the stellar half-mass radius. The galaxy size is the
-        # mass-weighted mean of the disk and bulge half-mass radii, as Shark defines a galaxy's
-        # composite size (Lagos et al. 2018; shark Galaxy::composite_size). DiskRadius is the
-        # exponential scale length, r_e = 1.68 r_d, as in the disk-size plot above.
-        gals.DiskRadius = read_hdf(rank_files, Snapshot, 'DiskRadius') * 1.0e3 * 1.68  # kpc/h, half-mass
-        gals.BulgeRadius = read_hdf(rank_files, Snapshot, 'BulgeRadius') * 1.0e3        # kpc/h, half-mass
-        gals.StellarMass = read_hdf(rank_files, Snapshot, 'StellarMass') * 1.0e10 / Hubble_h  # Msun
-        gals.BulgeMass = read_hdf(rank_files, Snapshot, 'BulgeMass') * 1.0e10 / Hubble_h      # Msun
-        SFR = read_hdf(rank_files, Snapshot, 'SfrDisk') + read_hdf(rank_files, Snapshot, 'SfrBulge')  # Msun/yr
-
-        w = np.where((gals.StellarMass > mass_cut(1.0e8)) & ((gals.DiskRadius > 0.0) | (gals.BulgeRadius > 0.0)))[0]
-        if gcount(w) == 0:
-            print('  Skipping half_mass_radius_vs_stellar_mass: no galaxies with M* > 1e8 and a size.\n')
-            plt.close()
-        else:
-            w = thin(w, dilute)
-            w = np.array(w)
-            DiskMass = gals.StellarMass[w] - gals.BulgeMass[w]
-            half_mass_radius = (DiskMass * gals.DiskRadius[w] + gals.BulgeMass[w] * gals.BulgeRadius[w]) / gals.StellarMass[w]
-            # Galaxies with no star formation sit at the floor of the colour scale
-            log_ssfr = np.log10(np.maximum(SFR[w] / gals.StellarMass[w], 1.0e-13))
-
-            sc = ax.scatter(*gather(gals.StellarMass[w], half_mass_radius), c=gather(log_ssfr), cmap='jet_r',
-                            vmin=-13, vmax=-9, s=2, alpha=0.5, rasterized=True)
             cbar = plt.colorbar(sc, ax=ax, pad=0.02)
-            cbar.set_label(r'$\log_{10}\,\mathrm{sSFR}\ (\mathrm{yr}^{-1})$')
+            cbar.set_label(r'$\log_{10} M_{\star}\ [M_{\odot}]$')
             cbar.solids.set_alpha(1.0)
 
-            ax.set_xlabel(r'$M_{\rm stars}\ (M_{\odot})$')
-            ax.set_ylabel(r'$R_{\rm 50}\ (\mathrm{kpc}/h)$')
-            ax.set_xscale('log')
+            # 1:1 reference line
+            x_ref = np.array([-4.0, 4.0])
+            ax.plot(x_ref, x_ref, 'k--', lw=1.2, alpha=0.5, label='SFR = accretion rate')
+
+            ax.set_xlabel(r'$\log_{10}\ \dot{M}_{\rm acc}\ (M_{\odot}\ \mathrm{yr}^{-1})$')
+            ax.set_ylabel(r'$\log_{10}\ \mathrm{SFR}\ (M_{\odot}\ \mathrm{yr}^{-1})$')
+            ax.set_title(f'Centrals — z = {redshift:.2f}')
+
+            ax.xaxis.set_minor_locator(plt.MultipleLocator(0.25))
+            ax.yaxis.set_minor_locator(plt.MultipleLocator(0.25))
+
+            ax.set_xlim(0.0, 4.0)
+            ax.set_ylim(-6.0, 4.0)
+
+            leg = ax.legend(loc='upper left')
+            leg.draw_frame(False)
+            for t in leg.get_texts():
+                t.set_fontsize('medium')
+
+            plt.tight_layout()
+            outputFile = OutputDir + 'sfr_vs_halo_accretion_rate' + OutputFormat
+            plt.savefig(outputFile, dpi=150)
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        #--------------------------------------------------------
+
+            # Plotting the cooling rate vs Mvir (centrals only)
+
+        return add, draw
+
+    def _plot_22():
+        points, n_sel = Points(max_points), Sum()
+
+        def add():
+            tcool = gals.CoolingRate    # cooling rate (Msun/Gyr), not a time
+            w = np.where((gals.Type == 0) & (gals.Mvir > 0.0) & (tcool > 0.0) & (gals.Rvir > 0.0))[0]
+            n_sel.add(len(w))
+            points.add(gals.GalaxyIndex[w], w, np.log10(gals.Mvir[w]), tcool[w], gals.Regime[w], gals.Tvir[w])
+
+        def draw():
+
+            plt.figure()
+            ax = plt.subplot(111)
+
+            log_Mvir, tcool, regime, tvir = points.total()
+            n_points = n_sel.total()
+
+            print('  cooled gas rate vs Mvir sample stats:')
+            if n_points > 0 and IS_ROOT:    # (rank 0 holds the points)
+                print(f'    cooled gas rate: {tcool.min():.2f} to {tcool.max():.2f}')
+            else:
+                print('    no positive cooled gas rates found; skipping statistics for this plot')
+    
+            # print(f'  Plotting {len(w)} galaxies with Mvir > 0, tcool/tff > 0, and within 0.1 Rvir and CGM-regime.')
+
+            # Median line and 1-sigma shading
+            # bin_edges = np.arange(10.0, 12.5, 0.25)
+            # bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+            # digitized = np.digitize(log_Mvir[w], bin_edges)
+            # medians = [gmedian(tcool_tff[w][digitized == i]) for i in range(1, len(bin_edges))]
+            # stds = [gstd(tcool_tff[w][digitized == i]) for i in range(1, len(bin_edges))]
+
+            # ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
+            # ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ')
+
+            cgm = regime == 0
+            hot = regime == 1
+            unclassified = ~(cgm | hot)
+            if np.any(cgm):
+                ax.scatter(log_Mvir[cgm], tcool[cgm], s=2, alpha=0.5,
+                           color='tab:blue', label='CGM regime', rasterized=True)
+            if np.any(hot):
+                ax.scatter(log_Mvir[hot], tcool[hot], s=2, alpha=0.5,
+                           color='tab:red', label='Hot regime', rasterized=True)
+            if np.any(unclassified):
+                temperature_points = ax.scatter(log_Mvir[unclassified], tcool[unclassified],
+                                                 s=2, alpha=0.5, c=tvir[unclassified],
+                                                 cmap='viridis', norm=LogNorm(),
+                                                 label='Unclassified',
+                                                 rasterized=True)
+                colorbar = plt.colorbar(temperature_points, ax=ax, pad=0.02)
+                colorbar.set_label(r'$T_{\rm vir}$ (K)')
             ax.set_yscale('log')
 
-            outputFile = OutputDir + 'half_mass_radius_vs_stellar_mass' + OutputFormat
+            ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ (M_{\odot})$')
+            ax.set_ylabel(r'$\mathrm{Cooling\ rate}\ (M_{\odot}\ \mathrm{Gyr}^{-1})$')
+            ax.legend(frameon=False)
+            # ax.set_xlim(10.0, 12.0)
+            # ax.set_ylim(0.0, 40.0)
+
+            outputFile = OutputDir + 'cooling_rate_vs_mvir' + OutputFormat
             plt.savefig(outputFile, dpi=150)
             print('Saved file to', outputFile, '\n')
             plt.close()
 
         #--------------------------------------------------------
 
-        # Plotting H2 fraction vs stellar mass
+        # CGM fraction vs Mvir
 
+        return add, draw
+
+    def _plot_23():
+        points, frac_range = Points(max_points), MinMax()
+
+        def add():
+            with np.errstate(divide='ignore', invalid='ignore'):
+                CGM_fraction = np.log10(gals.CGMgas / (0.17 * gals.Mvir))  # CGM mass in units of the cosmic baryon share of Mvir
+                frac_range.add(CGM_fraction)
+                pts = np.arange(len(CGM_fraction))
+                points.add(gals.GalaxyIndex, pts, np.log10(gals.Mvir), CGM_fraction)
+
+        def draw():
+
+            plt.figure()
+            ax = plt.subplot(111)
+
+            log_mvir_pts, frac_pts = points.total()
+            frac_lo, frac_hi = frac_range.total()
+
+            print('  CGM fraction vs Mvir sample stats:')
+            print(f'    CGM fraction: {frac_lo:.4f} to {frac_hi:.4f}')
+
+            plt.scatter(log_mvir_pts, frac_pts, s=2, alpha=0.5, rasterized=True)
+
+            ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ (M_{\odot})$')
+            ax.set_ylabel(r'$\log_{10}\ M_{\rm CGM} / (f_{\rm b} M_{\rm vir})$')
+            ax.set_xlim(10.0, 12.0)
+            ax.set_ylim(-2.5, 0.0)
+            # ax.set_xscale('log')
+            # ax.set_yscale('log')
+
+            # ax.set_xlim(1.0e10, 1.0e12)
+
+            outputFile = OutputDir + 'cgm_fraction_vs_mvir' + OutputFormat
+            plt.savefig(outputFile, dpi=150)
+            print('Saved file to', outputFile, '\n')
+            plt.close()
+
+        #--------------------------------------------------------
+
+            # Ejection vs Vvir
+
+        return add, draw
+
+    def _plot_24():
+        points, n_sel, eject_range, eff_range = Points(dilute), Sum(), MinMax(), MinMax()
+
+        def add():
+            w = np.where((gals.SfrDisk + gals.SfrBulge > 0.0) & (gals.MassLoading > 0.0) & (gals.Vvir > 0.0) & (gals.Mvir > 0.0))[0]
+            n_sel.add(len(w))
+            # SAGE26 FIRE constants
+            epsilon_disk = 2.9
+            epsilon_halo = 0.3
+            V_sn = 501.0  # km/s, characteristic supernova velocity
+            sfr = gals.SfrDisk[w] + gals.SfrBulge[w]
+            mass_loading = gals.MassLoading[w]
+            vvir = gals.Vvir[w]
+            reheat = mass_loading * sfr
+            f_factor = mass_loading / epsilon_disk                      # the pure scaling factor f of eta_reheat
+            E_fb = 0.5 * epsilon_halo * f_factor * sfr * (V_sn**2)      # Eq. 4: feedback energy
+            E_lift = 0.5 * reheat * (vvir**2)                           # Eq. 5: lifting energy
+            eject = np.maximum(0.0, (E_fb - E_lift) / (0.5 * vvir**2))  # Eq. 6: ejected mass, never negative
+            ejection_efficiency = eject / sfr
+            eject_range.add(eject)
+            eff_range.add(ejection_efficiency)
+            points.add(gals.GalaxyIndex[w], w, vvir, ejection_efficiency)
+
+        def draw():
+
+            plt.figure()
+            ax = plt.subplot(111)
+
+            vvir, ejection_efficiency = points.total()
+            eject_lo, eject_hi = eject_range.total()
+            eff_lo, eff_hi = eff_range.total()
+            if n_sel.total() == 0:
+                print('  Skipping ejection_vs_vvir: no galaxies with SFR > 0, MassLoading > 0, and Vvir > 0.\n')
+                plt.close()
+            else:
+                print('Ejection sample stats:')
+                print(f'    Ejection energy: {eject_lo:.4f} to {eject_hi:.4f}')
+
+
+                print('  Ejection efficiency vs Vvir sample stats:')
+                print(f'    Ejection efficiency: {eff_lo:.4f} to {eff_hi:.4f}')
+                if not IS_ROOT:    # rank 0 holds the points and draws
+                    plt.close('all')
+                    return
+
+                plt.scatter(np.log10(vvir), np.log10(ejection_efficiency), s=2, alpha=0.5, rasterized=True)
+
+                # Median line and 1-sigma shading
+                bin_edges = np.arange(1.0, 3.0, 0.1)
+                bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+                digitized = np.digitize(np.log10(vvir), bin_edges)
+                medians = [median_or_nan(np.log10(ejection_efficiency[digitized == i])) for i in range(1, len(bin_edges))]
+                stds = [std_or_nan(np.log10(ejection_efficiency[digitized == i])) for i in range(1, len(bin_edges))]
+
+                ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
+                ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ')
+
+                ax.set_xlabel(r'$\log_{10} V_{\rm vir}\ (\mathrm{km/s})$')
+                ax.set_ylabel(r'$\mathrm{Ejection\ Efficiency}$')
+                # ax.set_xlim(1.0, 3.0)
+
+                outputFile = OutputDir + 'ejection_efficiency_vs_vvir' + OutputFormat
+                plt.savefig(outputFile, dpi=150)
+                print('Saved file to', outputFile, '\n')
+
+
+        #--------------------------------------------------------
+
+        # Plotting disk radii vs stellar mass
+
+        return add, draw
+
+    def _plot_25():
+        points, n_sel = Points(dilute), Sum()
+
+        def add():
+            # DiskRadius is the exponential scale length of the MMW98 disk; sizes are measured as
+            # effective radii, so r_e = 1.68 r_d (DISK_HALF_MASS_FRAC in src/model_mergers.c)
+            disk_radius = gals.DiskRadius * 1.0e3 * 1.68   # kpc/h, effective radius
+            rvir = gals.Rvir * 1.0e3                       # kpc/h
+            log_mstar = np.log10(gals.StellarMass)
+            w = np.where((rvir > 0.0) & (disk_radius > 0.0) & (log_mstar > 9.3) & (log_mstar < 11.3))[0]
+            n_sel.add(len(w))
+            points.add(gals.GalaxyIndex[w], w, rvir[w], disk_radius[w])
+
+        def draw():
+
+            plt.figure()
+            ax = plt.subplot(111)
+
+            rvir, disk_radius = points.total()
+            if n_sel.total() == 0:
+                print('  Skipping disk_radius_vs_stellar_mass: no galaxies with StellarMass > 0 and DiskRadius > 0.\n')
+                plt.close()
+            else:
+                if not IS_ROOT:    # rank 0 holds the points and draws
+                    plt.close('all')
+                    return
+
+                plt.scatter(rvir, disk_radius, s=2, alpha=0.5, rasterized=True)
+
+                # Median line and 1-sigma shading
+                bin_edges = np.logspace(np.log10(rvir.min()), np.log10(rvir.max()), 50)
+                bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+                digitized = np.digitize(rvir, bin_edges)
+                medians = [median_or_nan(disk_radius[digitized == i]) for i in range(1, len(bin_edges))]
+                stds = [std_or_nan(disk_radius[digitized == i]) for i in range(1, len(bin_edges))]
+
+                ax.fill_between(bin_centers, np.array(medians) - np.array(stds), np.array(medians) + np.array(stds), alpha=0.2, rasterized=True)
+                ax.plot(bin_centers, medians, color='k', lw=2, label='Median ± 1σ (matching Somerville+18 selection)')
+
+                # Somerville et al. (2018), GAMA at z=0.1: the stellar-to-halo size ratio
+                # SRHR = r_e / Rvir, tabulated in eight stellar mass bins from log(M*)=9.25 to 11.34.
+                # Taken as published -- the model has already been converted to r_e above.
+                # Both radii are kpc/h here, so the ratio carries no h and needs no correction.
+                try:
+                    srhr = np.loadtxt(os.path.join(DataDir, 'SizesAndAM', 'RSRHSomerville.dat'))
+                    re_over_rvir = srhr[:, 1]
+                    rvir_ref = np.array([rvir.min(), rvir.max()])
+                    ax.fill_between(rvir_ref, re_over_rvir.min() * rvir_ref, re_over_rvir.max() * rvir_ref,
+                                    color='firebrick', alpha=0.25, zorder=5,
+                                    label=r'Somerville+18 SRHR (9.3 < $\log M_\star$ < 11.3)')
+                    ax.plot(rvir_ref, np.median(re_over_rvir) * rvir_ref, '--', color='firebrick',
+                            lw=2, zorder=6)
+                except Exception as e:
+                    print(f"Warning: Could not load RSRHSomerville.dat: {e}")
+
+                ax.set_xlabel(r'$R_{\rm vir}\ (\mathrm{kpc}/h)$')
+                ax.set_ylabel(r'$R_{\rm e,disk}\ (\mathrm{kpc}/h)$')
+                # ax.set_xlim(8.0, 12.0)
+                ax.set_ylim(10**-2, 10**2)
+                ax.set_xscale('log')
+                ax.set_yscale('log')
+                ax.legend(loc='upper left', frameon=False, fontsize=11)
+
+                outputFile = OutputDir + 'disk_radius_vs_stellar_mass' + OutputFormat
+                plt.savefig(outputFile, dpi=150)
+                print('Saved file to', outputFile, '\n')
+
+        #--------------------------------------------------------
+
+            # Plotting half-mass radius vs stellar mass coloured by sSFR
+
+        return add, draw
+
+    def _plot_26():
+        points, n_sel = Points(dilute), Sum()
+
+        def add():
+            # Stellar half-mass radius: the mass-weighted mean of the disk and bulge half-mass radii, as
+            # Shark defines a composite size (Lagos et al. 2018); r_e = 1.68 r_d for the disk.
+            disk_radius = gals.DiskRadius * 1.0e3 * 1.68   # kpc/h, half-mass
+            bulge_radius = gals.BulgeRadius * 1.0e3        # kpc/h, half-mass
+            w = np.where((gals.StellarMass > mass_cut(1.0e8)) & ((disk_radius > 0.0) | (bulge_radius > 0.0)))[0]
+            n_sel.add(len(w))
+            mstar, mbulge = gals.StellarMass[w], gals.BulgeMass[w]
+            half_mass_radius = ((mstar - mbulge) * disk_radius[w] + mbulge * bulge_radius[w]) / mstar
+            # Galaxies with no star formation sit at the floor of the colour scale
+            log_ssfr = np.log10(np.maximum((gals.SfrDisk[w] + gals.SfrBulge[w]) / mstar, 1.0e-13))
+            points.add(gals.GalaxyIndex[w], w, mstar, half_mass_radius, log_ssfr)
+
+        def draw():
+            print('Plotting half-mass radius vs stellar mass coloured by sSFR')
+
+            plt.figure()
+            ax = plt.subplot(111)
+
+            # SAGE26 has no light, so this is the stellar half-mass radius. The galaxy size is the
+            # mass-weighted mean of the disk and bulge half-mass radii, as Shark defines a galaxy's
+            # composite size (Lagos et al. 2018; shark Galaxy::composite_size). DiskRadius is the
+            # exponential scale length, r_e = 1.68 r_d, as in the disk-size plot above.
+            mstar, half_mass_radius, log_ssfr = points.total()
+            if n_sel.total() == 0:
+                print('  Skipping half_mass_radius_vs_stellar_mass: no galaxies with M* > 1e8 and a size.\n')
+                plt.close()
+            else:
+                sc = ax.scatter(mstar, half_mass_radius, c=log_ssfr, cmap='jet_r',
+                                vmin=-13, vmax=-9, s=2, alpha=0.5, rasterized=True)
+                cbar = plt.colorbar(sc, ax=ax, pad=0.02)
+                cbar.set_label(r'$\log_{10}\,\mathrm{sSFR}\ (\mathrm{yr}^{-1})$')
+                cbar.solids.set_alpha(1.0)
+
+                ax.set_xlabel(r'$M_{\rm stars}\ (M_{\odot})$')
+                ax.set_ylabel(r'$R_{\rm 50}\ (\mathrm{kpc}/h)$')
+                ax.set_xscale('log')
+                ax.set_yscale('log')
+
+                outputFile = OutputDir + 'half_mass_radius_vs_stellar_mass' + OutputFormat
+                plt.savefig(outputFile, dpi=150)
+                print('Saved file to', outputFile, '\n')
+                plt.close()
+
+            #--------------------------------------------------------
+
+            # Plotting H2 fraction vs stellar mass
+
+        return add, draw
 
     def _plot_27():
-        gals.clear(globals())
-        print('Plotting H2 fraction vs stellar mass')
+        bin_edges = np.arange(mass_bins_from(8.0), 12.01, 0.2)
+        h2_stats = BinStats(bin_edges, value_range=(0.0, 1.0))
 
-        plt.figure()
-        ax = plt.subplot(111)
+        def add():
+            # f_H2 = H2 / (HI + H2), the fraction the observations give: ColdGas also holds helium and
+            # ionised gas.
+            H2Gas, HIGas = gals.H2gas, gals.H1gas
+            w = np.where((gals.StellarMass > mass_cut(1.0e8)) & (H2Gas + HIGas > 0.0))[0]
+            h2_stats.add(np.log10(gals.StellarMass[w]), H2Gas[w] / (H2Gas[w] + HIGas[w]))
 
-        # f_H2 = H2 / (HI + H2), the fraction the observations give: ColdGas also holds
-        # helium and ionised gas.
-        H2Gas = read_hdf(rank_files, Snapshot, 'H2gas') * 1.0e10 / Hubble_h  # Msun
-        HIGas = read_hdf(rank_files, Snapshot, 'H1gas') * 1.0e10 / Hubble_h  # Msun
-        gals.StellarMass = read_hdf(rank_files, Snapshot, 'StellarMass') * 1.0e10 / Hubble_h  # Msun
+        def draw():
+            print('Plotting H2 fraction vs stellar mass')
 
-        w = np.where((gals.StellarMass > mass_cut(1.0e8)) & (H2Gas + HIGas > 0.0))[0]
-        if gcount(w) == 0:
-            print('  Skipping H2_fraction_vs_stellar_mass: no galaxies with M* > 1e8 and neutral gas.\n')
-            plt.close()
-        else:
-            log_mass = np.log10(gals.StellarMass[w])
-            H2Fraction = H2Gas[w] / (H2Gas[w] + HIGas[w])
+            plt.figure()
+            ax = plt.subplot(111)
 
-            # Median and 16th-84th percentiles of all galaxies, in bins of at least 10
-            bin_edges = np.arange(mass_bins_from(8.0), 12.01, 0.2)
-            bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-            percentiles = np.full((3, len(bin_centers)), np.nan)
-            for i in range(len(bin_centers)):
-                in_bin = (log_mass >= bin_edges[i]) & (log_mass < bin_edges[i + 1])
-                if gcount(in_bin) >= 10:
-                    percentiles[:, i] = gpercentile(H2Fraction[in_bin], [16, 50, 84])
-            ax.fill_between(bin_centers, percentiles[0], percentiles[2], color='steelblue', alpha=0.3,
-                            lw=0, label=r'SAGE26 $1\sigma$ (16th-84th)')
-            ax.plot(bin_centers, percentiles[1], color='steelblue', lw=2.5, label='SAGE26 median')
+            # f_H2 = H2 / (HI + H2), the fraction the observations give: ColdGas also holds
+            # helium and ionised gas.
+            h2_stats.total()
+            if h2_stats.n.sum() == 0:
+                print('  Skipping H2_fraction_vs_stellar_mass: no galaxies with M* > 1e8 and neutral gas.\n')
+                plt.close()
+            else:
+                # Median and 16th-84th percentiles of all galaxies, in bins of at least 10
+                bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
+                percentiles = np.full((3, len(bin_centers)), np.nan)
+                enough = h2_stats.n >= 10
+                for k, q in enumerate((16, 50, 84)):
+                    percentiles[k, enough] = h2_stats.percentile(q)[enough]
+                ax.fill_between(bin_centers, percentiles[0], percentiles[2], color='steelblue', alpha=0.3,
+                                lw=0, label=r'SAGE26 $1\sigma$ (16th-84th)')
+                ax.plot(bin_centers, percentiles[1], color='steelblue', lw=2.5, label='SAGE26 median')
 
-            # The observations are median log(MH2/M*) and log(MHI/M*), so f_H2 = r / (1 + r)
-            # with r their ratio. Bars: the 1-sigma scatters of the two in quadrature, as if
-            # independent.
-            def plot_observed_fraction(mass, h2, h2_down, h2_up, hi, hi_down, hi_up, **kwargs):
-                fraction = lambda log_r: 1.0 / (1.0 + 10.0 ** -log_r)
-                log_r = h2 - hi
-                mid = fraction(log_r)
-                yerr = [mid - fraction(log_r - np.hypot(h2_down, hi_up)),
-                        fraction(log_r + np.hypot(h2_up, hi_down)) - mid]
-                _, _, bars = ax.errorbar(mass + imf_shift('chabrier'), mid, yerr=yerr, ms=7, elinewidth=1.2,
-                                         ls='none', zorder=5, **kwargs)
-                bars[0].set_alpha(0.4)
+                # The observations are median log(MH2/M*) and log(MHI/M*), so f_H2 = r / (1 + r)
+                # with r their ratio. Bars: the 1-sigma scatters of the two in quadrature, as if
+                # independent.
+                def plot_observed_fraction(mass, h2, h2_down, h2_up, hi, hi_down, hi_up, **kwargs):
+                    fraction = lambda log_r: 1.0 / (1.0 + 10.0 ** -log_r)
+                    log_r = h2 - hi
+                    mid = fraction(log_r)
+                    yerr = [mid - fraction(log_r - np.hypot(h2_down, hi_up)),
+                            fraction(log_r + np.hypot(h2_up, hi_down)) - mid]
+                    _, _, bars = ax.errorbar(mass + imf_shift('chabrier'), mid, yerr=yerr, ms=7, elinewidth=1.2,
+                                             ls='none', zorder=5, **kwargs)
+                    bars[0].set_alpha(0.4)
 
-            # xGASS (Catinella+18) and xCOLD GASS (Saintonge+17), non-detections at their upper
-            # limits. Columns 3 and 4 are offsets from the median. The last bin is left out:
-            # its medians are non-detections.
-            try:
-                h2 = np.loadtxt(os.path.join(DataDir, 'Gas', 'MolecularGasRatio_NonDetEQUpperLimits.dat'))[:-1]
-                hi = np.loadtxt(os.path.join(DataDir, 'Gas', 'HIGasRatio_NonDetEQUpperLimits.dat'))[:-1]
-                plot_observed_fraction(h2[:, 0], *h2[:, 1:].T, *hi[:, 1:].T, fmt='s', color='k',
-                                       label='xGASS + xCOLD GASS')
-            except Exception as e:
-                print(f"Warning: Could not load the xGASS gas ratios: {e}")
-
-            # Calette+18, by type. Columns 3 and 4 are the 1-sigma bounds. HI is interpolated
-            # to the masses of the H2 points.
-            for kind, name, colour, marker in (('LTGs', 'late types', 'royalblue', 'o'),
-                                               ('ETGs', 'early types', 'firebrick', 'D')):
+                # xGASS (Catinella+18) and xCOLD GASS (Saintonge+17), non-detections at their upper
+                # limits. Columns 3 and 4 are offsets from the median. The last bin is left out:
+                # its medians are non-detections.
                 try:
-                    h2 = np.loadtxt(os.path.join(DataDir, 'Gas', f'RH2-Mstars_Callette18-{kind}.dat'))
-                    hi = np.loadtxt(os.path.join(DataDir, 'Gas', f'RHI-Mstars_Callette18-{kind}.dat'))
-                    hi = np.array([np.interp(h2[:, 0], hi[:, 0], hi[:, k]) for k in (1, 2, 3)])
-                    plot_observed_fraction(h2[:, 0], h2[:, 1], h2[:, 1] - h2[:, 2], h2[:, 3] - h2[:, 1],
-                                           hi[0], hi[0] - hi[1], hi[2] - hi[0], fmt=marker, color=colour,
-                                           mfc='white', label=f'Calette+18 {name}')
+                    h2 = np.loadtxt(os.path.join(DataDir, 'Gas', 'MolecularGasRatio_NonDetEQUpperLimits.dat'))[:-1]
+                    hi = np.loadtxt(os.path.join(DataDir, 'Gas', 'HIGasRatio_NonDetEQUpperLimits.dat'))[:-1]
+                    plot_observed_fraction(h2[:, 0], *h2[:, 1:].T, *hi[:, 1:].T, fmt='s', color='k',
+                                           label='xGASS + xCOLD GASS')
                 except Exception as e:
-                    print(f"Warning: Could not load the Calette+18 {kind} gas ratios: {e}")
+                    print(f"Warning: Could not load the xGASS gas ratios: {e}")
 
-            ax.set_xlabel(r'$\log_{10} M_{\rm stars}\ (M_{\odot})$')
-            ax.set_ylabel(r'$f_{\rm H_2} = M_{\rm H_2} / (M_{\rm HI} + M_{\rm H_2})$')
-            ax.set_xlim(8.0, 12.0)
-            ax.set_ylim(0.0, 1.0)
-            ax.legend(loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False, fontsize=10)
+                # Calette+18, by type. Columns 3 and 4 are the 1-sigma bounds. HI is interpolated
+                # to the masses of the H2 points.
+                for kind, name, colour, marker in (('LTGs', 'late types', 'royalblue', 'o'),
+                                                   ('ETGs', 'early types', 'firebrick', 'D')):
+                    try:
+                        h2 = np.loadtxt(os.path.join(DataDir, 'Gas', f'RH2-Mstars_Callette18-{kind}.dat'))
+                        hi = np.loadtxt(os.path.join(DataDir, 'Gas', f'RHI-Mstars_Callette18-{kind}.dat'))
+                        hi = np.array([np.interp(h2[:, 0], hi[:, 0], hi[:, k]) for k in (1, 2, 3)])
+                        plot_observed_fraction(h2[:, 0], h2[:, 1], h2[:, 1] - h2[:, 2], h2[:, 3] - h2[:, 1],
+                                               hi[0], hi[0] - hi[1], hi[2] - hi[0], fmt=marker, color=colour,
+                                               mfc='white', label=f'Calette+18 {name}')
+                    except Exception as e:
+                        print(f"Warning: Could not load the Calette+18 {kind} gas ratios: {e}")
 
-            outputFile = OutputDir + 'H2_fraction_vs_stellar_mass' + OutputFormat
-            plt.savefig(outputFile, dpi=150)
-            print('Saved file to', outputFile, '\n')
-            plt.close()
+                ax.set_xlabel(r'$\log_{10} M_{\rm stars}\ (M_{\odot})$')
+                ax.set_ylabel(r'$f_{\rm H_2} = M_{\rm H_2} / (M_{\rm HI} + M_{\rm H_2})$')
+                ax.set_xlim(8.0, 12.0)
+                ax.set_ylim(0.0, 1.0)
+                ax.legend(loc='lower center', bbox_to_anchor=(0.5, 1.0), ncol=3, frameon=False, fontsize=10)
 
-        #--------------------------------------------------------
+                outputFile = OutputDir + 'H2_fraction_vs_stellar_mass' + OutputFormat
+                plt.savefig(outputFile, dpi=150)
+                print('Saved file to', outputFile, '\n')
+                plt.close()
 
-        # Galaxy light, if the run wrote it (MentariSEDOn)
+            #--------------------------------------------------------
 
+            # Galaxy light, if the run wrote it (MentariSEDOn)
+
+        return add, draw
 
     def _plot_28():
-        gals.clear(globals())
-
-        global SED_PROBE
+        global SED_PROBE, SED_FILES_ALL
         all_sed = bcast(find_sed_files(file_list, Snapshot) if IS_ROOT else None)    # rank 0 checks them all
-        SedFiles = [all_sed[file_list.index(f)] for f in rank_files] if all_sed else []
         if not all_sed:
-            print('No SED files for this run (MentariSEDOn): no SED figures\n')
-        else:
-            SED_PROBE = all_sed[0]    # for what the files hold
+            def draw():
+                print('No SED files for this run (MentariSEDOn): no SED figures\n')
+            return None, draw
+        SED_PROBE, SED_FILES_ALL = all_sed[0], all_sed    # for what the files hold
+        z0 = redshift is not None and redshift < SED_Z0
+        parts = [sed_luminosity_functions(Snapshot, z0, volume, Hubble_h),
+                 sed_infrared_luminosity_functions(Snapshot, z0, volume),
+                 sed_colours(Snapshot, z0, Hubble_h),
+                 sed_spectra(Snapshot)]
+
+        def add():
+            for part_add, _ in parts:
+                part_add(all_sed[FILE_INDEX])    # the SED file beside the model file being read
+
+        def draw():
             print('Plotting the galaxy light (SED files)')
-            z0 = redshift is not None and redshift < SED_Z0
             with plt.rc_context({'font.size': 11}):
-                sed_luminosity_functions(SedFiles, Snapshot, z0, volume, Hubble_h)
-                sed_infrared_luminosity_functions(SedFiles, Snapshot, z0, volume)
-                sed_colours(SedFiles, Snapshot, z0, Hubble_h)
-                sed_spectra(SedFiles, Snapshot)
+                for _, part_draw in parts:
+                    part_draw()
+
+        return add, draw
 
 
-    run_plots([_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19, _plot_20, _plot_21, _plot_22, _plot_23, _plot_24, _plot_25, _plot_26, _plot_27, _plot_28])
+    def start_file(path):
+        CHUNK[:] = [path]
+
+    run_plots(files=rank_files, start_file=start_file, clear=gals.clear, plots=[_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19, _plot_20, _plot_21, _plot_22, _plot_23, _plot_24, _plot_25, _plot_26, _plot_27, _plot_28])
 
     report_missing_fields()
