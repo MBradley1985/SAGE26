@@ -832,7 +832,7 @@ class BinStats:
         if self.q is not None:
             lo, hi = self.value_range
             k = np.clip(((y - lo) / (hi - lo) * self.fine).astype(np.int64), 0, self.fine - 1)
-            np.add.at(self.q, (b, k), 1)
+            self.q += np.bincount(b * self.fine + k, minlength=nb * self.fine).reshape(nb, self.fine)
 
     def total(self):
         """Add up over every task (every rank must call it once, before the results)."""
@@ -937,15 +937,18 @@ class Points:
 
     def total(self):
         """The points' values on rank 0, in file order (empty arrays on the other ranks)."""
-        if self.values is None:
-            self.values = []
-        parts = (self.hash, self.order, *self.values)
+        # (a rank that read no file has no values, nor knows how many: rank 0 tells it)
+        parts = None if self.values is None else (self.hash, self.order, *self.values)
         if NRANKS > 1:
-            gathered = COMM.gather(parts, root=0)
-            if IS_ROOT:
-                parts = tuple(np.concatenate([g[i] for g in gathered]) for i in range(len(parts)))
-            else:
-                return [v[:0] for v in self.values]
+            gathered = [g for g in COMM.gather(parts, root=0) or [] if g is not None]
+            n_values = bcast(len(gathered[0]) - 2 if gathered else 0)
+            if not IS_ROOT:
+                return [np.array([]) for _ in range(n_values)]
+            if not gathered:
+                return []
+            parts = tuple(np.concatenate([g[i] for g in gathered]) for i in range(len(gathered[0])))
+        elif parts is None:
+            return []
         self.hash, self.order, self.values = parts[0], parts[1], list(parts[2:])
         self._keep(self.n)
         k = np.argsort(self.order, kind='stable')
