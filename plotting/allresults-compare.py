@@ -11,9 +11,16 @@ Usage:
     python plotting/allresults-compare.py              # local + history plots
     python plotting/allresults-compare.py --local      # z=0 (single-snapshot) plots only
     python plotting/allresults-compare.py --history    # redshift-evolution plots only
+    python plotting/allresults-compare.py --model output/uchuu Uchuu -o output/uchuu/plots
+                                                       # models from the command line
 
-Reads:  <dir>/model_*.hdf5 for each entry in MODELS
+Reads:  <dir>/model_*.hdf5 for each entry in MODELS (or each --model)
 Writes: OUTPUT_DIR/*.png (one file per diagnostic figure)
+
+Memory: a field is read when a plot first asks for it and dropped once that plot is done,
+so the peak is the few fields of the largest plot (at most ~4 per snapshot), not every
+field of the output. Large boxes (Uchuu, Shin-Uchuu) run whole on one node this way;
+see run_allresults.slurm.
 """
 
 import argparse
@@ -72,6 +79,7 @@ LAST_SNAP = None
 
 whichimf = 1        # 0=Salpeter; 1=Chabrier
 dilute = 7500       # Number of galaxies per model to plot in scatter plots
+max_points = 100000 # Most points per model on a scatter plot that otherwise draws every galaxy
 
 OutputFormat = '.png'
 plt.rcParams["figure.figsize"] = (8.34,6.25)
@@ -401,6 +409,7 @@ class Model:
                 self.sed_fields = set(f[f'Snap_{self.local_snap}'].keys())
 
         self._cache = {}
+        self._cache_snap = None
         self._masks = {}
         self._thin_rank = {}
 
@@ -413,17 +422,15 @@ class Model:
         return self.redshifts[snap]
 
     def _read_raw(self, snap, field):
-        group = f'Snap_{snap}'
-        data_list = []
-        for filepath in self.files:
-            with h5.File(filepath, 'r') as f:
-                if group in f and field in f[group]:
-                    data = np.array(f[group][field])
-                    if data.size > 0:
-                        data_list.append(data)
-        if not data_list:
-            return np.array([])
-        return np.concatenate(data_list)
+        return _read_field(self.files, f'Snap_{snap}', field)[0]
+
+    def _cache_for(self, snap):
+        """The field cache, holding one snapshot at a time: a plot that steps through the
+        snapshots then holds one snapshot's fields rather than every snapshot's."""
+        if snap != self._cache_snap:
+            self._cache.clear()
+            self._cache_snap = snap
+        return self._cache
 
     def mask(self, snap):
         """Boolean mask of the galaxies at snap that pass the particle-length and Mvir cuts."""
@@ -443,31 +450,28 @@ class Model:
         if field not in self.fields:
             raise MissingField(self, field)
         key = (snap, field)
-        if key not in self._cache:
+        cache = self._cache_for(snap)
+        if key not in cache:
             data = self._read_raw(snap, field)
             if data.size == 0:
-                self._cache[key] = data
+                cache[key] = data
             else:
                 data = data[self.mask(snap)]
                 if field in MASS_FIELDS:
                     data = data * self.UnitMass_Msun / self.Hubble_h
-                self._cache[key] = data
-        return self._cache[key]
+                cache[key] = data
+        return cache[key]
 
     def get_sed(self, snap, field):
         """As get, from the SED files (one value per galaxy), in their stored units."""
         if field not in self.sed_fields:
             raise MissingField(self, field)
         key = (snap, 'SED', field)
-        if key not in self._cache:
-            data = []
-            for filepath in self.sed_files:
-                with h5.File(filepath, 'r') as f:
-                    if f'Snap_{snap}' in f:
-                        data.append(f[f'Snap_{snap}'][field][:].astype(float))
-            data = np.concatenate(data) if data else np.array([])
-            self._cache[key] = data[self.mask(snap)] if data.size else data
-        return self._cache[key]
+        cache = self._cache_for(snap)
+        if key not in cache:
+            data = _read_field(self.sed_files, f'Snap_{snap}', field)[0].astype(float)    # as plotted before
+            cache[key] = data[self.mask(snap)] if data.size else data
+        return cache[key]
 
     def get_spectra(self, snap, w):
         """Wavelengths, and the spectra with and without dust of the galaxies w (indices as in get)."""
@@ -562,6 +566,48 @@ def save_figure(name, fig=None, **kwargs):
     (fig or plt.gcf()).savefig(outputFile, **kwargs)
     print('Saved file to', outputFile, '\n')
     plt.close('all')
+
+
+def _read_field(filepaths, group, field, fill_missing=False):
+    """
+    Read one field of one snapshot group from every file into a single array.
+
+    The array is allocated once at its full length and filled file by file, so the peak
+    memory is the result itself, not the per-file pieces plus their concatenation (which
+    doubled it). Floats are kept in single precision, as SAGE writes them. With
+    fill_missing, files whose output lacks the field (OutputFields) give NaN rows; the
+    second value returned says whether that happened.
+    """
+    sizes, dtype, shape, missing = [], None, (), False
+    for filepath in filepaths:
+        with h5.File(filepath, 'r') as f:
+            n = 0
+            if group in f:
+                g = f[group]
+                if field in g:
+                    n = g[field].shape[0]
+                    if n > 0 and dtype is None:
+                        dtype, shape = g[field].dtype, g[field].shape[1:]
+                elif fill_missing and 'GalaxyIndex' in g:
+                    n = len(g['GalaxyIndex'])
+                    missing = missing or n > 0
+                    n = -n    # NaN rows
+            sizes.append(n)
+    total = sum(abs(n) for n in sizes)
+    if total == 0:
+        return np.array([]), missing
+    if dtype is None or dtype.kind == 'f' or missing:
+        dtype = np.float32
+    out = np.empty((total,) + shape, dtype=dtype)
+    i = 0
+    for filepath, n in zip(filepaths, sizes):
+        if n > 0:
+            with h5.File(filepath, 'r') as f:
+                out[i:i + n] = f[group][field][...]
+        elif n < 0:
+            out[i:i - n] = np.nan
+        i += abs(n)
+    return out, missing
 
 
 def read_obs_data(obs_dir, filename):
@@ -1400,7 +1446,8 @@ def local_bulge_to_total(models):
         ax.plot(bin_centres[good], instab_ave[good], '-.', color='royalblue', lw=1.5,
             label='Mean instability-driven')
 
-        ax.scatter(mass, BtoT, color='k', s=0.5, zorder=10, alpha=0.45)  # points on top of lines
+        pts = np.searchsorted(w, np.sort(m.thin(snap, w, max_points)))   # medians above use every galaxy
+        ax.scatter(mass[pts], BtoT[pts], color='k', s=0.5, zorder=10, alpha=0.45)  # points on top of lines
 
         # Moffett et al. (2016) GAMA bulge mass fractions
         if moffett is not None:
@@ -1478,35 +1525,46 @@ def local_baryon_fraction(models):
         Mvir = m.get(snap, 'Mvir')
         Type = m.get(snap, 'Type')
         CentralGalaxyIndex = m.get(snap, 'CentralGalaxyIndex')
-        masses = {name: m.get(snap, name) for name, _, _, _ in components[1:]}
-        masses['Baryons'] = sum(masses[name] for name, _, _, _ in components[1:])
+        names = [name for name, _, _, _ in components[1:]] + ['Baryons']
 
         with np.errstate(divide='ignore'):
             HaloMass = np.log10(Mvir)
         bin_indices = np.digitize(HaloMass, HaloBins) - 1
+        del HaloMass
 
-        # Sum every reservoir over all galaxies sharing a CentralGalaxyIndex
-        keys, inverse = np.unique(CentralGalaxyIndex, return_inverse=True)
-        halo_sums = {name: np.bincount(inverse, weights=arr, minlength=len(keys))
-                     for name, arr in masses.items()}
-
+        # The centrals in each well-populated halo mass bin
         MeanCentralHaloMass = []
-        means = {name: [] for name in masses}
-        errs = {name: [] for name in masses}
+        bin_centrals = []
         for i in range(Nbins - 1):
             w1 = np.where((Type == 0) & (bin_indices == i))[0]
             if len(w1) > 10:
                 MeanCentralHaloMass.append(np.mean(np.log10(Mvir[w1])))
-                sqrt_n = np.sqrt(len(w1))
-                for name in masses:
-                    frac = halo_sums[name][inverse[w1]] / Mvir[w1]
-                    means[name].append(np.mean(frac))
-                    errs[name].append(np.std(frac) / sqrt_n)
-
+                bin_centrals.append(w1)
         MeanCentralHaloMass = np.array(MeanCentralHaloMass)
-        for name in masses:
+        del bin_indices
+
+        # Sum every reservoir over all galaxies sharing a CentralGalaxyIndex, one reservoir
+        # at a time, keeping only the mean and error of its fraction in each bin
+        keys, inverse = np.unique(CentralGalaxyIndex, return_inverse=True)
+        means, errs = {}, {}
+        Baryons = None
+        for name in names:
+            if name == 'Baryons':
+                arr = Baryons
+            else:
+                arr = m.get(snap, name)
+                Baryons = arr.copy() if Baryons is None else np.add(Baryons, arr, out=Baryons)
+            halo_sum = np.bincount(inverse, weights=arr, minlength=len(keys))
+            means[name], errs[name] = [], []
+            for w1 in bin_centrals:
+                frac = halo_sum[inverse[w1]] / Mvir[w1]
+                means[name].append(np.mean(frac))
+                errs[name].append(np.std(frac) / np.sqrt(len(w1)))
             means[name] = np.array(means[name])
             errs[name] = np.array(errs[name])
+            del halo_sum, arr
+            m._cache.pop((snap, name), None)
+        del Baryons, keys, inverse, bin_centrals
 
         print('  {}: total baryon fraction per halo mass bin (cosmic f_b = {:.3f}):'.format(m.label, baryon_frac))
         over_bins = 0
@@ -1976,6 +2034,8 @@ def local_cooling_rate_vs_mvir(models):
         Tvir = 35.9 * m.get(snap, 'Vvir')**2  # in Kelvin
 
         w = np.where((GalType == 0) & (Mvir > 0.0) & (tcool > 0.0) & (Rvir > 0.0))[0]
+        if len(w) > max_points:
+            w = np.sort(m.thin(snap, w, max_points))
         log_Mvir = np.log10(Mvir[w])
         tcool = tcool[w]
         Regime = Regime[w]
@@ -2030,8 +2090,11 @@ def local_cgm_fraction_vs_mvir(models):
             if np.any(finite):
                 print(f'    CGM fraction: {CGM_fraction[finite].min():.4f} to {CGM_fraction[finite].max():.4f}')
 
-            ax.scatter(np.log10(Mvir), CGM_fraction, s=2, alpha=0.5, color=m.color, label=m.label,
-                       rasterized=True)
+            pts = np.arange(len(CGM_fraction))
+            if len(pts) > max_points:
+                pts = np.sort(m.thin(snap, pts, max_points))
+            ax.scatter(np.log10(Mvir[pts]), CGM_fraction[pts], s=2, alpha=0.5, color=m.color,
+                       label=m.label, rasterized=True)
 
     ax.set_xlabel(r'$\log_{10} M_{\rm vir}\ (M_{\odot})$')
     ax.set_ylabel(r'$\log_{10}\ M_{\rm CGM} / (f_{\rm b} M_{\rm vir})$')
@@ -4001,7 +4064,20 @@ def parse_arguments():
     parser.add_argument('--history', action='store_true', help='Only the redshift-evolution plots')
     parser.add_argument('--only', nargs='+', default=None, metavar='NAME',
                         help='Only the plot functions whose names contain one of these strings')
-    return parser.parse_args()
+    parser.add_argument('--model', nargs='+', action='append', default=None,
+                        metavar=('DIR', 'LABEL'),
+                        help='A model to plot: its output directory (or a quoted model_*.hdf5 '
+                             'glob) and an optional label. Repeat for several models; given, '
+                             'they replace MODELS.')
+    parser.add_argument('-o', '--output-dir', type=str, default=None,
+                        help='Where the figures go (default: OUTPUT_DIR)')
+    parser.add_argument('-s', '--snapshot', type=int, default=None,
+                        help='Snapshot for the local plots (default: LOCAL_SNAP, else the latest)')
+    args = parser.parse_args()
+    for spec in args.model or []:
+        if len(spec) > 2:
+            parser.error(f'--model takes a directory and an optional label, not {spec}')
+    return args
 
 
 if __name__ == '__main__':
@@ -4009,7 +4085,16 @@ if __name__ == '__main__':
     print('Running allresults (compare)\n')
     args = parse_arguments()
 
-    OutputDir = OUTPUT_DIR if os.path.isabs(OUTPUT_DIR) else os.path.join(TOP_DIR, OUTPUT_DIR)
+    if args.model:
+        MODELS = [{'dir': os.path.abspath(spec[0]),
+                   'label': spec[1] if len(spec) > 1 else os.path.basename(os.path.normpath(spec[0]))}
+                  for spec in args.model]
+    if args.snapshot is not None:
+        LOCAL_SNAP = args.snapshot
+    if args.output_dir:
+        OutputDir = os.path.abspath(args.output_dir)
+    else:
+        OutputDir = OUTPUT_DIR if os.path.isabs(OUTPUT_DIR) else os.path.join(TOP_DIR, OUTPUT_DIR)
     if not OutputDir.endswith(os.sep):
         OutputDir += os.sep
     os.makedirs(OutputDir, exist_ok=True)
@@ -4031,3 +4116,7 @@ if __name__ == '__main__':
 
     for plot in plots:
         run_plot(plot, models)
+        # Drop the fields this plot read: the next plot reads what it needs, so the peak
+        # memory is one plot's fields rather than every field of the output.
+        for m in models:
+            m._cache.clear()

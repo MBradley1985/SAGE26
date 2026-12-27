@@ -175,24 +175,88 @@ def read_simulation_params(filepath):
 MISSING_FIELDS = set()
 
 
-def read_hdf(filepaths, snap_num, param):
-    """Read and concatenate a parameter from multiple HDF5 files for a given snapshot"""
-    data_list = []
+def _read_field(filepaths, group, field, fill_missing=False):
+    """
+    Read one field of one snapshot group from every file into a single array.
+
+    The array is allocated once at its full length and filled file by file, so the peak
+    memory is the result itself, not the per-file pieces plus their concatenation (which
+    doubled it). Floats are kept in single precision, as SAGE writes them. With
+    fill_missing, files whose output lacks the field (OutputFields) give NaN rows; the
+    second value returned says whether that happened.
+    """
+    sizes, dtype, shape, missing = [], None, (), False
     for filepath in filepaths:
         with h5.File(filepath, 'r') as f:
-            if snap_num in f and param in f[snap_num]:
-                data = np.array(f[snap_num][param])
-                # Only append if the array has data
-                if data.size > 0:
-                    data_list.append(data)
-            elif snap_num in f and 'GalaxyIndex' in f[snap_num] and len(f[snap_num]['GalaxyIndex']) > 0:
-                MISSING_FIELDS.add(param)
-                data_list.append(np.full(len(f[snap_num]['GalaxyIndex']), np.nan))
+            n = 0
+            if group in f:
+                g = f[group]
+                if field in g:
+                    n = g[field].shape[0]
+                    if n > 0 and dtype is None:
+                        dtype, shape = g[field].dtype, g[field].shape[1:]
+                elif fill_missing and 'GalaxyIndex' in g:
+                    n = len(g['GalaxyIndex'])
+                    missing = missing or n > 0
+                    n = -n    # NaN rows
+            sizes.append(n)
+    total = sum(abs(n) for n in sizes)
+    if total == 0:
+        return np.array([]), missing
+    if dtype is None or dtype.kind == 'f' or missing:
+        dtype = np.float32
+    out = np.empty((total,) + shape, dtype=dtype)
+    i = 0
+    for filepath, n in zip(filepaths, sizes):
+        if n > 0:
+            with h5.File(filepath, 'r') as f:
+                out[i:i + n] = f[group][field][...]
+        elif n < 0:
+            out[i:i - n] = np.nan
+        i += abs(n)
+    return out, missing
 
-    if not data_list:
-        return np.array([])
 
-    return np.concatenate(data_list)
+def read_hdf(filepaths, snap_num, param):
+    """Read a parameter from all the HDF5 files for a given snapshot (see _read_field)"""
+    data, missing = _read_field(filepaths, snap_num, param, fill_missing=True)
+    if missing:
+        MISSING_FIELDS.add(param)
+    return data
+
+
+class SnapshotFields:
+    """
+    One galaxy field at every snapshot, indexed like a list (field[snap]), but each snapshot
+    is read only when first used. clear_fields() drops everything read so far, so a plot
+    holds only the fields it uses.
+    """
+    instances = []
+
+    def __init__(self, read, first, last, empty=None):
+        self.read, self.first, self.last = read, first, last
+        self.empty = np.array([]) if empty is None else empty
+        self.cache = {}
+        SnapshotFields.instances.append(self)
+
+    def __len__(self):
+        return self.last + 1
+
+    def __getitem__(self, snap):
+        if snap < 0:
+            snap += len(self)
+        if not 0 <= snap < len(self):
+            raise IndexError(f'snapshot {snap} out of range')
+        if not self.first <= snap <= self.last:
+            return self.empty
+        if snap not in self.cache:
+            self.cache[snap] = self.read(f'Snap_{snap}')
+        return self.cache[snap]
+
+
+def clear_fields():
+    for field in SnapshotFields.instances:
+        field.cache.clear()
 
 
 def report_missing_fields():
@@ -356,66 +420,44 @@ if __name__ == '__main__':
     # Read galaxy properties across ALL files
     print(f'Reading galaxy properties from {len(file_list)} files...\n')
 
-    # Initialize arrays indexed by snapshot number
-    StellarMassFull = [np.array([])] * (LastSnap + 1)
-    SfrDiskFull = [np.array([])] * (LastSnap + 1)
-    SfrBulgeFull = [np.array([])] * (LastSnap + 1)
-    BlackHoleMassFull = [np.array([])] * (LastSnap + 1)
-    BulgeMassFull = [np.array([])] * (LastSnap + 1)
-    HaloMassFull = [np.array([])] * (LastSnap + 1)
-    cgmFull = [np.array([])] * (LastSnap + 1)
-    hotgasFull = [np.array([])] * (LastSnap + 1)
-    fullcgmFull = [np.array([])] * (LastSnap + 1)
-    TypeFull = [np.array([])] * (LastSnap + 1)
-    OutflowRateFull = [np.array([])] * (LastSnap + 1)
-    coldgasFull = [np.array([])] * (LastSnap + 1)
-    dT = [0] * (LastSnap + 1)
-    RegimeFull = [np.array([])] * (LastSnap + 1)
-    DiskRadiusFull = [np.array([])] * (LastSnap + 1)
-    BulgeRadiusFull = [np.array([])] * (LastSnap + 1)
-    RvirFull = [np.array([])] * (LastSnap + 1)
-    FFBRegimeFull = [np.array([])] * (LastSnap + 1)
-    ConcentrationFull = [np.array([])] * (LastSnap + 1)
-    MetallicityFull = [np.array([])] * (LastSnap + 1)
-    H2GasFull = [np.array([])] * (LastSnap + 1)
-    RcoolToRvirFull = [np.array([])] * (LastSnap + 1)
+    # Each field is indexed by snapshot number (field[snap]) but read only when a plot first
+    # uses that snapshot, and dropped after the plot (clear_fields), so the memory held is
+    # one plot's fields rather than every field at every snapshot. Snapshots outside
+    # FirstSnap..LastSnap, or absent from the files, give empty arrays, and every figure
+    # below simply skips them.
+    def snapshot_field(read, empty=None):
+        return SnapshotFields(read, FirstSnap, LastSnap, empty)
 
-    # Snapshots absent from the files (runs that write only some snapshots) keep
-    # empty arrays, so every figure below simply skips them.
-    for snap in range(FirstSnap, LastSnap + 1):
-        Snapshot = f'Snap_{snap}'
-
-        StellarMassFull[snap] = read_hdf(file_list, Snapshot, 'StellarMass') * 1.0e10 / Hubble_h
-        SfrDiskFull[snap] = read_hdf(file_list, Snapshot, 'SfrDisk')
-        SfrBulgeFull[snap] = read_hdf(file_list, Snapshot, 'SfrBulge')
-        BlackHoleMassFull[snap] = read_hdf(file_list, Snapshot, 'BlackHoleMass') * 1.0e10 / Hubble_h
-        BulgeMassFull[snap] = read_hdf(file_list, Snapshot, 'BulgeMass') * 1.0e10 / Hubble_h
-        HaloMassFull[snap] = read_hdf(file_list, Snapshot, 'Mvir') * 1.0e10 / Hubble_h
-        cgmFull[snap] = read_hdf(file_list, Snapshot, 'CGMgas') * 1.0e10 / Hubble_h
-        hotgasFull[snap] = read_hdf(file_list, Snapshot, 'HotGas') * 1.0e10 / Hubble_h
-        H2GasFull[snap] = read_hdf(file_list, Snapshot, 'H2gas') * 1.0e10 / Hubble_h
-
-        # Calculate full CGM
-        cgm_temp = read_hdf(file_list, Snapshot, 'CGMgas')
-        hot_temp = read_hdf(file_list, Snapshot, 'HotGas')
+    def _fullcgm(S):
+        cgm_temp = read_hdf(file_list, S, 'CGMgas')
+        hot_temp = read_hdf(file_list, S, 'HotGas')
         if len(cgm_temp) > 0 and len(hot_temp) > 0:
-            fullcgmFull[snap] = (cgm_temp + hot_temp) * 1.0e10 / Hubble_h
-        else:
-            fullcgmFull[snap] = np.array([])
-            
-        TypeFull[snap] = read_hdf(file_list, Snapshot, 'Type')
-        OutflowRateFull[snap] = read_hdf(file_list, Snapshot, 'OutflowRate')
-        coldgasFull[snap] = read_hdf(file_list, Snapshot, 'ColdGas') * 1.0e10 / Hubble_h
-        dT[snap] = read_hdf(file_list, Snapshot, 'dT')
-        RegimeFull[snap] = read_hdf(file_list, Snapshot, 'Regime')
-        FFBRegimeFull[snap] = read_hdf(file_list, Snapshot, 'FFBRegime')
-        DiskRadiusFull[snap] = read_hdf(file_list, Snapshot, 'DiskRadius') / Hubble_h
-        BulgeRadiusFull[snap] = read_hdf(file_list, Snapshot, 'BulgeRadius') / Hubble_h
-        RvirFull[snap] = read_hdf(file_list, Snapshot, 'Rvir') / Hubble_h
-        ConcentrationFull[snap] = read_hdf(file_list, Snapshot, 'Concentration')
-        # Stellar metallicity Z = M_Z,* / M_* (both in the same code units, so h cancels)
-        MetallicityFull[snap] = read_hdf(file_list, Snapshot, 'MetalsStellarMass') / np.maximum(read_hdf(file_list, Snapshot, 'StellarMass'), 1e-30)
-        RcoolToRvirFull[snap] = read_hdf(file_list, Snapshot, 'RcoolToRvir')
+            return (cgm_temp + hot_temp) * 1.0e10 / Hubble_h
+        return np.array([])
+
+    StellarMassFull = snapshot_field(lambda S: read_hdf(file_list, S, 'StellarMass') * 1.0e10 / Hubble_h)
+    SfrDiskFull = snapshot_field(lambda S: read_hdf(file_list, S, 'SfrDisk'))
+    SfrBulgeFull = snapshot_field(lambda S: read_hdf(file_list, S, 'SfrBulge'))
+    BlackHoleMassFull = snapshot_field(lambda S: read_hdf(file_list, S, 'BlackHoleMass') * 1.0e10 / Hubble_h)
+    BulgeMassFull = snapshot_field(lambda S: read_hdf(file_list, S, 'BulgeMass') * 1.0e10 / Hubble_h)
+    HaloMassFull = snapshot_field(lambda S: read_hdf(file_list, S, 'Mvir') * 1.0e10 / Hubble_h)
+    cgmFull = snapshot_field(lambda S: read_hdf(file_list, S, 'CGMgas') * 1.0e10 / Hubble_h)
+    hotgasFull = snapshot_field(lambda S: read_hdf(file_list, S, 'HotGas') * 1.0e10 / Hubble_h)
+    H2GasFull = snapshot_field(lambda S: read_hdf(file_list, S, 'H2gas') * 1.0e10 / Hubble_h)
+    fullcgmFull = snapshot_field(_fullcgm)
+    TypeFull = snapshot_field(lambda S: read_hdf(file_list, S, 'Type'))
+    OutflowRateFull = snapshot_field(lambda S: read_hdf(file_list, S, 'OutflowRate'))
+    coldgasFull = snapshot_field(lambda S: read_hdf(file_list, S, 'ColdGas') * 1.0e10 / Hubble_h)
+    dT = snapshot_field(lambda S: read_hdf(file_list, S, 'dT'), empty=0)
+    RegimeFull = snapshot_field(lambda S: read_hdf(file_list, S, 'Regime'))
+    FFBRegimeFull = snapshot_field(lambda S: read_hdf(file_list, S, 'FFBRegime'))
+    DiskRadiusFull = snapshot_field(lambda S: read_hdf(file_list, S, 'DiskRadius') / Hubble_h)
+    BulgeRadiusFull = snapshot_field(lambda S: read_hdf(file_list, S, 'BulgeRadius') / Hubble_h)
+    RvirFull = snapshot_field(lambda S: read_hdf(file_list, S, 'Rvir') / Hubble_h)
+    ConcentrationFull = snapshot_field(lambda S: read_hdf(file_list, S, 'Concentration'))
+    # Stellar metallicity Z = M_Z,* / M_* (both in the same code units, so h cancels)
+    MetallicityFull = snapshot_field(lambda S: read_hdf(file_list, S, 'MetalsStellarMass') / np.maximum(read_hdf(file_list, S, 'StellarMass'), 1e-30))
+    RcoolToRvirFull = snapshot_field(lambda S: read_hdf(file_list, S, 'RcoolToRvir'))
 
 # --------------------------------------------------------
 
@@ -436,6 +478,7 @@ if __name__ == '__main__':
     # strict rcool > Rvir fraction and the rcool >= Rvir (>= 1.0) fraction.
     # RcoolToRvir < 0 is the sentinel for "undefined" and is excluded.
     # ====================================================================
+    clear_fields()
     print('Measuring rcool > Rvir fraction for Mvir > Mshock haloes\n')
 
     Mshock_Msun = 6.0e11  # MSHOCK_DB06_MSUN, physical Msun (must match the C source)
@@ -485,7 +528,7 @@ if __name__ == '__main__':
     colors_m = plt.cm.viridis(np.linspace(0.15, 0.85, len(measure_targets)))
     for k, target_z in enumerate(measure_targets):
         snap = int(np.argmin(np.abs(np.array(redshifts) - target_z)))
-        if np.size(HaloMassFull[snap]) == 0:
+        if not (FirstSnap <= snap <= LastSnap) or np.size(HaloMassFull[snap]) == 0:
             continue
         Mvir = HaloMassFull[snap]
         rcool_ratio = RcoolToRvirFull[snap]
@@ -510,6 +553,7 @@ if __name__ == '__main__':
 
 # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting the stellar mass function')
 
     plt.figure()  # New figure
@@ -603,6 +647,7 @@ if __name__ == '__main__':
 
 # -------------------------------------------------------
 
+    clear_fields()
     print('Plotting SFR density evolution for all galaxies')
 
     plt.figure()  # New figure
@@ -679,6 +724,7 @@ if __name__ == '__main__':
 
 # -------------------------------------------------------
 
+    clear_fields()
     print('Plotting stellar mass density evolution')
 
     plt.figure()  # New figure
@@ -768,6 +814,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
    
+    clear_fields()
     print('Plotting SFR evolution with redshift bins')
 
     plt.figure(figsize=(10, 8))
@@ -859,6 +906,7 @@ if __name__ == '__main__':
     plt.close()
 
     # --------------------------------------------------------
+    clear_fields()
     print('Plotting stellar mass-halo mass relation evolution')
 
     plt.figure()
@@ -977,6 +1025,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting stellar mass function evolution with redshift bins')
 
     plt.figure(figsize=(10, 8))
@@ -1093,6 +1142,7 @@ if __name__ == '__main__':
     
    # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting star formation rate function evolution with redshift bins')
 
     plt.figure(figsize=(10, 8))
@@ -1163,6 +1213,7 @@ if __name__ == '__main__':
    # --------------------------------------------------------
 
     # Black Hole Mass Function at specific redshifts
+    clear_fields()
     print('Plotting black hole mass function at specific redshifts')
 
     plt.figure(figsize=(10, 8))
@@ -1265,6 +1316,7 @@ if __name__ == '__main__':
    # --------------------------------------------------------
 
     # Quenched fraction as a function of StellarMass across the same redshift bins (centrals/satellites separated)
+    clear_fields()
     print('Plotting quenched fraction as a function of StellarMass evolution with redshift bins (centrals/satellites)')
 
     plt.figure()
@@ -1377,6 +1429,7 @@ if __name__ == '__main__':
 
 # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting halo mass function evolution')
 
     plt.figure(figsize=(10, 8))
@@ -1483,6 +1536,7 @@ if __name__ == '__main__':
 
 # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting median concentration vs redshift by mass bin')
 
     plt.figure(figsize=(10, 7))
@@ -1550,6 +1604,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting metallicity vs stellar mass at different redshifts')
 
     plt.figure(figsize=(10, 7))
@@ -1624,6 +1679,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting H2 fraction vs stellar mass at different redshifts')
 
     plt.figure(figsize=(10, 7))
@@ -1746,6 +1802,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting star formation efficiency across cosmic time')
 
     plt.figure(figsize=(10, 7))
@@ -1820,6 +1877,7 @@ if __name__ == '__main__':
 
 # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting histogram of Centrals with satellites overlaid as a function of redshift')
 
     plt.figure(figsize=(10, 7))
@@ -1874,6 +1932,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting central/satellite fraction as a function of redshift')
 
     plt.figure(figsize=(10, 7))
@@ -1924,6 +1983,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting central/satellite fraction of most massive quiescent galaxies vs redshift')
 
     plt.figure(figsize=(10, 7))
@@ -2000,6 +2060,7 @@ if __name__ == '__main__':
 
     # --------------------------------------------------------
 
+    clear_fields()
     print('Plotting histogram of quiecent centrals with satellites overlaid as a function of redshift')
 
     plt.figure(figsize=(10, 7))

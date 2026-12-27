@@ -24,6 +24,8 @@ h = 0.73), measured in December 2026.
   disc instability, typically after the halo spin dropped and the disc shrank.
 - The shortfall is therefore one of **early black hole growth**. Changing the
   gas supply alone did not fix it.
+- SHARK v2.0's black holes nearly remove the shortfall, but weaken quenching at
+  `z = 0`. See the last section of this page.
 
 ## How black holes grow
 
@@ -217,14 +219,122 @@ NumOutputs        18
   supply. `RadioModeBHaccretionMass` is capped at the cooling, so it is zero
   once cooling stops.
 
+## SHARK v2.0 black holes in SAGE26
+
+SHARK v2.0's black hole model (Lagos et al. 2024) was tried in SAGE26 in December
+2026: seeds, spin, starburst and hot-halo accretion, jets and winds. It followed
+SHARK's public code, fed the black hole from the whole disc as SHARK does, and was not
+recalibrated. **The code was not kept**; this section records what was learned.
+
+- **Mode 2** is SHARK's black holes with the paper's hot-halo accretion rate.
+- **Mode 3** also turns the disc's cold gas into stars in each feeding event.
+- **Mode 2 + SAGE26 wind** puts SAGE26's own quasar wind in place of SHARK's.
+
+| | `main` | Mode 2 | Mode 3 | Mode 2 + SAGE26 wind |
+|---|---|---|---|---|
+| Quiescent `M* > 10^10.5` against COSMOS2020, `z = 2.75` (dex) | -0.48 | -0.11 | +0.04 | -0.02 |
+| Same, `z = 3.25` (dex) | -0.72 | -0.16 | -0.07 | -0.08 |
+| Star-forming `M* > 10^10.5` against COSMOS2020, `z = 2.75` (dex) | +0.16 | -0.18 | -0.23 | -0.29 |
+| Quiescent fraction at `10^10.75`, `z = 0` (SDSS: 0.78) | 0.65 | 0.51 | 0.55 | 0.64 |
+| Quiescent fraction at `10^11.25`, `z = 0` (SDSS: 0.96) | 0.88 | 0.76 | 0.79 | 0.81 |
+| Star formation rate density against Madau & Dickinson (2014), `z = 0` (dex) | +0.03 | +0.15 | +0.20 | -0.06 |
+| Stellar mass function at `10^10.9`, against GAMA, `z = 0` (dex) | -0.22 | -0.33 | -0.29 | -0.52 |
+| AGN at `10^46.2 erg/s` against Hopkins et al. (2007), `z = 0.1` (dex) | -0.02 | +1.11 | +0.98 | +0.94 |
+
+![Mass functions, quiescent fractions, black holes and gas for each variant](../figures/shark_black_holes_grid.png)
+
+![AGN and K-band luminosity functions for each variant](../figures/shark_black_holes_luminosity_functions.png)
+
+**What gets better.** The `z ~ 3` quiescent shortfall nearly disappears, the
+K-band luminosity function at `z = 2-3` fits much better, and black holes lie on the
+Kormendy & Ho (2013) relation.
+
+**What gets worse.** Too few galaxies are quiescent at `z = 0`, star formation is
+too high there, and there are about 10x too many bright AGN at `z = 0.1`.
+
+**Seeds hardly matter.** Seeds of 1e4 and 1e5 `Msun/h` give nearly the same galaxies.
+
+**Little red dots are not reproduced.** At `z ~ 5` modes 2 and 3 have about as many
+AGN above `10^44 erg/s` as Kokorev et al. (2024) count little red dots, but too few at
+`z ~ 7`. None has a black hole above 3% of the stellar mass. With SAGE26's
+wind about 2 do at `z ~ 5`, where about 53 are expected. Colours
+cannot be tested, because the model spectra contain no AGN light.
+
+### Why quenching weakens at low redshift
+
+SAGE26 relies on its quasar wind in CGM-regime haloes, where no radio mode or jet
+acts. SHARK's wind almost never fires there:
+
+| CGM-regime centrals | `main` | `main`, wind off | Mode 3 |
+|---|---|---|---|
+| Feeding events that drive a wind, `z < 0.5` | 12-49% | none | under 1% |
+| Number above `10^10.5 Msun`, `z = 0` | 114 | 192 | 202 |
+| Star formation rate density, `z = 0` (Msun/yr/Mpc^3) | 0.0066 | 0.0097 | 0.0103 |
+
+Switching off the wind in `main` (`QuasarModeEfficiency = 0`) gives nearly the same
+excess as SHARK, so the missing wind is the main cause. Lagos et al. (2024) also
+find that their wind makes almost no difference to massive quiescent galaxies at
+`z < 4`; SHARK quenches through its jets.
+
+![How often each wind fires and what it removes](../figures/black_hole_winds_sage26_vs_shark.png)
+
+*"SHARK 3" is mode 3.*
+
+### Why SAGE26's wind cannot simply be added back
+
+SAGE26's wind is all or nothing: above an energy threshold it ejects all the cold
+gas. SHARK's accretion and the energy needed to eject the gas both scale roughly as
+`Vvir^2`, so every event carries about 5x the energy needed, whatever the halo. Every
+event fires, and the number of galaxies above `10^10.5 Msun` at `z = 0` falls from 862 to 554.
+Lowering `QuasarModeEfficiency` does not tune this: little changes until about a
+fifth of the present value, where the wind stops almost everywhere.
+
+### What other models do
+
+| Model | Approach | Relevance |
+|---|---|---|
+| GAEA (Fontanot et al. 2020; De Lucia et al. 2024) | Wind removes 320x the accreted mass (486x in the 2024 version) from the cold gas into the hot halo | A partial wind, run on the Millennium simulation. Quenched fractions match to `z ~ 3-4`. The 2020 version made too many passive galaxies below `10^10 Msun` |
+| Somerville et al. (2008) | Momentum-driven wind: `0.5 * efficiency * c / V_esc` times the accretion | Also partial, calibrated on merger simulations |
+| Bower et al. (2017, EAGLE) | Supernova outflows starve the black hole below about `10^12 Msun`; above it they stall and it grows quickly | Suggests that feeding in CGM-regime haloes may be too easy, which could contribute to the bright AGN excess |
+| Davies et al. (2020, EAGLE and IllustrisTNG) | Expelling the halo's cooling gas is a crucial step in quenching centrals | Emptying only the disc may not last |
+
+Estimated share of the cold gas one SHARK feeding event would remove, for a radiative
+efficiency of 0.1 and `V_esc` between 1 and 2 `Vvir`:
+
+| `Vvir` (km/s) | SAGE26 | GAEA (320) | Somerville et al. (2008) |
+|---|---|---|---|
+| 100 | all | 19% | 4-9% |
+| 150 | all | 39% | 6-12% |
+| 200 | all | 64% | 8-15% |
+
+**None of these has been run in SAGE26.** GAEA's wind is the simplest to try, but its
+320 was set for GAEA's own black hole feeding and may not suit SHARK's.
+
+### Where this leaves it
+
+SHARK's black holes fix much of the `z ~ 3` problem and create a new one at `z = 0`.
+No single piece from another model is known to fix both. Going further means either
+**more Frankensteining** (for example SHARK's black holes and jets, GAEA's wind, and
+weaker feeding in CGM-regime haloes, all recalibrated together) or **something
+completely new**, built for SAGE26's two halo regimes.
+
 ## References
 
 - Bondi (1952), MNRAS 112, 195 -- radio-mode accretion rate.
+- Bower et al. (2017), MNRAS 465, 32 ([arXiv:1607.07445](https://arxiv.org/abs/1607.07445)) -- black hole growth and stalled outflows.
 - Croton et al. (2006), MNRAS 365, 11 -- quasar and radio modes.
 - Croton et al. (2016), ApJS 222, 22 -- SAGE, including the `r_heat` ratchet.
+- Davies et al. (2020) ([arXiv:1908.11380](https://arxiv.org/abs/1908.11380)) -- expelling halo gas and quenching.
+- De Lucia et al. (2024), A&A ([arXiv:2401.06211](https://arxiv.org/abs/2401.06211)) -- quenching in GAEA.
 - Dekel & Birnboim (2006), MNRAS 368, 2 -- cold streams in hot haloes.
 - Dekel et al. (2009), Nature 457, 451 -- cosmic inflow rate.
+- Fontanot et al. (2020), MNRAS 496, 3943 ([arXiv:2002.10576](https://arxiv.org/abs/2002.10576)) -- AGN and winds in GAEA.
+- Hopkins et al. (2007), ApJ 654, 731 -- AGN luminosity function.
+- Kokorev et al. (2024), ApJ 968, 38 -- little red dots.
 - Kormendy & Ho (2013), ARA&A 51, 511 -- black hole-bulge relation.
+- Lagos et al. (2024), MNRAS 531, 3551 ([arXiv:2309.02310](https://arxiv.org/abs/2309.02310)) -- SHARK v2.0.
 - Leroy et al. (2008), AJ 136, 2782 -- H2 fraction from pressure.
+- Madau & Dickinson (2014), ARA&A 52, 415 -- star formation history.
 - Muzzin et al. (2013), ApJ 777, 18 -- quiescent and star-forming mass functions.
+- Somerville et al. (2008), MNRAS 391, 481 ([arXiv:0808.1227](https://arxiv.org/abs/0808.1227)) -- momentum-driven AGN winds.
 - Weaver et al. (2023), A&A 677, A184 ([arXiv:2212.02512](https://arxiv.org/abs/2212.02512)) -- COSMOS2020 mass functions.
