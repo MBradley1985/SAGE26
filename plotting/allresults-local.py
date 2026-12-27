@@ -383,7 +383,19 @@ def _order_statistics(x, ks):
                     vals = np.concatenate(COMM.allgather(vals))
                 out.append(np.sort(vals)[k - below])
                 break
-            counts, edges = np.histogram(x[inside], bins=256, range=(lo, hi))
+            edges = np.linspace(lo, hi, 257)
+            if not np.all(np.diff(edges) > 0):
+                # too narrow to split further: the few distinct values left, with their counts
+                vals, counts = np.unique(x[inside], return_counts=True)
+                if NRANKS > 1:
+                    parts = COMM.allgather((vals, counts))
+                    vals = np.concatenate([p[0] for p in parts])
+                    counts = np.concatenate([p[1] for p in parts])
+                    vals, inv = np.unique(vals, return_inverse=True)
+                    counts = np.bincount(inv, weights=counts)
+                out.append(vals[int(np.searchsorted(np.cumsum(counts), k - below, side='right'))])
+                break
+            counts, edges = np.histogram(x[inside], bins=edges)
             counts = gsum(counts)
             j = int(np.searchsorted(np.cumsum(counts), k - below, side='right'))
             below += int(counts[:j].sum())
