@@ -80,7 +80,8 @@ FIRST_SNAP = None
 LAST_SNAP = None
 
 whichimf = 1        # 0=Salpeter; 1=Chabrier
-dilute = 7500       # Number of galaxies per model to plot in scatter plots
+dilute = 100000    # Most points per scatter plot (a fixed, property-ordered draw when there are more)
+dilute_kde = 7500  # Points in scatter plots coloured by a density estimate (its cost grows as points squared)
 max_points = 100000 # Most points per model on a scatter plot that otherwise draws every galaxy
 
 OutputFormat = '.png'
@@ -517,20 +518,25 @@ class Model:
         w = np.asarray(w)
         if len(w) <= n:
             return w
+        # the same draw as choice(w in rank order, n), without that reordered copy of w
+        pick = np.random.default_rng(2222).choice(len(w), n, replace=False)
+        return w[np.argsort(self.thin_rank(snap)[w], kind='stable')[pick]]
+
+    def thin_rank(self, snap):
+        """Each galaxy's place in the order thin draws from (kept for the whole run)."""
         if snap not in self._thin_rank:
             # those of these fields the output has (OutputFields can leave some out)
             keys = [self.get(snap, f) for f in
                     ('ColdGas', 'HotGas', 'BulgeMass', 'BlackHoleMass', 'Mvir', 'StellarMass')
                     if f in self.fields]
             ngal = int(self.mask(snap).sum())
-            # 4 bytes a galaxy when that can hold every rank: it is kept for the whole run
+            # 4 bytes a galaxy when that can hold every rank
             rank_dtype = np.uint32 if ngal < 2**32 else np.int64
             rank = np.empty(ngal, dtype=rank_dtype)
             rank[np.lexsort(keys) if keys else np.arange(ngal)] = np.arange(ngal, dtype=rank_dtype)
+            del keys
             self._thin_rank[snap] = rank
-        # the same draw as choice(w in rank order, n), without that reordered copy of w
-        pick = np.random.default_rng(2222).choice(len(w), n, replace=False)
-        return w[np.argsort(self._thin_rank[snap][w], kind='stable')[pick]]
+        return self._thin_rank[snap]
 
 
 def model_legend_handles(models, lw=2, linestyles=False):
@@ -578,6 +584,144 @@ def run_plot(plot, models):
             print(f'  Skipping {plot.__name__}: {type(exc).__name__}: {exc}\n')
             return
     print(f'  Skipping {plot.__name__}: no model has the fields it needs\n')
+
+
+from matplotlib.collections import PathCollection, PolyCollection
+from matplotlib.figure import Figure
+
+# Mass ranges (axis limits and the bins of mass functions, medians and fractions) were
+# chosen for Millennium. A run with lighter particles resolves smaller galaxies, so they
+# reach down by log10(its particle mass / Millennium's), in whole half-dex steps: Shin-Uchuu
+# 3 dex further, Uchuu 0.5. Never raised, so Millennium and coarser runs are as before.
+MILLENNIUM_PARTICLE_MASS = 0.0860657    # 1e10 Msun/h
+MASS_SHIFT = 0.0                        # set from the run's particle mass once it is read
+# axes that reach lower with resolution: masses, and galaxies' SFRs (which scale with mass);
+# not sSFR or the cosmic SFR density
+_MASS_LABEL = re.compile(r'^\$\\log(_\{\{?10\}?\})?(\\[ ,]|\s)*(M_|(\\mathrm\{\{?)?SFR(?!\\ density))')
+
+
+def resolution_shift(particle_mass):
+    """How far (dex, <= 0) mass ranges reach below Millennium's for this particle mass."""
+    if not particle_mass or particle_mass <= 0:
+        return 0.0
+    return min(0.0, np.floor(2.0 * np.log10(particle_mass / MILLENNIUM_PARTICLE_MASS)) / 2.0)
+
+
+def mass_bins_from(low):
+    """The low edge of a mass binning, reaching below Millennium's by MASS_SHIFT."""
+    return low + MASS_SHIFT
+
+
+def _plotted_curves(ax):
+    """x and y of the lines and shaded bands drawn on ax in data units (not scatter points)."""
+    xs, ys = [], []
+    for line in ax.get_lines():
+        if line.get_visible() and line.get_transform() == ax.transData:
+            xy = np.ma.filled(np.ma.asarray(line.get_xydata(), dtype=float), np.nan)
+            xs.append(xy[:, 0])
+            ys.append(xy[:, 1])
+    for c in ax.collections:
+        if c.get_visible() and type(c) is PolyCollection and c.get_transform() == ax.transData:
+            paths = [p.vertices for p in c.get_paths() if len(p.vertices)]   # fill_between
+            if paths:
+                xy = np.concatenate(paths).astype(float)
+                xs.append(xy[:, 0])
+                ys.append(xy[:, 1])
+    if not xs:
+        return np.array([]), np.array([])
+    return np.concatenate(xs), np.concatenate(ys)
+
+
+def _to_axis_units(v, scale):
+    v = np.asarray(v, dtype=float)
+    if scale == 'log':
+        with np.errstate(divide='ignore', invalid='ignore'):
+            return np.where(v > 0, np.log10(np.where(v > 0, v, 1.0)), np.nan)
+    return v
+
+
+def _set_axis(get_lim, set_lim, scale, lo, hi, margin, low_moved, high_moved):
+    a, b = get_lim()
+    span = hi - lo
+    if low_moved:
+        lo -= margin * span
+    if high_moved:
+        hi += margin * span
+    if scale == 'log':
+        lo, hi = 10.0**lo, 10.0**hi
+    set_lim((hi, lo) if a > b else (lo, hi))    # keep an inverted axis inverted
+
+
+def widen_to_data(fig, margin=0.03):
+    """
+    Fit each panel to the run it shows, as the figure is saved: a mass axis whose limits the
+    plot set reaches MASS_SHIFT lower (the run's resolution), and the other axis widens to
+    take in the lines and shaded bands in the mass range that opens up. Nothing changes for
+    a run at Millennium's resolution or coarser.
+    """
+    if MASS_SHIFT >= 0:
+        return
+    for ax in fig.axes:
+        if not ax.get_visible() or ax.name != 'rectilinear' or ax.get_label() == '<colorbar>':
+            continue
+        xscale, yscale = ax.get_xscale(), ax.get_yscale()
+        if xscale not in ('linear', 'log') or yscale not in ('linear', 'log'):
+            continue
+        x0, x1 = sorted(_to_axis_units(ax.get_xlim(), xscale))
+        y0, y1 = sorted(_to_axis_units(ax.get_ylim(), yscale))
+        if not np.all(np.isfinite([x0, x1, y0, y1])):
+            continue
+        x_mass = bool(_MASS_LABEL.match(ax.get_xlabel().strip())) and not ax.get_autoscalex_on()
+        y_mass = bool(_MASS_LABEL.match(ax.get_ylabel().strip())) and not ax.get_autoscaley_on()
+        if not (x_mass or y_mass):
+            continue
+        x, y = _plotted_curves(ax)
+        x, y = _to_axis_units(x, xscale), _to_axis_units(y, yscale)
+        ok = np.isfinite(x) & np.isfinite(y)
+        x, y = x[ok], y[ok]
+        # the curves in the newly opened mass range set the other axis there
+        new_x0, new_y0 = x0 + MASS_SHIFT * x_mass, y0 + MASS_SHIFT * y_mass
+        opened = np.zeros(len(x), dtype=bool)
+        if x_mass:
+            opened |= (x >= new_x0) & (x < x0) & (y >= new_y0)
+        if y_mass:
+            opened |= (y >= new_y0) & (y < y0) & (x >= new_x0)
+        lo_x, hi_x, lo_y, hi_y = new_x0, x1, new_y0, y1
+        if opened.any() and not x_mass:
+            lo_x, hi_x = min(lo_x, x[opened].min()), max(hi_x, x[opened].max())
+        if opened.any() and not y_mass:
+            lo_y, hi_y = min(lo_y, y[opened].min()), max(hi_y, y[opened].max())
+        _set_axis(ax.get_xlim, ax.set_xlim, xscale, lo_x, hi_x, margin, lo_x < new_x0 if not x_mass else False, hi_x > x1)
+        _set_axis(ax.get_ylim, ax.set_ylim, yscale, lo_y, hi_y, margin, lo_y < new_y0 if not y_mass else False, hi_y > y1)
+
+
+_figure_savefig = Figure.savefig
+
+
+def _savefig_widened(self, *args, **kwargs):
+    widen_to_data(self)
+    return _figure_savefig(self, *args, **kwargs)
+
+
+# Every figure (plt.savefig included) is fitted to its run as it is saved.
+Figure.savefig = _savefig_widened
+
+
+# Plots are drawn by this many processes at once, each reading only its own plot's fields:
+# in a batch job, the cores it asked for (SLURM_CPUS_PER_TASK); elsewhere 1, one plot after
+# another. SAGE_PLOT_WORKERS overrides either. With more than one, each plot's fields are
+# read in its own process (the cores are already in use); with one, by READ_WORKERS.
+PLOT_WORKERS = max(1, int(os.environ.get('SAGE_PLOT_WORKERS') or
+                          os.environ.get('SLURM_CPUS_PER_TASK') or 1))
+_plots, _models = [], []
+
+
+def _plot_task(i):
+    """Draw plot i in a worker process (run_plot reports any failure)."""
+    global READ_WORKERS
+    READ_WORKERS = 1
+    run_plot(_plots[i], _models)
+    plt.close('all')
 
 
 def save_figure(name, fig=None, **kwargs):
@@ -1481,7 +1625,7 @@ def local_bulge_to_total(models):
     moffett = read_obs_data(os.path.join(DataDir, 'morphology'), 'Moffet16.dat')
 
     binwidth = 0.25
-    bin_edges = np.arange(8.5, 12.5 + binwidth, binwidth)
+    bin_edges = np.arange(mass_bins_from(8.5), 12.5 + binwidth, binwidth)
     bin_centres = bin_edges[:-1] + binwidth / 2.0
 
     for ax, m in zip(axes, models):
@@ -1581,7 +1725,7 @@ def local_baryon_fraction(models):
     plt.figure()
     ax = plt.subplot(111)
 
-    MinHalo, MaxHalo, Interval = 11.0, 16.0, 0.1
+    MinHalo, MaxHalo, Interval = mass_bins_from(11.0), 16.0, 0.1
     HaloBins = np.arange(MinHalo, MaxHalo + Interval, Interval)
     Nbins = len(HaloBins) - 1
 
@@ -1698,8 +1842,7 @@ def local_mass_reservoir_scatter(models):
     print('Plotting the mass in stellar, cold, hot, ejected, ICS reservoirs')
 
     fig, axes = model_panels(models, sharex=True, sharey=True)
-    dilute_mass_reservoir = 10000
-
+    dilute_mass_reservoir = dilute
     for ax, m in zip(axes, models):
         snap = m.local_snap
         Mvir = m.get(snap, 'Mvir')
@@ -1739,7 +1882,7 @@ def local_spatial_distribution(models):
         snap = m.local_snap
         BoxSize = m.BoxSize
         w = np.where((m.get(snap, 'Mvir') > 0.0) & (m.get(snap, 'StellarMass') > 1.0e9))[0]
-        if(len(w) > dilute): w = m.thin(snap, w, dilute)
+        if(len(w) > dilute_kde): w = m.thin(snap, w, dilute_kde)
 
         xx = m.get(snap, 'Posx')[w]
         yy = m.get(snap, 'Posy')[w]
@@ -1778,7 +1921,7 @@ def local_spatial_distribution_3d_box(models):
         snap = m.local_snap
         BoxSize = m.BoxSize
         w = np.where((m.get(snap, 'Mvir') > 0.0) & (m.get(snap, 'StellarMass') > 1.0e9))[0]
-        if(len(w) > dilute): w = m.thin(snap, w, dilute)
+        if(len(w) > dilute_kde): w = m.thin(snap, w, dilute_kde)
 
         xx = m.get(snap, 'Posx')[w]
         yy = m.get(snap, 'Posy')[w]
@@ -1825,8 +1968,7 @@ def local_star_formation_rate(models):
 
     plt.figure()
     ax = plt.subplot(111)
-    dilute_sfr = 10000
-
+    dilute_sfr = dilute
     for m in models:
         snap = m.local_snap
         StellarMass = m.get(snap, 'StellarMass')
@@ -1981,9 +2123,8 @@ def local_ssfr_vs_stellar_mass(models):
     print('Plotting specific SFR vs stellar mass')
 
     fig, axes = model_panels(models, panel_size=(10, 8), sharex=True, sharey=True)
-    dilute_ssfr = 100000
-
-    x_bins = np.linspace(8.0, 12.2, 100)
+    dilute_ssfr = dilute
+    x_bins = np.linspace(mass_bins_from(8.0), 12.2, 100)
     y_bins = np.linspace(-13, -8, 100)
 
     for ax, m in zip(axes, models):
@@ -2406,7 +2547,7 @@ def local_h2_fraction_vs_stellar_mass(models):
         H2Fraction = H2Gas[w] / (H2Gas[w] + HIGas[w])
 
         # Median and 16th-84th percentiles of all galaxies, in bins of at least 10
-        bin_edges = np.arange(8.0, 12.01, 0.2)
+        bin_edges = np.arange(mass_bins_from(8.0), 12.01, 0.2)
         bin_centers = 0.5 * (bin_edges[:-1] + bin_edges[1:])
         percentiles = np.full((3, len(bin_centers)), np.nan)
         for i in range(len(bin_centers)):
@@ -3039,9 +3180,9 @@ def history_sfr_evolution(models):
 
             # Use same mass bins as above
             if i >= len(z_bins) - 4:
-                mass_bins = np.arange(8.0, 12.5, 0.1)
+                mass_bins = np.arange(mass_bins_from(8.0), 12.5, 0.1)
             else:
-                mass_bins = np.arange(7.2, 12.5, 0.1)
+                mass_bins = np.arange(mass_bins_from(7.2), 12.5, 0.1)
             mass_centers = mass_bins[:-1] + 0.05
 
             sfr_snapshots = []
@@ -3104,7 +3245,7 @@ def history_stellar_mass_halo_mass_relation(models):
     colors = plt.cm.plasma(np.linspace(0.1, 0.9, len(z_bins)))
 
     # Halo mass bins
-    halo_mass_bins = np.arange(10.0, 15.0, 0.1)
+    halo_mass_bins = np.arange(mass_bins_from(10.0), 15.0, 0.1)
     halo_mass_centers = halo_mass_bins[:-1] + 0.05
 
     for mi_, m in enumerate(models):
@@ -3196,9 +3337,9 @@ def history_stellar_mass_function_evolution(models):
 
             # Use different mass bins for the last 4 redshift bins (highest z)
             if i >= len(z_bins) - 4:
-                mass_bins = np.arange(8.0, 12.5, 0.1)
+                mass_bins = np.arange(mass_bins_from(8.0), 12.5, 0.1)
             else:
-                mass_bins = np.arange(7.2, 12.5, 0.1)
+                mass_bins = np.arange(mass_bins_from(7.2), 12.5, 0.1)
 
             mass_centers = mass_bins[:-1] + 0.05
 
@@ -3335,7 +3476,7 @@ def history_black_hole_mass_function(models):
     colors_bhmf = plt.cm.plasma(np.linspace(0.1, 0.9, len(bhmf_redshifts)))
 
     # Define mass bins for BHMF
-    bhmf_mass_bins = np.arange(6.0, 11.5, 0.1)
+    bhmf_mass_bins = np.arange(mass_bins_from(6.0), 11.5, 0.1)
     bhmf_mass_centers = bhmf_mass_bins[:-1] + 0.05
     bin_width = bhmf_mass_bins[1] - bhmf_mass_bins[0]
 
@@ -3463,9 +3604,9 @@ def history_quenched_fraction_evolution(models):
                 continue
 
             if i >= len(z_bins) - 4:
-                mass_bins = np.arange(8.0, 13.5, 0.1)
+                mass_bins = np.arange(mass_bins_from(8.0), 13.5, 0.1)
             else:
-                mass_bins = np.arange(7.2, 13.5, 0.1)
+                mass_bins = np.arange(mass_bins_from(7.2), 13.5, 0.1)
             mass_centers = mass_bins[:-1] + 0.05
 
             all_snapshots = []
@@ -3553,7 +3694,7 @@ def history_halo_mass_function_evolution(models):
     colors = plt.cm.plasma(np.linspace(0.1, 0.9, len(z_bins)))
 
     # Mass bins for HMF
-    mass_bins = np.arange(10.0, 15.0, 0.1)
+    mass_bins = np.arange(mass_bins_from(10.0), 15.0, 0.1)
     mass_centers = mass_bins[:-1] + 0.05
     bin_width = mass_bins[1] - mass_bins[0]
 
@@ -3684,7 +3825,7 @@ def history_metallicity_evolution(models):
     z_bins = HISTORY_Z_BINS
     colors_z = plt.cm.viridis(np.linspace(0.1, 0.9, len(z_bins)))
 
-    mass_bins = np.arange(7.2, 12.5, 0.1)
+    mass_bins = np.arange(mass_bins_from(7.2), 12.5, 0.1)
     mass_centers = mass_bins[:-1] + 0.05
 
     for k, m in enumerate(models):
@@ -3748,7 +3889,7 @@ def history_h2_fraction_evolution(models):
     colors_z = plt.cm.viridis(np.linspace(0.1, 0.9, len(z_bins)))
 
     HYDROGEN_MASS_FRAC = 0.74
-    mass_bins = np.arange(7.2, 12.5, 0.1)
+    mass_bins = np.arange(mass_bins_from(7.2), 12.5, 0.1)
     mass_centers = mass_bins[:-1] + 0.05
 
     for k, m in enumerate(models):
@@ -4199,6 +4340,7 @@ if __name__ == '__main__':
     colors = model_colors(len(MODELS))
     models = [Model(spec, colors[i], MODEL_LINESTYLES[i % len(MODEL_LINESTYLES)])
               for i, spec in enumerate(MODELS)]
+    MASS_SHIFT = min(resolution_shift(m.PartMass) for m in models)    # down to the finest model's resolution
     print(f'Output directory: {OutputDir}\n')
 
     run_local = args.local or not args.history
@@ -4207,9 +4349,30 @@ if __name__ == '__main__':
     if args.only:
         plots = [p for p in plots if any(s in p.__name__ for s in args.only)]
 
-    for plot in plots:
-        run_plot(plot, models)
-        # Drop the fields this plot read: the next plot reads what it needs, so the peak
-        # memory is one plot's fields rather than every field of the output.
+    workers = min(PLOT_WORKERS, len(plots))
+    if workers <= 1:
+        for plot in plots:
+            run_plot(plot, models)
+            # Drop the fields this plot read: the next plot reads what it needs, so the peak
+            # memory is one plot's fields rather than every field of the output.
+            for m in models:
+                m._cache.clear()
+    else:
+        # What every plot shares is worked out once, here, before the workers start: the
+        # cuts at each snapshot, and the order scatter plots are thinned in.
         for m in models:
+            snaps = ([m.local_snap] if run_local else []) + (list(m.history_snaps) if run_history else [])
+            try:
+                for snap in dict.fromkeys(snaps):
+                    m.mask(snap)
+                if run_local:
+                    m.thin_rank(m.local_snap)
+            except MissingField:
+                pass    # the plots needing it leave this model out, as they report
             m._cache.clear()
+        _plots[:] = plots
+        _models[:] = models
+        print(f'Drawing {len(plots)} plots, {workers} at a time\n')
+        with get_context('fork').Pool(workers) as pool:
+            for _ in pool.imap_unordered(_plot_task, range(len(plots))):
+                pass

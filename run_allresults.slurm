@@ -13,23 +13,22 @@
 # so give it its own output directory:
 #   sbatch --export=ALL,SCRIPTS=compare,COMPARE_ARGS="--model output/uchuu Uchuu --model output/miniuchuu miniUchuu -o output/compare_uchuu" run_allresults.slurm
 #
-# Memory: every script reads a field when a plot first uses it and drops it after that plot,
-# so the peak is one plot's fields, not the whole output. Peaks per galaxy (at the largest
-# snapshot for history): local and compare ~45 bytes, compare's history plots ~65; history
-# holds a field over all snapshots, ~21 bytes per galaxy per snapshot. Add ~5 GB. So:
-#   Uchuu (4.2e9 galaxies at Snap_48, local):        sbatch --mem=230G ...
-#   Shin-Uchuu (8 snapshots, <=5.1e8 each, local + history): the default 100G
+# CPUs and memory: each script draws as many plots at once as cpus-per-task, each plot in
+# its own process reading only the fields it uses (with one CPU, plots run one after another
+# and each field is read by one process). Memory is then up to cpus-per-task plots at once.
+# One plot peaks at ~45 bytes per galaxy (local, compare), ~52 per galaxy at the largest
+# snapshot (history), plus ~5 GB.
+#   Shin-Uchuu (<=5.1e8 galaxies a snapshot), local + history: the defaults, 4 CPUs, 120G
+#   Uchuu (4.2e9 galaxies at Snap_48): one plot already needs ~190 GB, so one at a time:
+#     sbatch --cpus-per-task=1 --mem=230G --export=ALL,SCRIPTS=local run_allresults.slurm ...
 # Peak memory is printed per script when /usr/bin/time works there (GNU time).
-#
-# CPUs: each field is read from the files by as many processes as cpus-per-task (the
-# plotting itself runs on one), which is where the time goes on /fred.
 #SBATCH --job-name=SAGE26_allresults
 #SBATCH --output=%x_%j.out
 #SBATCH --partition=milan
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
-#SBATCH --mem=100G
+#SBATCH --mem=120G
 #SBATCH --time=1-00:00:00
 
 module purge
