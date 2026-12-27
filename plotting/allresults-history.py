@@ -299,12 +299,20 @@ def ghistogram2d(x, y, bins, range=None, weights=None):
 
 
 def _order_statistics(x, ks):
-    """The values with global (0-based, sorted) positions ks, over every rank's x."""
+    """The values with global (0-based, sorted) positions ks, over every rank's x (no NaN)."""
     x = np.asarray(x, dtype=np.float64).ravel()
     ks = [int(k) for k in ks]
+    # infinities sort to the ends; the narrowing below works on the finite values
+    n_low, n_high = gcount(x == -np.inf), gcount(x == np.inf)
+    n_finite = gsum(x.size) - n_low - n_high
+    x = x[np.isfinite(x)]
     lo0, hi0 = gmin(x), gmax(x)
     out = []
     for k in ks:
+        if k < n_low or k >= n_low + n_finite:
+            out.append(-np.inf if k < n_low else np.inf)
+            continue
+        k -= n_low
         lo, hi, closed, below = lo0, hi0, True, 0    # the value is in [lo, hi) ([lo, hi] if closed)
         while True:
             inside = (x >= lo) & ((x <= hi) if closed else (x < hi))
@@ -341,9 +349,9 @@ def gpercentile(x, q):
         need = sorted(set(k0.tolist()) | set(k1.tolist()))
         vals = dict(zip(need, _order_statistics(x, need)))
         t = pos - k0
-        a = np.array([vals[k] for k in k0])
-        b = np.array([vals[k] for k in k1])
-        out = a + (b - a) * t
+        # numpy's own interpolation between the two neighbours (as it treats infinities)
+        with np.errstate(invalid='ignore'):
+            out = np.array([np.percentile([vals[i], vals[j]], 100.0 * f) for i, j, f in zip(k0, k1, t)])
     return out if np.ndim(q) else out[0]
 
 

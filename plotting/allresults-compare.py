@@ -365,6 +365,10 @@ try:
     from mpi4py import MPI
     COMM = MPI.COMM_WORLD
 except ImportError:
+    if int(os.environ.get('SLURM_NTASKS', '1')) > 1 or int(os.environ.get('OMPI_COMM_WORLD_SIZE', '1')) > 1:
+        # launched as several tasks: without mpi4py each would draw every figure on its own
+        sys.exit('Several tasks but no mpi4py: install it for this Python (pip install --user mpi4py, '
+                 'with the MPI module SAGE26 was built with loaded), or run one task.')
     MPI = COMM = None
 RANK = COMM.Get_rank() if COMM is not None else 0
 NRANKS = COMM.Get_size() if COMM is not None else 1
