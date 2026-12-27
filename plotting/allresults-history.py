@@ -525,27 +525,159 @@ def assign_pieces(files, groups):
     return [p for p, r in zip(pieces, owner) if r == RANK]
 
 
-# Reading ahead: while a task works on one piece, a helper process beside it reads the next
-# piece's fields (the ones the figures asked for at that snapshot last time) into shared
-# memory, so the task does not sit waiting on the disk. h5py holds Python's lock while it
-# reads, so a thread could not do this. ALLRESULTS_READ_AHEAD=0 turns it off.
 READ_AHEAD_ON = os.environ.get('ALLRESULTS_READ_AHEAD', '1') != '0'
-# SAGE26 writes small HDF5 chunks, so a read is many small requests to the disk and one reader
-# spends most of its time waiting on each: several read in parallel (they hardly use the CPU).
+# Several readers share the next piece's rows between them.
 READERS = max(1, int(os.environ.get('ALLRESULTS_READERS', 4)))
 TEST_READ_DELAY = float(os.environ.get('ALLRESULTS_TEST_READ_DELAY', 0))    # (tests: a slow disk)
 FIELDS_USED = {}    # (group, 'model' or 'sed') -> the fields read at that snapshot, in order
 SED_BESIDE = {}     # model file -> the SED file beside it
 
-
-class ReadAhead:
-    CODE = r"""
-import os, pickle, sys, time
+# Block reading. SAGE26 writes every field in compressed chunks of 8192 galaxies, and it writes
+# the same 8192 galaxies of every field next to each other in the file, so one field's chunks
+# are spread through the whole file. Read through h5py, every chunk is its own small request
+# (~12 kB), and on Lustre each request waits ~10 ms whatever its size: that waiting was what
+# held the jobs back. block_read instead finds where the chunks of all the fields it is asked
+# for lie, reads neighbouring ones (less than BLOCK_GAP apart) in one large request, and
+# unpacks them itself (deflate, shuffle: SAGE26's filters; anything else goes through h5py).
+# The values are the same bytes h5py gives. The readers run this same code.
+BLOCK_CODE = r'''
+import os, time, zlib
 import h5py
 import numpy as np
+
+BLOCK_GAP = int(float(os.environ.get('ALLRESULTS_BLOCK_GAP', 1 << 20)))
+BLOCK_MAX = 8 << 20                      # bytes per request at most
+_BLOCK_DELAY = float(os.environ.get('ALLRESULTS_TEST_READ_DELAY', 0))    # (tests: per request)
+_blk_files = {}                          # path -> (h5py file, descriptor), the last two
+_blk_tables = {}                         # (path, group, field) -> chunk table, or False
+
+
+def _blk_open(path):
+    if path not in _blk_files:
+        if len(_blk_files) >= 2:
+            old = next(iter(_blk_files))
+            f, fd = _blk_files.pop(old)
+            f.close()
+            os.close(fd)
+            for key in [k for k in _blk_tables if k[0] == old]:
+                del _blk_tables[key]
+        _blk_files[path] = (h5py.File(path, 'r'), os.open(path, os.O_RDONLY))
+    return _blk_files[path]
+
+
+def _blk_table(path, group, field):
+    """How one field is stored, if block_read can read it itself (else False)."""
+    key = (path, group, field)
+    if key not in _blk_tables:
+        ds = _blk_open(path)[0][group][field]
+        table = False
+        try:
+            plist = ds.id.get_create_plist()
+            filters = [plist.get_filter(i)[0] for i in range(plist.get_nfilters())]
+            if (ds.chunks is not None and ds.ndim == 1 and ds.dtype.kind in 'fiub' and
+                    all(c in (h5py.h5z.FILTER_DEFLATE, h5py.h5z.FILTER_SHUFFLE) for c in filters)):
+                table = {'ds': ds, 'C': ds.chunks[0], 'dtype': ds.dtype, 'filters': filters,
+                         'chunks': None}
+                if hasattr(ds.id, 'chunk_iter'):     # all chunks in one pass
+                    chunks = {}
+
+                    def note(info):
+                        chunks[info.chunk_offset[0] // table['C']] = (info.byte_offset, info.size,
+                                                                      info.filter_mask)
+                    ds.id.chunk_iter(note)
+                    table['chunks'] = chunks
+        except Exception:
+            table = False
+        _blk_tables[key] = table
+    return _blk_tables[key]
+
+
+def _blk_chunk(table, c):
+    """(byte offset, size, filter mask) of chunk c, None if it was never written."""
+    if table['chunks'] is not None:
+        return table['chunks'].get(c)
+    info = table['ds'].id.get_chunk_info_by_coord((c * table['C'],))
+    if info.byte_offset is None:
+        return None
+    return info.byte_offset, info.size, info.filter_mask
+
+
+def _blk_pread(fd, n, offset):
+    parts = []
+    while n > 0:
+        b = os.pread(fd, n, offset)
+        if not b:
+            raise IOError('file ended early')
+        parts.append(b)
+        n -= len(b)
+        offset += len(b)
+    if _BLOCK_DELAY:
+        time.sleep(_BLOCK_DELAY)
+    return memoryview(parts[0] if len(parts) == 1 else b''.join(parts))
+
+
+def _blk_decode(raw, mask, table):
+    dtype = table['dtype']
+    for i in reversed(range(len(table['filters']))):
+        if mask & (1 << i):
+            continue
+        if table['filters'][i] == h5py.h5z.FILTER_DEFLATE:
+            raw = zlib.decompress(raw)
+        elif dtype.itemsize > 1:                 # shuffle: byte k of every value together
+            raw = np.frombuffer(raw, np.uint8).reshape(dtype.itemsize, -1).T.tobytes()
+    return np.frombuffer(raw, dtype)
+
+
+def block_read(path, group, fields, start, stop, outs):
+    """Rows start:stop of these fields of one file into outs (one array of stop-start rows
+    each), in as few requests to the disk as the chunks allow."""
+    f, fd = _blk_open(path)
+    tables, wanted = [], []
+    for j, field in enumerate(fields):
+        table = _blk_table(path, group, field)
+        spots = []
+        if table:
+            C = table['C']
+            for c in range(start // C, (stop - 1) // C + 1):
+                spot = _blk_chunk(table, c)
+                if spot is None:
+                    table, spots = False, []
+                    break
+                spots.append(spot + (j, c))
+        if not table:
+            outs[j][...] = f[group][field][start:stop]
+        tables.append(table)
+        wanted += spots
+    wanted.sort()
+    i = 0
+    while i < len(wanted):
+        first, end, k = wanted[i][0], wanted[i][0] + wanted[i][1], i + 1
+        while (k < len(wanted) and wanted[k][0] - end <= BLOCK_GAP and
+               wanted[k][0] + wanted[k][1] - first <= BLOCK_MAX):
+            end = max(end, wanted[k][0] + wanted[k][1])
+            k += 1
+        buf = _blk_pread(fd, end - first, first)
+        for offset, size, mask, j, c in wanted[i:k]:
+            C = tables[j]['C']
+            values = _blk_decode(buf[offset - first:offset - first + size], mask, tables[j])
+            lo, hi = max(start, c * C), min(stop, (c + 1) * C)
+            outs[j][lo - start:hi - start] = values[lo - c * C:hi - c * C]
+        i = k
+'''
+exec(BLOCK_CODE)
+
+# Reading ahead: while a task works on one piece, reader processes beside it read the next
+# piece's fields (the ones the figures asked for at that snapshot last time) into shared
+# memory, each reader a share of the rows, so the task does not sit waiting on the disk. h5py
+# holds Python's lock while it reads, so threads could not do this. ALLRESULTS_READ_AHEAD=0
+# turns it off.
+ROW_ALIGN = 8192    # readers' shares start on SAGE26's chunk boundaries
+
+
+class ReadAhead:
+    CODE = BLOCK_CODE + r'''
+import pickle, sys
 from multiprocessing import shared_memory, resource_tracker
-delay = float(os.environ.get('ALLRESULTS_TEST_READ_DELAY', 0))
-files = {}
 inp, out = sys.stdin.buffer, sys.stdout.buffer
 while True:
     try:
@@ -554,36 +686,40 @@ while True:
         break
     if req is None:
         break
-    path, group, field, start, stop = req
+    path, group, fields, start, stop = req
+    shms, views, reply = [], [], []
     try:
-        if path not in files:
-            files[path] = h5py.File(path, 'r')
-        ds = files[path][group][field]
-        dtype = np.dtype(np.float32) if ds.dtype.kind == 'f' else ds.dtype
-        shape = (stop - start,) + ds.shape[1:]
-        shm = shared_memory.SharedMemory(create=True, size=max(int(np.prod(shape)) * dtype.itemsize, 1))
-        try:
-            resource_tracker.unregister(shm._name, 'shared_memory')    # the task unlinks it
-        except Exception:
-            pass
-        view = np.ndarray(shape, dtype=dtype, buffer=shm.buf)
-        view[...] = ds[start:stop]
-        time.sleep(delay)
-        del view
-        reply = (shm.name, dtype.str, shape)
-        shm.close()
+        g = _blk_open(path)[0][group]
+        for field in fields:
+            ds = g[field]
+            dtype = np.dtype(np.float32) if ds.dtype.kind == 'f' else ds.dtype
+            shape = (stop - start,) + ds.shape[1:]
+            shm = shared_memory.SharedMemory(create=True, size=max(int(np.prod(shape)) * dtype.itemsize, 1))
+            try:
+                resource_tracker.unregister(shm._name, 'shared_memory')    # the task unlinks it
+            except Exception:
+                pass
+            shms.append(shm)
+            views.append(np.ndarray(shape, dtype=dtype, buffer=shm.buf))
+            reply.append((shm.name, dtype.str, shape))
+        block_read(path, group, fields, start, stop, views)
     except Exception as exc:
-        reply = ('error', repr(exc), None)
+        for shm in shms:
+            shm.unlink()
+        reply = ('error', repr(exc))
+    del views
+    for shm in shms:
+        shm.close()
     pickle.dump(reply, out)
     out.flush()
-"""
+'''
 
     def __init__(self):
         self.procs = []                       # the reader processes
-        self.pending = []                     # for each, the keys asked of it, replies not yet taken
-        self.asked = {}                       # key -> the reader asked for it
-        self.turn = 0
-        self.ready = {}                       # key -> (shared memory name, dtype, shape)
+        self.pending = []                     # for each, its requests whose replies are not yet taken
+        self.asked = {}                       # key -> the readers still to reply for it
+        self.ready = {}                       # key -> [(first row, shared memory name, dtype, shape)]
+        self.failed = set()                   # keys a reader could not read
         self.keep = set()                     # the units whose fields may be held
         self.hits = self.misses = 0
 
@@ -596,14 +732,39 @@ while True:
             files.append(('sed', SED_BESIDE[piece.path]))
         return [(role, (path, group, start, stop)) for role, path in files]
 
-    def _drop(self, reply):
-        if reply[0] != 'error':
-            try:
-                shm = shared_memory.SharedMemory(name=reply[0])
-                shm.close()
-                shm.unlink()
-            except FileNotFoundError:
-                pass
+    @staticmethod
+    def _drop(part):
+        try:
+            shm = shared_memory.SharedMemory(name=part[1])
+            shm.close()
+            shm.unlink()
+        except FileNotFoundError:
+            pass
+
+    def _forget(self, key):
+        for part in self.ready.pop(key, ()):
+            self._drop(part)
+        self.failed.discard(key)
+
+    def _take(self, r):
+        """The oldest reply of reader r."""
+        unit, fields, first = self.pending[r].popleft()
+        reply = pickle.load(self.procs[r].stdout)
+        for j, field in enumerate(fields):
+            key = unit + (field,)
+            self.asked[key].discard(r)
+            if not self.asked[key]:
+                del self.asked[key]
+            if reply[0] == 'error':
+                self.failed.add(key)
+            elif unit in self.keep:
+                self.ready.setdefault(key, []).append((first,) + tuple(reply[j]))
+            else:
+                self._drop((first,) + tuple(reply[j]))
+        if unit not in self.keep:
+            for field in fields:
+                if unit + (field,) not in self.asked:
+                    self._forget(unit + (field,))
 
     def begin(self, piece, group, next_piece=None, next_group=None):
         """Work moves to (piece, group): free what is not for it, and ask for the next unit."""
@@ -611,12 +772,16 @@ while True:
             return
         nxt = self.units(next_piece, next_group) if next_piece is not None else []
         self.keep = {u for _, u in self.units(piece, group) + nxt}
-        for key in [k for k in self.ready if k[:4] not in self.keep]:
-            self._drop(self.ready.pop(key))
+        for key in [k for k in set(self.ready) | self.failed if k[:4] not in self.keep]:
+            self._forget(key)
         for role, unit in nxt:
             fields = FIELDS_USED.get((next_group, role), ())
             layout = _layout(unit[0], next_group) if fields else None
             if not layout or unit[3] <= unit[2]:
+                continue
+            fields = [x for x in fields if x in layout and unit + (x,) not in self.ready
+                      and unit + (x,) not in self.asked]
+            if not fields:
                 continue
             if not self.procs:
                 self.procs = [subprocess.Popen([sys.executable, '-c', self.CODE],
@@ -624,52 +789,50 @@ while True:
                               for _ in range(READERS)]
                 self.pending = [collections.deque() for _ in self.procs]
                 atexit.register(self.close)
-            for field in fields:
-                key = unit + (field,)
-                if field in layout and key not in self.ready and key not in self.asked:
-                    r = self.turn = (self.turn + 1) % len(self.procs)
-                    pickle.dump((unit[0], next_group, field, unit[2], unit[3]), self.procs[r].stdin)
-                    self.procs[r].stdin.flush()
-                    self.pending[r].append(key)
-                    self.asked[key] = r
+            start, stop = unit[2], unit[3]
+            step = max(ROW_ALIGN, -(-(stop - start) // len(self.procs) // ROW_ALIGN) * ROW_ALIGN)
+            cuts = [start] + list(range((start // ROW_ALIGN) * ROW_ALIGN + step, stop, step)) + [stop]
+            for i, (a, b) in enumerate(zip(cuts[:-1], cuts[1:])):
+                r = i % len(self.procs)
+                pickle.dump((unit[0], next_group, fields, a, b), self.procs[r].stdin)
+                self.procs[r].stdin.flush()
+                self.pending[r].append((unit, fields, a))
+                for x in fields:
+                    self.asked.setdefault(unit + (x,), set()).add(r)
 
     def fill(self, path, group, field, start, stop, out):
         """Copy the field into out if it was read ahead (True), else False."""
         key = (path, group, start, stop, field)
-        if key not in self.ready and key in self.asked:
-            r = self.asked[key]
-            while key not in self.ready:
-                got = self.pending[r].popleft()
-                del self.asked[got]
-                reply = pickle.load(self.procs[r].stdout)
-                if got[:4] in self.keep:
-                    self.ready[got] = reply
-                else:
-                    self._drop(reply)
-        reply = self.ready.pop(key, None)
-        if reply is None or reply[0] == 'error':
+        while key in self.asked:
+            self._take(next(iter(self.asked[key])))
+        parts = self.ready.pop(key, None)
+        if parts is None or key in self.failed:
+            self._forget(key)
+            for part in parts or ():
+                self._drop(part)
             self.misses += 1
             return False
-        shm = shared_memory.SharedMemory(name=reply[0])
-        try:
-            view = np.ndarray(reply[2], dtype=np.dtype(reply[1]), buffer=shm.buf)
-            out[...] = view
-            del view
-        finally:
-            shm.close()
-            shm.unlink()
+        for first, name, dtype, shape in parts:
+            shm = shared_memory.SharedMemory(name=name)
+            try:
+                view = np.ndarray(shape, dtype=np.dtype(dtype), buffer=shm.buf)
+                out[first - start:first - start + shape[0]] = view
+                del view
+            finally:
+                shm.close()
+                shm.unlink()
         self.hits += 1
         return True
 
     def close(self):
-        """Free everything read ahead and stop the helper."""
-        for proc, pending in zip(self.procs, self.pending):
+        """Free everything read ahead and stop the readers."""
+        self.keep = set()
+        for r, pending in enumerate(self.pending):
             while pending:
-                pending.popleft()
-                self._drop(pickle.load(proc.stdout))
-        for reply in self.ready.values():
-            self._drop(reply)
-        self.ready.clear()
+                self._take(r)
+        for key in list(self.ready):
+            self._forget(key)
+        self.failed.clear()
         self.asked.clear()
         for proc in self.procs:
             try:
@@ -748,9 +911,7 @@ def _read_field_now(filepaths, group, field, fill_missing=False):
             if isinstance(entry, Piece):    # (for reading ahead)
                 FIELDS_USED.setdefault((group, 'model' if entry.path == entry.cuts_from else 'sed'), {})[field] = None
             if not (isinstance(entry, Piece) and READ_AHEAD.fill(path, group, field, start, start + n, out[i:i + n])):
-                out[i:i + n] = _open_h5(path)[group][field][start:start + n]
-                if TEST_READ_DELAY:
-                    time.sleep(TEST_READ_DELAY)
+                block_read(path, group, [field], start, start + n, [out[i:i + n]])
         elif n < 0:
             out[i:i - n] = np.nan
         i += abs(n)
