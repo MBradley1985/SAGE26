@@ -496,10 +496,9 @@ def read_hdf(filepaths, snap_num, param):
 class SnapshotFields:
     """
     One galaxy field at every snapshot, indexed like a list (field[snap]), but each snapshot
-    is read only when first used. clear_fields() drops everything read so far, so a plot
-    holds only the fields it uses. Only one snapshot is held at a time, across every field:
-    using another snapshot drops the last one's (read again if used again), so a plot that
-    steps through the snapshots holds one snapshot's fields, not every snapshot's.
+    is read only when first used. run_plots reads one file and one snapshot (ACTIVE_SNAP) at
+    a time: each field is read once, every figure uses it, and clear_fields() drops them all
+    before the next snapshot. Asking for another snapshot is an error.
     """
     instances = []
     current = None    # the snapshot whose fields are held
@@ -520,18 +519,22 @@ class SnapshotFields:
             raise IndexError(f'snapshot {snap} out of range')
         if not self.first <= snap <= self.last:
             return self.empty
-        if snap != SnapshotFields.current:
-            clear_fields()
-            SnapshotFields.current = snap
+        if snap != ACTIVE_SNAP:
+            raise RuntimeError(f'snapshot {snap} asked for while snapshot {ACTIVE_SNAP} is being read')
         if snap not in self.cache:
-            self.cache[snap] = self.read(f'Snap_{snap}')
+            value = self.read(f'Snap_{snap}')
+            if isinstance(value, np.ndarray):
+                value.flags.writeable = False    # shared by every figure: none may change it
+            self.cache[snap] = value
         return self.cache[snap]
 
 
 def clear_fields():
     for field in SnapshotFields.instances:
         field.cache.clear()
-    SnapshotFields.current = None
+
+
+ACTIVE_SNAP = None    # the snapshot being read (set by run_plots)
 
 
 from matplotlib.collections import PathCollection, PolyCollection
@@ -883,22 +886,25 @@ class Points:
         return [v[k] for v in self.values]
 
 
-def run_plots(plots, files, start_file, clear):
+def run_plots(plots, files, start_file, clear, snaps):
     """
-    plots: functions returning (add, draw). Every file of this task is read in turn:
-    start_file(path) points the fields at it, each figure's add() sees it, and clear() drops
-    the fields it read before the next figure. Then every figure is drawn (every rank takes
-    part in each draw).
+    plots: functions returning (add, draw). Every file of this task is read in turn, and
+    within it each snapshot in turn (ACTIVE_SNAP): every figure's add() takes that snapshot's
+    galaxies, so each field is read once, and clear() drops them before the next snapshot.
+    Then every figure is drawn (every rank takes part in each draw).
     """
-    global FILE_INDEX
+    global FILE_INDEX, ACTIVE_SNAP
     parts = [plot() for plot in plots]
     for k, path in enumerate(files):
         FILE_INDEX = file_list.index(path)
         start_file(path)
-        for add, _ in parts:
-            if add is not None:
-                add()
-                clear()
+        for snap in snaps:
+            ACTIVE_SNAP = snap
+            for add, _ in parts:
+                if add is not None:
+                    add()
+            clear()
+        ACTIVE_SNAP = None
         if IS_ROOT:
             _builtin_print(f'  read file {k + 1} of {len(files)} (rank 0)', flush=True)
     for _, draw in parts:
@@ -1152,6 +1158,8 @@ if __name__ == '__main__':
 
         def add():
             for k, snap in enumerate(measure_snaps):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 if not (FirstSnap <= snap <= LastSnap):
                     continue
                 Mvir = HaloMassFull[snap]              # physical Msun
@@ -1242,6 +1250,8 @@ if __name__ == '__main__':
 
         def add():
             for snap in SMFsnaps[:4]:
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 if FirstSnap <= snap <= LastSnap:
                     w = np.where(StellarMassFull[snap] > 0.0)[0]
                     smf_hists[snap].add(np.log10(StellarMassFull[snap][w]))
@@ -1344,6 +1354,8 @@ if __name__ == '__main__':
         def add():
             sums = np.zeros(LastSnap+1-FirstSnap)
             for snap in range(FirstSnap,LastSnap+1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 sums[snap-FirstSnap] = np.sum(SfrDiskFull[snap]+SfrBulgeFull[snap], dtype=np.float64)
             sfr_sum.add(sums)
 
@@ -1430,6 +1442,8 @@ if __name__ == '__main__':
         def add():
             sums = np.zeros(LastSnap+1-FirstSnap)
             for snap in range(FirstSnap,LastSnap+1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 w = np.where((StellarMassFull[snap] > 1.0e8) & (StellarMassFull[snap] < 1.0e13))[0]
                 sums[snap-FirstSnap] = np.sum(StellarMassFull[snap][w], dtype=np.float64)
             smd_sum.add(sums)
@@ -1538,6 +1552,8 @@ if __name__ == '__main__':
 
         def add():
             for (i, snap), stats in sfr_stats.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 # Only galaxies with positive stellar mass and SFR
                 sfr_total = SfrDiskFull[snap] + SfrBulgeFull[snap]
                 w = np.where((StellarMassFull[snap] > 0.0) & (sfr_total > 0.0))[0]
@@ -1637,6 +1653,8 @@ if __name__ == '__main__':
 
         def add():
             for (i, snap), stats in smhm_stats.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 w = np.where((StellarMassFull[snap] > 0.0) & (HaloMassFull[snap] > 0.0))[0]
                 smhm_n[i, snap].add(len(w))
                 stats.add(np.log10(HaloMassFull[snap][w]), StellarMassFull[snap][w])    # stellar masses kept linear
@@ -1756,6 +1774,8 @@ if __name__ == '__main__':
 
         def add():
             for (i, snap), hist in smf_hists.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 w = np.where((StellarMassFull[snap] > 0.0) & (HaloMassFull[snap] >= min_halo_mass))[0]
                 smf_n[i, snap].add(len(w))
                 hist.add(np.log10(StellarMassFull[snap][w]))
@@ -1876,6 +1896,8 @@ if __name__ == '__main__':
 
         def add():
             for (i, snap), hist in sfrf_hists.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 sfr_total = SfrDiskFull[snap] + SfrBulgeFull[snap]
                 w = np.where(sfr_total > 0.0)[0]
                 sfrf_n[i, snap].add(len(w))
@@ -1960,6 +1982,8 @@ if __name__ == '__main__':
 
         def add():
             for k, snap in enumerate(bhmf_snaps):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 w = np.where(BlackHoleMassFull[snap] > 0.0)[0]    # galaxies with black holes
                 bhmf_n[k].add(len(w))
                 bhmf_hists[k].add(np.log10(BlackHoleMassFull[snap][w]))
@@ -2084,6 +2108,8 @@ if __name__ == '__main__':
 
         def add():
             for (i, snap), hists in qf.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 stellar_mass = StellarMassFull[snap]
                 w = stellar_mass > 0.0
                 qf_n[i, snap].add(np.count_nonzero(w))
@@ -2203,6 +2229,8 @@ if __name__ == '__main__':
 
         def add():
             for (i, snap), hist in hmf_hists.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 halo_masses = HaloMassFull[snap][(TypeFull[snap] == 0) & (HaloMassFull[snap] > 0)]
                 hmf_n[i, snap].add(len(halo_masses))
                 hist.add(np.log10(halo_masses))
@@ -2308,6 +2336,8 @@ if __name__ == '__main__':
 
         def add():
             for snap in range(FirstSnap, LastSnap + 1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 conc = ConcentrationFull[snap]
                 mvir = HaloMassFull[snap]
                 conc_n.add(np.bincount([snap], weights=[min(len(conc), len(mvir))], minlength=LastSnap + 1))
@@ -2400,6 +2430,8 @@ if __name__ == '__main__':
 
         def add():
             for (i, snap), stats in metal_stats.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 w = np.where((StellarMassFull[snap] > 0.0) & (MetallicityFull[snap] > 0.0))[0]
                 metal_n[i, snap].add(len(w))
                 stats.add(np.log10(StellarMassFull[snap][w]), np.log10(MetallicityFull[snap][w]))
@@ -2494,11 +2526,15 @@ if __name__ == '__main__':
 
         def add():
             for s, (mm_h2, mm_cold, cnt) in probe.items():
+                if s != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 if s < len(H2GasFull):
                     mm_h2.add(H2GasFull[s])
                     mm_cold.add(coldgasFull[s])
                     cnt.add([len(H2GasFull[s]), np.count_nonzero(H2GasFull[s] > 0), np.count_nonzero(coldgasFull[s] > 0)])
             for (i, snap), stats in h2_stats.items():
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 mstar = StellarMassFull[snap]
                 h2    = H2GasFull[snap]
                 cold  = coldgasFull[snap]
@@ -2619,6 +2655,8 @@ if __name__ == '__main__':
 
         def add():
             for snap in range(FirstSnap, LastSnap + 1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 mstar = StellarMassFull[snap]
                 mvir  = HaloMassFull[snap]
                 gtype = TypeFull[snap]
@@ -2700,6 +2738,8 @@ if __name__ == '__main__':
         def add():
             c = np.zeros((5, LastSnap + 1))
             for snap in range(FirstSnap, LastSnap + 1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 types = TypeFull[snap]
                 c[0, snap] = len(types)
                 c[1, snap] = np.count_nonzero(types == 0)
@@ -2775,6 +2815,8 @@ if __name__ == '__main__':
         def add():
             c = np.zeros((5, LastSnap + 1))
             for snap in range(FirstSnap, LastSnap + 1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 types = TypeFull[snap]
                 c[0, snap] = len(types)
                 c[1, snap] = np.count_nonzero(types == 0)
@@ -2849,6 +2891,8 @@ if __name__ == '__main__':
 
         def add():
             for snap in range(FirstSnap, LastSnap + 1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 mstar = StellarMassFull[snap]
                 types = TypeFull[snap]
                 sfr_total = SfrDiskFull[snap] + SfrBulgeFull[snap]
@@ -2942,6 +2986,8 @@ if __name__ == '__main__':
         def add():
             c = np.zeros((5, LastSnap + 1))
             for snap in range(FirstSnap, LastSnap + 1):
+                if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                    continue
                 types = TypeFull[snap]
                 c[0, snap] = len(types)
                 c[1, snap] = np.count_nonzero(types == 0)
@@ -2955,6 +3001,8 @@ if __name__ == '__main__':
 
             if all_sed:
                 for (field, snap), stats in sed_stats.items():
+                    if snap != ACTIVE_SNAP:    # (run_plots reads one snapshot at a time)
+                        continue
                     values = read_hdf([all_sed[FILE_INDEX]], f'Snap_{snap}', field)
                     if field == 'LIR':
                         values = np.log10(values[values > 0])
@@ -3058,6 +3106,7 @@ if __name__ == '__main__':
     def start_file(path):
         CHUNK[:] = [path]
 
-    run_plots(files=rank_files, start_file=start_file, clear=clear_fields, plots=[_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19])
+    run_plots(files=rank_files, start_file=start_file, clear=clear_fields,
+              snaps=range(0, LastSnap + 1), plots=[_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19])
 
     report_missing_fields()

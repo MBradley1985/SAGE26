@@ -19,11 +19,13 @@
 # combines the totals and draws. So a task's memory is about one file's galaxies, whatever
 # the size of the run.
 #
-# 4 tasks (4 CPUs), 3900 MB each, in every case; only the time changes. From timing
-# mini-Millennium (local ~6.5 us of CPU per galaxy, history ~1.5 us per galaxy per snapshot):
-#   Shin-Uchuu, local + history: ~2 CPU-h -> the defaults (2 h)
-#   Uchuu (4.2e9 galaxies at Snap_48, ~1.1e7 a file), local: ~8 CPU-h, ~2 h on 4 tasks:
-#     sbatch --time=04:00:00 --export=ALL,SCRIPTS=local run_allresults.slurm output/uchuu ...
+# Within a file each snapshot is read once and every figure uses it before the next.
+#
+# 4 tasks (4 CPUs). The memory a task needs is set by the largest file, so size each run
+# first, on the login node (reads only the file headers, a few seconds):
+#   bash run_allresults.slurm --size Full_Sims/ShinUchuu
+#   SCRIPTS=local bash run_allresults.slurm --size Full_Sims/Uchuu
+# and submit the sbatch line it prints.
 # The sacct line at the end gives each script's peak memory per task and CPU time: size the
 # next run from it.
 #
@@ -38,9 +40,56 @@
 #SBATCH --mem-per-cpu=3900M
 #SBATCH --time=02:00:00
 
-module purge
-ml restore basic
+if command -v module >/dev/null 2>&1; then
+  module purge
+  ml restore basic
+fi
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
+
+# bash run_allresults.slurm --size DIR: on the login node, read the files' headers only and
+# print the sbatch line with the memory and time this run needs (from the costs measured on
+# mini-Millennium: per task, local 0.3 GB + 450 B per galaxy of its largest file, history
+# 0.6 GB + 190 B per galaxy of the largest snapshot of its largest file, compare 0.6 GB +
+# 360 B; CPU ~6.5 us per galaxy for local, ~1.5 us per galaxy per snapshot for history).
+if [[ "$1" == "--size" ]]; then
+  shift
+  SCRIPTS=${SCRIPTS:-"local history"} exec "${PYTHON:-python3}" - "$@" <<'PY'
+import glob, math, os, sys
+import h5py
+d = sys.argv[1]
+scripts = os.environ['SCRIPTS'].split()
+files = sorted(glob.glob(os.path.join(d, 'model_[0-9]*.hdf5')))
+if not files:
+    sys.exit(f'no model_N.hdf5 files in {d}')
+n = {}    # (file, snap) -> galaxies
+for f in files:
+    with h5py.File(f, 'r') as h:
+        for g in h:
+            if g.startswith('Snap_') and 'GalaxyIndex' in h[g]:
+                n[f, int(g[5:])] = h[g]['GalaxyIndex'].shape[0]
+snaps = sorted({s for _, s in n})
+local = int(os.environ.get('SNAP', snaps[-1]))
+n_local = [n.get((f, local), 0) for f in files]
+n_file_max = [max(n.get((f, s), 0) for s in snaps) for f in files]
+mem = {'local': 300 + 450e-6 * max(n_local),
+       'history': 600 + 190e-6 * max(n_file_max),
+       'compare': 600 + 360e-6 * max(n_local)}
+cpu = {'local': 6.5e-6 * sum(n_local),
+       'history': 1.5e-6 * sum(n.values()),
+       'compare': 6.5e-6 * sum(n_local) + 1.5e-6 * sum(n.values())}
+need = max(mem[s] for s in scripts) * 1.25
+need = int(math.ceil(need / 100.0) * 100)
+hours = sum(cpu[s] for s in scripts) / 3600.0 / 4 * 1.5 + 0.25
+minutes = int(math.ceil(hours * 4)) * 15
+print(f'{len(files)} files; snapshots {snaps[0]}-{snaps[-1]} ({len(snaps)}); local snapshot {local}')
+print(f'galaxies at snapshot {local}: {sum(n_local):.4g} (largest file {max(n_local):.4g}); '
+      f'largest file at any snapshot {max(n_file_max):.4g}')
+for s in scripts:
+    print(f'  {s}: ~{mem[s] / 1000:.1f} GB per task, ~{cpu[s] / 3600:.1f} CPU-h')
+extra = '' if scripts == ['local', 'history'] else f'--export=ALL,SCRIPTS="{" ".join(scripts)}" '
+print(f'sbatch --mem-per-cpu={need}M --time={minutes // 60:02d}:{minutes % 60:02d}:00 {extra}run_allresults.slurm {d}')
+PY
+fi
 
 SCRIPTS=${SCRIPTS:-"local history"}
 PYTHON=${PYTHON:-python3}

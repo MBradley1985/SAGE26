@@ -953,7 +953,7 @@ class Model:
         self.sed_fields = bcast(sed_fields)
 
         self._cache = {}
-        self._cache_snap = None
+        self.active = None    # the snapshot being read (set by run_plots)
         self._masks = {}
         self._mask_all = {}
         self.current = None        # the file being read
@@ -978,21 +978,30 @@ class Model:
     def clear(self):
         """Drop the fields read so far (get reads them again)."""
         self._cache.clear()
-        self._cache_snap = None
+        self._masks.clear()
+        self._mask_all.clear()
 
     def _read_raw(self, snap, field):
         return _read_field([self.current] if self.current else [], f'Snap_{snap}', field)[0]
 
     def _cache_for(self, snap):
-        """The field cache, holding one snapshot at a time: a plot that steps through the
-        snapshots then holds one snapshot's fields rather than every snapshot's."""
-        if snap != self._cache_snap:
-            self._cache.clear()
-            self._cache_snap = snap
+        """The field cache: the snapshot being read (active), its fields shared by every
+        figure until run_plots moves on."""
         return self._cache
+
+    def _other_snap(self, snap, field, sed=False):
+        """
+        A field at a snapshot other than the one being read: no galaxies (that snapshot's
+        turn comes, so a figure adding up over snapshots counts each once).
+        """
+        layout = None if sed or self.current is None else _layout(self.current, f'Snap_{snap}')
+        dtype = layout[field][1] if layout and field in layout else np.float32
+        return np.zeros(0, dtype=np.float32 if sed or np.issubdtype(dtype, np.floating) else dtype)
 
     def mask(self, snap):
         """Boolean mask of the galaxies at snap that pass the particle-length and Mvir cuts."""
+        if snap != self.active:
+            return np.zeros(0, dtype=bool)
         if snap not in self._masks:
             # GalaxyIndex is always written; the cuts use Len and Mvir when the output has them
             keep = np.ones(len(self._read_raw(snap, 'GalaxyIndex')), dtype=bool)
@@ -1014,6 +1023,8 @@ class Model:
     def get(self, snap, field):
         if field not in self.fields:
             raise MissingField(self, field)
+        if snap != self.active:
+            return self._other_snap(snap, field)
         key = (snap, field)
         cache = self._cache_for(snap)
         if key not in cache:
@@ -1027,17 +1038,16 @@ class Model:
                     data *= self.UnitMass_Msun
                     data /= self.Hubble_h
                 cache[key] = data
+            if isinstance(cache[key], np.ndarray):
+                cache[key].flags.writeable = False    # shared by every figure: none may change it
         return cache[key]
-
-    def drop(self, snap, *fields):
-        """Free fields a plot has finished with before it ends (get reads them again)."""
-        for field in fields:
-            self._cache.pop((snap, field), None)
 
     def get_sed(self, snap, field):
         """As get, from the SED files (one value per galaxy), in their stored units."""
         if field not in self.sed_fields:
             raise MissingField(self, field)
+        if snap != self.active:
+            return self._other_snap(snap, field, sed=True)
         key = (snap, 'SED', field)
         cache = self._cache_for(snap)
         if key not in cache:
@@ -1101,7 +1111,9 @@ def run_plots(plots, models):
     """
     plots: functions of the models returning (add, draw), or (add, draw, between, add2) for a
     figure that reads the files twice. Each model's files (this rank's share) are read one
-    at a time: every figure's add(m) sees the file, then the fields it read are dropped. Then every figure is drawn, leaving out any model that lacks a field
+    at a time, and within each file one snapshot at a time (m.active): every figure's add(m)
+    takes that snapshot's galaxies, so each field is read once, and they are dropped before
+    the next snapshot. Then every figure is drawn, leaving out any model that lacks a field
     it needs. A figure that fails for any other reason is reported and skipped, so the rest
     still run (under MPI it stops the job instead: the other ranks could be waiting for the
     failed one).
@@ -1115,22 +1127,25 @@ def run_plots(plots, models):
     def read_files(key, note):
         global FILE_INDEX
         for k_model, m in enumerate(models):
+            snaps = range(0, max(max(m.history_snaps), m.local_snap) + 1)
             for k, path in enumerate(m.rank_files):
                 FILE_INDEX = m.files.index(path)
                 m.start_file(path)
-                for part in parts:
-                    if part[key] is None or part['failed'] or k_model in part['missing']:
-                        continue
-                    try:
-                        part[key](m)
-                    except MissingField as exc:
-                        part['missing'][k_model] = exc.field
-                    except Exception as exc:
-                        if NRANKS > 1:
-                            raise
-                        part['failed'] = f'{type(exc).__name__}: {exc}'
-                    finally:
-                        m.clear()
+                for snap in snaps:    # each snapshot read once, for every figure
+                    m.active = snap
+                    for part in parts:
+                        if part[key] is None or part['failed'] or k_model in part['missing']:
+                            continue
+                        try:
+                            part[key](m)
+                        except MissingField as exc:
+                            part['missing'][k_model] = exc.field
+                        except Exception as exc:
+                            if NRANKS > 1:
+                                raise
+                            part['failed'] = f'{type(exc).__name__}: {exc}'
+                    m.clear()
+                m.active = None
                 if IS_ROOT:
                     _builtin_print(f'  {m.label}: read file {k + 1} of {len(m.rank_files)}{note} (rank 0)', flush=True)
             m.start_file(None)
@@ -1359,6 +1374,8 @@ def local_stellar_mass_function(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         SfrDisk = m.get(snap, 'SfrDisk')
         SfrBulge = m.get(snap, 'SfrBulge')
@@ -1457,6 +1474,8 @@ def local_baryonic_mass_function(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         ColdGas = m.get(snap, 'ColdGas')
         Type = m.get(snap, 'Type')
@@ -1536,6 +1555,8 @@ def local_gas_mass_function(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         ColdGas = m.get(snap, 'ColdGas')
         H2gas = m.get(snap, 'H2gas')
         H1gas = m.get(snap, 'H1gas')
@@ -1661,6 +1682,8 @@ def local_baryonic_tully_fisher(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         ColdGas = m.get(snap, 'ColdGas')
         BulgeMass = m.get(snap, 'BulgeMass')
@@ -1709,6 +1732,8 @@ def local_specific_star_formation_rate(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         SfrDisk = m.get(snap, 'SfrDisk')
         SfrBulge = m.get(snap, 'SfrBulge')
@@ -1751,6 +1776,8 @@ def local_gas_fraction(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         ColdGas = m.get(snap, 'ColdGas')
         BulgeMass = m.get(snap, 'BulgeMass')
@@ -1789,6 +1816,8 @@ def local_metallicity(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         ColdGas = m.get(snap, 'ColdGas')
         MetalsColdGas = m.get(snap, 'MetalsColdGas')
@@ -1899,6 +1928,8 @@ def local_black_hole_bulge_relationship(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         BulgeMass = m.get(snap, 'BulgeMass')
         BlackHoleMass = m.get(snap, 'BlackHoleMass')
         w = np.where((BulgeMass > mass_cut(1.0e8)) & (BlackHoleMass > mass_cut(1.0e6)))[0]
@@ -1964,6 +1995,8 @@ def local_quiescent_fraction(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         CentralMvir = m.get(snap, 'CentralMvir')
         Type = m.get(snap, 'Type')
@@ -2044,6 +2077,8 @@ def local_bulge_mass_fraction(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         BulgeMass = m.get(snap, 'BulgeMass')
         w = np.where(StellarMass > 0.0)[0]
@@ -2114,6 +2149,8 @@ def local_bulge_to_total(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         BulgeMass = m.get(snap, 'BulgeMass')
         MergerBulgeMass = m.get(snap, 'MergerBulgeMass')
@@ -2226,6 +2263,8 @@ def local_baryon_fraction(models):
         # Each reservoir summed over the galaxies of every halo (grouped by CentralGalaxyIndex; a
         # halo's galaxies are all in one file), as a fraction of its central's Mvir, by log Mvir.
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         Mvir = m.get(snap, 'Mvir')
         CentralGalaxyIndex = m.get(snap, 'CentralGalaxyIndex')
         cen = np.flatnonzero(m.get(snap, 'Type') == 0)
@@ -2242,7 +2281,6 @@ def local_baryon_fraction(models):
                 arr = m.get(snap, name)
                 halo_stats[m][name].add(log_mvir, np.bincount(inverse, weights=arr, minlength=len(keys))[halo_pos] / cen_mvir)
                 Baryons = arr.copy() if Baryons is None else np.add(Baryons, arr, out=Baryons)
-                m.drop(snap, name)
             halo_stats[m]['Baryons'].add(log_mvir, np.bincount(inverse, weights=Baryons, minlength=len(keys))[halo_pos] / cen_mvir)
 
     def draw(models):
@@ -2323,6 +2361,8 @@ def local_mass_reservoir_scatter(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         Mvir = m.get(snap, 'Mvir')
         StellarMass = m.get(snap, 'StellarMass')
         w = np.where((m.get(snap, 'Type') == 0) & (Mvir > 0.0) & (StellarMass > 0.0))[0]
@@ -2367,6 +2407,8 @@ def local_spatial_distribution(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         w = np.where((m.get(snap, 'Mvir') > 0.0) & (m.get(snap, 'StellarMass') > 1.0e9))[0]
         kde_points[m].add(m.get(snap, 'GalaxyIndex')[w], w, m.get(snap, 'Posx')[w], m.get(snap, 'Posy')[w], m.get(snap, 'Posz')[w])
 
@@ -2410,6 +2452,8 @@ def local_spatial_distribution_3d_box(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         w = np.where((m.get(snap, 'Mvir') > 0.0) & (m.get(snap, 'StellarMass') > 1.0e9))[0]
         kde_points[m].add(m.get(snap, 'GalaxyIndex')[w], w, m.get(snap, 'Posx')[w], m.get(snap, 'Posy')[w], m.get(snap, 'Posz')[w])
 
@@ -2465,6 +2509,8 @@ def local_star_formation_rate(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         w2 = np.where(StellarMass > 0.01)[0]
         with np.errstate(divide='ignore'):
@@ -2506,6 +2552,8 @@ def local_mass_loading_vs_vvir(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         MassLoading = m.get(snap, 'MassLoading')
         w = np.where((m.get(snap, 'StellarMass') > 0.0) & (MassLoading > 0.0))[0]
         n_sel[m].add(len(w))
@@ -2547,6 +2595,8 @@ def local_stellar_vs_halo_mass_by_regime(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         Mvir = m.get(snap, 'Mvir')
         StellarMass = m.get(snap, 'StellarMass')
         w = np.where((Mvir > 0.0) & (StellarMass > 0.0))[0]
@@ -2641,6 +2691,8 @@ def local_ssfr_vs_stellar_mass(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         StellarMass = m.get(snap, 'StellarMass')
         w2 = np.where(StellarMass > 0.0)[0]
         starformationrate = (m.get(snap, 'SfrDisk')[w2] + m.get(snap, 'SfrBulge')[w2])
@@ -2692,6 +2744,8 @@ def local_concentration_vs_mvir(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         Type = m.get(snap, 'Type')
         Mvir = m.get(snap, 'Mvir')
         StellarMass = m.get(snap, 'StellarMass')
@@ -2742,6 +2796,8 @@ def local_sfr_vs_halo_accretion_rate(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         SFR = m.get(snap, 'SfrDisk') + m.get(snap, 'SfrBulge')
         HaloAccretionRate = m.get(snap, 'mdot_cool') + m.get(snap, 'mdot_stream')
         w = np.where((m.get(snap, 'Type') == 0) & (SFR > 0.0) & (HaloAccretionRate > 0.0))[0]
@@ -2790,6 +2846,8 @@ def local_cooling_rate_vs_mvir(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         tcool = m.get(snap, 'CoolingRate')
         Mvir = m.get(snap, 'Mvir')
         w = np.where((m.get(snap, 'Type') == 0) & (Mvir > 0.0) & (tcool > 0.0) & (m.get(snap, 'Rvir') > 0.0))[0]
@@ -2844,6 +2902,8 @@ def local_cgm_fraction_vs_mvir(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         Mvir = m.get(snap, 'Mvir')
         with np.errstate(divide='ignore', invalid='ignore'):
             CGM_fraction = np.log10(m.get(snap, 'CGMgas') / (m.BaryonFrac * Mvir))
@@ -2886,6 +2946,8 @@ def local_ejection_efficiency_vs_vvir(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         sfr = m.get(snap, 'SfrDisk') + m.get(snap, 'SfrBulge')
         MassLoading = m.get(snap, 'MassLoading')
         Vvir = m.get(snap, 'Vvir')
@@ -2961,6 +3023,8 @@ def local_disk_radius_vs_stellar_mass(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         DiskRadius = m.get(snap, 'DiskRadius') * m.UnitLength_kpc * 1.68  # kpc/h, effective radius
         Rvir = m.get(snap, 'Rvir') * m.UnitLength_kpc  # kpc/h
         with np.errstate(divide='ignore'):
@@ -3036,6 +3100,8 @@ def local_half_mass_radius_vs_stellar_mass(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         DiskRadius = m.get(snap, 'DiskRadius') * m.UnitLength_kpc * 1.68  # kpc/h, half-mass
         BulgeRadius = m.get(snap, 'BulgeRadius') * m.UnitLength_kpc        # kpc/h, half-mass
         StellarMass = m.get(snap, 'StellarMass')
@@ -3081,6 +3147,8 @@ def local_h2_fraction_vs_stellar_mass(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         H2Gas = m.get(snap, 'H2gas')
         HIGas = m.get(snap, 'H1gas')
         StellarMass = m.get(snap, 'StellarMass')
@@ -3200,6 +3268,8 @@ def local_sed_luminosity_functions(models):
           for name in ('Mag', 'MagNoDust')}
 
     def add(m):
+        if m.local_snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         for (mm, band, name), hist in lf.items():
             if mm is m:
                 mags = m.get_sed(m.local_snap, f'{name}_{band}')
@@ -3252,6 +3322,8 @@ def local_sed_infrared_luminosity_functions(models):
     ir = {(m, field): Hist(ir_edges) for m in use for field, _, _ in SED_VACCARI if field in m.sed_fields}
 
     def add(m):
+        if m.local_snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         if m in n_lir:
             n_lir[m].add(np.count_nonzero(m.get_sed(m.local_snap, 'LIR') > 0))
             for field, wavelength, _ in SED_VACCARI:
@@ -3305,6 +3377,8 @@ def local_sed_colours(models):
                     colour_hists[m, row, mr, name] = Hist(edges)
 
     def add(m):
+        if m.local_snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         for (mm, row, mr, name), hist in colour_hists.items():
             if mm is m:
                 blue, red = SED_COLOURS[row][:2]
@@ -3354,6 +3428,8 @@ def local_sed_spectra(models):
 
     def add(m):
         snap = m.local_snap
+        if snap != m.active:    # (run_plots reads one snapshot at a time)
+            return
         for k, (lo, hi) in enumerate(spectra_bins):
             if (m, k) in picks:
                 mass = m.get(snap, 'StellarMass')
@@ -3452,7 +3528,7 @@ def history_rcool_to_rvir_above_mshock(models):
     def add(m):
         for k, target_z in enumerate([0.0, 2.0, 6.0]):
             snap = int(np.argmin(np.abs(np.array(m.redshifts) - target_z)))
-            if snap not in m.history_snaps:
+            if snap not in m.history_snaps or snap != m.active:
                 continue
             Mvir = m.get(snap, 'Mvir')
             if Mvir.size == 0:
@@ -3557,6 +3633,8 @@ def history_stellar_mass_function_z(models):
 
     def add(m):
         for k, snap in enumerate(smf_snaps(m)):
+            if snap != m.active:    # (run_plots reads one snapshot at a time)
+                continue
             if snap in m.history_snaps:
                 sm = m.get(snap, 'StellarMass')
                 smf_hists[m, k].add(np.log10(sm[sm > 0.0]))
@@ -3658,7 +3736,8 @@ def history_sfr_density(models):
     sfr_sums = {m: Sum(len(m.history_snaps)) for m in models}
 
     def add(m):
-        sfr_sums[m].add([np.sum(m.get(s, 'SfrDisk') + m.get(s, 'SfrBulge'), dtype=np.float64) for s in m.history_snaps])
+        sfr_sums[m].add([np.sum(m.get(s, 'SfrDisk') + m.get(s, 'SfrBulge'), dtype=np.float64) if s == m.active else 0.0
+                         for s in m.history_snaps])
 
     def draw(models):
         print('Plotting SFR density evolution for all galaxies')
@@ -4195,7 +4274,7 @@ def history_black_hole_mass_function(models):
         for i, target_z in enumerate(bhmf_targets):
             snap_idx = int(np.argmin(np.abs(np.array(m.redshifts) - target_z)))
             n = 0
-            if snap_idx in m.history_snaps:
+            if snap_idx in m.history_snaps and snap_idx == m.active:
                 bh = m.get(snap_idx, 'BlackHoleMass')
                 bh_masses = np.log10(bh[bh > 0.0])
                 n = len(bh_masses)
@@ -4828,7 +4907,7 @@ def history_central_satellite_counts(models):
     cs_counts = {m: Sum((len(m.history_snaps), 2)) for m in models}
 
     def add(m):
-        types = [m.get(snap, 'Type') for snap in m.history_snaps]
+        types = [m.get(snap, 'Type') if snap == m.active else np.zeros(0) for snap in m.history_snaps]
         cs_counts[m].add([(np.count_nonzero(t == 0), np.count_nonzero(t >= 1)) for t in types])
 
     def draw(models):
@@ -4882,7 +4961,7 @@ def history_central_satellite_fraction(models):
     csf_counts = {m: Sum((len(m.history_snaps), 3)) for m in models}
 
     def add(m):
-        types = [m.get(snap, 'Type') for snap in m.history_snaps]
+        types = [m.get(snap, 'Type') if snap == m.active else np.zeros(0) for snap in m.history_snaps]
         csf_counts[m].add([(len(t), np.count_nonzero(t == 0), np.count_nonzero(t >= 1)) for t in types])
 
     def draw(models):
@@ -5137,6 +5216,8 @@ def history_sed_evolution(models):
 
     def add(m):
         for snap in m.history_snaps:
+            if snap != m.active:    # (run_plots reads one snapshot at a time)
+                continue
             for field in (sed_mag_field, 'LIR'):
                 if (m, snap, field) in sed_stats:
                     values = m.get_sed(snap, field)

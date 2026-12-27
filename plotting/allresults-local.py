@@ -552,9 +552,10 @@ def read_hdf(filepaths, snap_num, param):
 
 class LazyFields:
     """
-    The galaxy fields of one snapshot, each read when first used (gals.StellarMass) and
-    kept until clear(), which runs before each plot, so a plot holds only the fields it
-    uses. A field a plot assigns (gals.Mvir = ...) holds until the next clear().
+    The galaxy fields of one snapshot in the file being read, each read when first used
+    (gals.StellarMass) and kept for every figure until clear(), which run_plots calls before
+    the next file, so each field is read once. They are read-only, so no figure can change
+    what the next one sees.
     """
 
     def __init__(self):
@@ -570,7 +571,10 @@ class LazyFields:
             loaders = self.__dict__['_loaders']
             if name not in loaders:
                 raise AttributeError(name)
-            values[name] = loaders[name]()
+            value = loaders[name]()
+            if isinstance(value, np.ndarray):
+                value.flags.writeable = False
+            values[name] = value
         return values[name]
 
     def __setattr__(self, name, value):
@@ -958,9 +962,9 @@ class Points:
 def run_plots(plots, files, start_file, clear):
     """
     plots: functions returning (add, draw). Every file of this task is read in turn:
-    start_file(path) points the fields at it, each figure's add() sees it, and clear() drops
-    the fields it read before the next figure. Then every figure is drawn (every rank takes
-    part in each draw).
+    start_file(path) points the fields at it, each figure's add() sees it (each field is read
+    once, for every figure), and clear() drops them before the next file. Then every figure
+    is drawn (every rank takes part in each draw).
     """
     global FILE_INDEX
     parts = [plot() for plot in plots]
@@ -970,7 +974,7 @@ def run_plots(plots, files, start_file, clear):
         for add, _ in parts:
             if add is not None:
                 add()
-                clear()
+        clear()
         if IS_ROOT:
             _builtin_print(f'  read file {k + 1} of {len(files)} (rank 0)', flush=True)
     for _, draw in parts:
@@ -2360,7 +2364,6 @@ if __name__ == '__main__':
                     values = getattr(gals, name)
                     halo_stats[name].add(log_mvir, np.add.reduceat(values[halo_order], halo_starts)[halo_pos] / cen_mvir)
                     Baryons = values.copy() if Baryons is None else np.add(Baryons, values, out=Baryons)
-                    delattr(gals, name)
                 halo_stats['Baryons'].add(log_mvir, np.add.reduceat(Baryons[halo_order], halo_starts)[halo_pos] / cen_mvir)
 
         def draw():
