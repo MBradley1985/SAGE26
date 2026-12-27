@@ -21,7 +21,8 @@
 #
 # Within a file each snapshot is read once and every figure uses it before the next.
 #
-# 4 tasks (4 CPUs). The memory a task needs is set by the largest file, so size each run
+# 4 tasks (4 CPUs). Big files are read in pieces (cut between halos) shared evenly over the
+# tasks, so every task needs about the same memory, set by the piece size. Size each run
 # first, on the login node (reads only the file headers, a few seconds):
 #   bash run_allresults.slurm --size Full_Sims/ShinUchuu
 #   SCRIPTS=local bash run_allresults.slurm --size Full_Sims/Uchuu
@@ -47,10 +48,11 @@ fi
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 
 # bash run_allresults.slurm --size DIR: on the login node, read the files' headers only and
-# print the sbatch line with the memory and time this run needs (from the costs measured on
-# mini-Millennium: per task, local 0.3 GB + 450 B per galaxy of its largest file, history
-# 0.6 GB + 190 B per galaxy of the largest snapshot of its largest file, compare 0.6 GB +
-# 360 B; CPU ~6.5 us per galaxy for local, ~1.5 us per galaxy per snapshot for history).
+# print the sbatch line with the memory and time this run needs. Files are read in pieces of
+# at most ALLRESULTS_PIECE_GALAXIES (default 4e6) galaxies, so a task's memory is set by the
+# largest piece (measured on mini-Millennium tiled 30x: local 0.5 GB + 180 B per galaxy of
+# the piece, history 0.55 GB + 215 B, compare 0.9 GB + 200 B; CPU ~6.5 us per galaxy for
+# local, ~1.5 us per galaxy per snapshot for history).
 if [[ "$1" == "--size" ]]; then
   shift
   SCRIPTS=${SCRIPTS:-"local history"} exec "${PYTHON:-python3}" - "$@" <<'PY'
@@ -69,11 +71,15 @@ for f in files:
                 n[f, int(g[5:])] = h[g]['GalaxyIndex'].shape[0]
 snaps = sorted({s for _, s in n})
 local = int(os.environ.get('SNAP', snaps[-1]))
+piece = int(float(os.environ.get('ALLRESULTS_PIECE_GALAXIES', 4e6)))
 n_local = [n.get((f, local), 0) for f in files]
 n_file_max = [max(n.get((f, s), 0) for s in snaps) for f in files]
-mem = {'local': 300 + 450e-6 * max(n_local),
-       'history': 600 + 190e-6 * max(n_file_max),
-       'compare': 600 + 360e-6 * max(n_local)}
+K = [max(1, math.ceil(m / piece)) for m in n_file_max]    # pieces per file, as the scripts cut them
+p_local = max(math.ceil(a / k) for a, k in zip(n_local, K))
+p_any = max(math.ceil(a / k) for a, k in zip(n_file_max, K))
+mem = {'local': 500 + 180e-6 * p_local,
+       'history': 550 + 215e-6 * p_any,
+       'compare': 900 + 200e-6 * p_any}
 cpu = {'local': 6.5e-6 * sum(n_local),
        'history': 1.5e-6 * sum(n.values()),
        'compare': 6.5e-6 * sum(n_local) + 1.5e-6 * sum(n.values())}
@@ -84,6 +90,8 @@ minutes = int(math.ceil(hours * 4)) * 15
 print(f'{len(files)} files; snapshots {snaps[0]}-{snaps[-1]} ({len(snaps)}); local snapshot {local}')
 print(f'galaxies at snapshot {local}: {sum(n_local):.4g} (largest file {max(n_local):.4g}); '
       f'largest file at any snapshot {max(n_file_max):.4g}')
+print(f'read in {sum(K)} pieces of at most {piece:.3g} galaxies: largest piece {p_local:.4g} at '
+      f'snapshot {local}, {p_any:.4g} at any snapshot')
 for s in scripts:
     print(f'  {s}: ~{mem[s] / 1000:.1f} GB per task, ~{cpu[s] / 3600:.1f} CPU-h')
 extra = '' if scripts == ['local', 'history'] else f'--export=ALL,SCRIPTS="{" ".join(scripts)}" '

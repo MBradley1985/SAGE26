@@ -583,31 +583,6 @@ def gather(*arrays):
     return out if len(arrays) != 1 else out[0]
 
 
-def assign_files(files, group):
-    """
-    This rank's share of the files: a run of whole files, in order, as SAGE26 hands out its
-    tree files (so gathered points come in file order), cut where the galaxies in group
-    divide most evenly between the ranks.
-    """
-    if NRANKS == 1:
-        return list(files)
-    sizes = None
-    if IS_ROOT:
-        sizes = []
-        for fp in files:
-            with h5.File(fp, 'r') as f:
-                sizes.append(len(f[group]['GalaxyIndex']) if group in f and 'GalaxyIndex' in f[group] else 0)
-    sizes = np.asarray(bcast(sizes), dtype=np.float64)
-    if len(files) < NRANKS:
-        print(f'  {NRANKS} ranks but only {len(files)} files: {NRANKS - len(files)} rank(s) have nothing to read')
-    # file i goes to the rank whose share holds the middle of its galaxies
-    middle = np.cumsum(sizes) - 0.5 * sizes
-    owner = np.minimum((middle / max(sizes.sum(), 1.0) * NRANKS).astype(int), NRANKS - 1)
-    if sizes.sum() == 0:
-        owner = np.arange(len(files)) * NRANKS // max(len(files), 1)
-    return [fp for fp, r in zip(files, owner) if r == RANK]
-
-
 _layouts = {}         # (file, group) -> {dataset: (shape, dtype)}, None if no such group
 
 
@@ -624,39 +599,142 @@ def _layout(filepath, group):
     return _layouts[key]
 
 
+# A file bigger than PIECE_GALAXIES (at any snapshot) is read in pieces, so a task's memory
+# is set by the piece, not by the biggest file. Pieces are cut where the halo changes (a
+# halo's galaxies are stored together), so no halo is split.
+PIECE_GALAXIES = int(float(os.environ.get('ALLRESULTS_PIECE_GALAXIES', 4e6)))
+
+
+class Piece:
+    """
+    Part k of K of one model file: the same part (galaxies between two cuts) at every
+    snapshot, and in the SED file beside it (on(path)), the cuts taken from the model file.
+    """
+
+    def __init__(self, path, k, K, cuts_from=None):
+        self.path, self.k, self.K = path, k, K
+        self.cuts_from = path if cuts_from is None else cuts_from
+
+    def on(self, path):
+        """The same galaxies in another file written beside the model file (its SED file)."""
+        return Piece(path, self.k, self.K, self.cuts_from)
+
+    def rows(self, group):
+        """First and last+1 rows of this piece in group."""
+        cuts = _piece_cuts(self.cuts_from, group, self.K)
+        return cuts[self.k], cuts[self.k + 1]
+
+    def size(self, group):
+        start, stop = self.rows(group)
+        return stop - start
+
+
+_cuts = {}    # (file, group, K) -> the K + 1 row cuts
+
+
+def _piece_cuts(path, group, K):
+    """Rows that cut a file's group into K pieces of about equal size, each at a halo boundary."""
+    key = (path, group, K)
+    if key not in _cuts:
+        layout = _layout(path, group)
+        n = layout['GalaxyIndex'][0][0] if layout and 'GalaxyIndex' in layout else 0
+        cuts = [0]
+        with h5.File(path, 'r') as f:
+            cgi = f[group]['CentralGalaxyIndex'] if K > 1 and n > 0 and 'CentralGalaxyIndex' in layout else None
+            for j in range(1, K):
+                c = max(j * n // K, cuts[-1])
+                if cgi is not None and 0 < c < n:
+                    step = 4096
+                    while True:    # move the cut on to the first row of the next halo
+                        window = cgi[c - 1:min(c - 1 + step, n)]
+                        change = np.flatnonzero(window[1:] != window[:-1])
+                        if change.size:
+                            c += int(change[0])
+                            break
+                        if c - 1 + step >= n:
+                            c = n
+                            break
+                        step *= 4
+                cuts.append(c)
+        cuts.append(n)
+        _cuts[key] = cuts
+    return _cuts[key]
+
+
+def _galaxies_per_snapshot(path):
+    with h5.File(path, 'r') as f:
+        return {g: len(f[g]['GalaxyIndex']) for g in f if g.startswith('Snap_') and 'GalaxyIndex' in f[g]}
+
+
+def assign_pieces(files, groups):
+    """
+    This rank's share of the files, as pieces (see Piece): a run of pieces, in file order, as
+    SAGE26 hands out its tree files (so gathered points come in file order), cut where the
+    galaxies in groups divide most evenly between the ranks. The pieces do not depend on the
+    number of ranks.
+    """
+    plan = None
+    if IS_ROOT:
+        plan = []
+        for fp in files:
+            n = _galaxies_per_snapshot(fp)
+            K = max(1, int(np.ceil(max(n.values(), default=0) / PIECE_GALAXIES)))
+            weight = sum(n.get(g, 0) for g in groups) / K
+            plan += [(fp, k, K, weight) for k in range(K)]
+    plan = bcast(plan)
+    pieces = [Piece(fp, k, K) for fp, k, K, _ in plan]
+    if NRANKS == 1:
+        return pieces
+    sizes = np.array([w for *_, w in plan], dtype=np.float64)
+    if len(pieces) < NRANKS:
+        print(f'  {NRANKS} ranks but only {len(pieces)} pieces: {NRANKS - len(pieces)} rank(s) have nothing to read')
+    # piece i goes to the rank whose share holds the middle of its galaxies
+    middle = np.cumsum(sizes) - 0.5 * sizes
+    owner = np.minimum((middle / max(sizes.sum(), 1.0) * NRANKS).astype(int), NRANKS - 1)
+    if sizes.sum() == 0:
+        owner = np.arange(len(pieces)) * NRANKS // max(len(pieces), 1)
+    return [p for p, r in zip(pieces, owner) if r == RANK]
+
+
 def _read_field(filepaths, group, field, fill_missing=False):
     """
-    Read one field of one snapshot group from these files (this rank's share) into a single
-    array, allocated once at its full length and filled file by file, so the peak memory is
+    Read one field of one snapshot group from these files or pieces of files (Piece) into a
+    single array, allocated once at its full length and filled in turn, so the peak memory is
     the result itself. Floats are kept in single precision, as SAGE writes them. With
     fill_missing, files whose output lacks the field (OutputFields) give NaN rows; the second
     value returned says whether that happened.
     """
     sizes, dtype, shape, missing = [], None, (), False
-    for filepath in filepaths:
+    for entry in filepaths:
+        filepath = entry.path if isinstance(entry, Piece) else entry
         layout = _layout(filepath, group)
         n = 0
         if layout is not None:
+            if isinstance(entry, Piece):
+                start, stop = entry.rows(group)
+            else:
+                start, stop = 0, (layout['GalaxyIndex'][0][0] if 'GalaxyIndex' in layout else
+                                  layout[field][0][0] if field in layout else 0)
             if field in layout:
-                n = layout[field][0][0]
+                n = stop - start
                 if n > 0 and dtype is None:
                     dtype, shape = layout[field][1], layout[field][0][1:]
             elif fill_missing and 'GalaxyIndex' in layout:
-                n = layout['GalaxyIndex'][0][0]
+                n = stop - start
                 missing = missing or n > 0
                 n = -n    # NaN rows
-        sizes.append(n)
-    total = sum(abs(n) for n in sizes)
+        sizes.append((n, start if layout is not None else 0))
+    total = sum(abs(n) for n, _ in sizes)
     if total == 0:
         return np.array([], dtype=np.float32), missing
     if dtype is None or dtype.kind == 'f' or missing:
         dtype = np.float32
     out = np.empty((total,) + shape, dtype=dtype)
     i = 0
-    for filepath, n in zip(filepaths, sizes):
+    for entry, (n, start) in zip(filepaths, sizes):
         if n > 0:
-            with h5.File(filepath, 'r') as f:
-                out[i:i + n] = f[group][field][...]
+            with h5.File(entry.path if isinstance(entry, Piece) else entry, 'r') as f:
+                out[i:i + n] = f[group][field][start:start + n]
         elif n < 0:
             out[i:i - n] = np.nan
         i += abs(n)
@@ -664,6 +742,7 @@ def _read_field(filepaths, group, field, fill_missing=False):
 
 
 FILE_INDEX = 0        # index, in its model's file list, of the file being read
+ROW_OFFSET = 0        # row in that file (at the snapshot being read) of the first galaxy of the piece
 
 
 def median_or_nan(x):
@@ -846,7 +925,7 @@ class Points:
                 self.values = [np.asarray(v)[:0] for v in values]
             return
         h = _hash01(ids)
-        order = np.int64(FILE_INDEX) * 2**40 + np.asarray(rows, dtype=np.int64)
+        order = np.int64(FILE_INDEX) * 2**40 + ROW_OFFSET + np.asarray(rows, dtype=np.int64)
         if self.values is None:
             self.values = [np.asarray(v)[:0] for v in values]
         self.hash = np.concatenate([self.hash, h])
@@ -942,7 +1021,7 @@ class Model:
         self.fields = bcast(fields)
         # this rank's share of the files, the same at every snapshot (SAGE26 writes each tree's
         # galaxies to one file), and the SED files beside them (rank 0 checks them all)
-        self.rank_files = assign_files(self.files, f'Snap_{max(self.available_snapshots)}')
+        self.rank_files = assign_pieces(self.files, [f'Snap_{s}' for s in self.available_snapshots])
         all_sed = bcast(find_sed_files(self.files, f'Snap_{self.local_snap}') if IS_ROOT else None)
         self.has_sed = bool(all_sed)
         self.all_sed = all_sed or []
@@ -967,10 +1046,11 @@ class Model:
     def redshift(self, snap):
         return self.redshifts[snap]
 
-    def start_file(self, path):
-        """Read from this file (one of rank_files; None for none) from now on."""
-        self.current = path
-        self.current_sed = self.all_sed[self.files.index(path)] if path is not None and self.all_sed else None
+    def start_file(self, piece):
+        """Read from this piece of a file (one of rank_files; None for none) from now on."""
+        self.current = piece
+        self.current_sed = (piece.on(self.all_sed[self.files.index(piece.path)])
+                            if piece is not None and self.all_sed else None)
         self.clear()
         self._masks.clear()
         self._mask_all.clear()
@@ -994,7 +1074,7 @@ class Model:
         A field at a snapshot other than the one being read: no galaxies (that snapshot's
         turn comes, so a figure adding up over snapshots counts each once).
         """
-        layout = None if sed or self.current is None else _layout(self.current, f'Snap_{snap}')
+        layout = None if sed or self.current is None else _layout(self.current.path, f'Snap_{snap}')
         dtype = layout[field][1] if layout and field in layout else np.float32
         return np.zeros(0, dtype=np.float32 if sed or np.issubdtype(dtype, np.floating) else dtype)
 
@@ -1058,7 +1138,7 @@ class Model:
 
     def rows(self, snap, w):
         """The rows in the current file of the galaxies w (indices as in get)."""
-        return np.flatnonzero(self.mask(snap))[w]
+        return np.flatnonzero(self.mask(snap))[w] + self.current.rows(f'Snap_{snap}')[0]
 
     def get_spectra(self, snap, file_index, rows):
         """
@@ -1125,14 +1205,15 @@ def run_plots(plots, models):
                       'between': second[0] if second else None, 'add2': second[1] if second else None})
 
     def read_files(key, note):
-        global FILE_INDEX
+        global FILE_INDEX, ROW_OFFSET
         for k_model, m in enumerate(models):
             snaps = range(0, max(max(m.history_snaps), m.local_snap) + 1)
-            for k, path in enumerate(m.rank_files):
-                FILE_INDEX = m.files.index(path)
-                m.start_file(path)
+            for k, piece in enumerate(m.rank_files):
+                FILE_INDEX = m.files.index(piece.path)
+                m.start_file(piece)
                 for snap in snaps:    # each snapshot read once, for every figure
                     m.active = snap
+                    ROW_OFFSET = piece.rows(f'Snap_{snap}')[0] if _layout(piece.path, f'Snap_{snap}') else 0
                     for part in parts:
                         if part[key] is None or part['failed'] or k_model in part['missing']:
                             continue
@@ -1147,7 +1228,7 @@ def run_plots(plots, models):
                     m.clear()
                 m.active = None
                 if IS_ROOT:
-                    _builtin_print(f'  {m.label}: read file {k + 1} of {len(m.rank_files)}{note} (rank 0)', flush=True)
+                    _builtin_print(f'  {m.label}: read piece {k + 1} of {len(m.rank_files)}{note} (rank 0)', flush=True)
             m.start_file(None)
 
     read_files('add', '')
