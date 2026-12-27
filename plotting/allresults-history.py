@@ -10,6 +10,7 @@ import re
 import atexit
 import collections
 import pickle
+import resource
 import subprocess
 import sys
 import time
@@ -498,15 +499,15 @@ def assign_pieces(files, groups):
     """
     This rank's share of the files, as pieces (see Piece): a run of pieces, in file order, as
     SAGE26 hands out its tree files (so gathered points come in file order), cut where the
-    galaxies in groups divide most evenly between the ranks. The pieces do not depend on the
-    number of ranks.
+    galaxies in groups divide most evenly between the ranks. Pieces are sized by the largest of
+    groups (the snapshots this script reads) and do not depend on the number of ranks.
     """
     plan = None
     if IS_ROOT:
         plan = []
         for fp in files:
             n = _galaxies_per_snapshot(fp)
-            K = max(1, int(np.ceil(max(n.values(), default=0) / PIECE_GALAXIES)))
+            K = max(1, int(np.ceil(max([n.get(g, 0) for g in groups], default=0) / PIECE_GALAXIES)))
             weight = sum(n.get(g, 0) for g in groups) / K
             plan += [(fp, k, K, weight) for k in range(K)]
     plan = bcast(plan)
@@ -529,6 +530,9 @@ def assign_pieces(files, groups):
 # memory, so the task does not sit waiting on the disk. h5py holds Python's lock while it
 # reads, so a thread could not do this. ALLRESULTS_READ_AHEAD=0 turns it off.
 READ_AHEAD_ON = os.environ.get('ALLRESULTS_READ_AHEAD', '1') != '0'
+# SAGE26 writes small HDF5 chunks, so a read is many small requests to the disk and one reader
+# spends most of its time waiting on each: several read in parallel (they hardly use the CPU).
+READERS = max(1, int(os.environ.get('ALLRESULTS_READERS', 4)))
 TEST_READ_DELAY = float(os.environ.get('ALLRESULTS_TEST_READ_DELAY', 0))    # (tests: a slow disk)
 FIELDS_USED = {}    # (group, 'model' or 'sed') -> the fields read at that snapshot, in order
 SED_BESIDE = {}     # model file -> the SED file beside it
@@ -575,8 +579,10 @@ while True:
 """
 
     def __init__(self):
-        self.proc = None
-        self.pending = collections.deque()    # keys asked for, replies not yet taken
+        self.procs = []                       # the reader processes
+        self.pending = []                     # for each, the keys asked of it, replies not yet taken
+        self.asked = {}                       # key -> the reader asked for it
+        self.turn = 0
         self.ready = {}                       # key -> (shared memory name, dtype, shape)
         self.keep = set()                     # the units whose fields may be held
         self.hits = self.misses = 0
@@ -607,35 +613,39 @@ while True:
         self.keep = {u for _, u in self.units(piece, group) + nxt}
         for key in [k for k in self.ready if k[:4] not in self.keep]:
             self._drop(self.ready.pop(key))
-        asked = False
         for role, unit in nxt:
             fields = FIELDS_USED.get((next_group, role), ())
             layout = _layout(unit[0], next_group) if fields else None
             if not layout or unit[3] <= unit[2]:
                 continue
-            if self.proc is None:
-                self.proc = subprocess.Popen([sys.executable, '-c', self.CODE],
-                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            if not self.procs:
+                self.procs = [subprocess.Popen([sys.executable, '-c', self.CODE],
+                                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                              for _ in range(READERS)]
+                self.pending = [collections.deque() for _ in self.procs]
                 atexit.register(self.close)
             for field in fields:
                 key = unit + (field,)
-                if field in layout and key not in self.ready and key not in self.pending:
-                    pickle.dump((unit[0], next_group, field, unit[2], unit[3]), self.proc.stdin)
-                    self.pending.append(key)
-                    asked = True
-        if asked:
-            self.proc.stdin.flush()
+                if field in layout and key not in self.ready and key not in self.asked:
+                    r = self.turn = (self.turn + 1) % len(self.procs)
+                    pickle.dump((unit[0], next_group, field, unit[2], unit[3]), self.procs[r].stdin)
+                    self.procs[r].stdin.flush()
+                    self.pending[r].append(key)
+                    self.asked[key] = r
 
     def fill(self, path, group, field, start, stop, out):
         """Copy the field into out if it was read ahead (True), else False."""
         key = (path, group, start, stop, field)
-        while key not in self.ready and key in self.pending:
-            got = self.pending.popleft()
-            reply = pickle.load(self.proc.stdout)
-            if got[:4] in self.keep:
-                self.ready[got] = reply
-            else:
-                self._drop(reply)
+        if key not in self.ready and key in self.asked:
+            r = self.asked[key]
+            while key not in self.ready:
+                got = self.pending[r].popleft()
+                del self.asked[got]
+                reply = pickle.load(self.procs[r].stdout)
+                if got[:4] in self.keep:
+                    self.ready[got] = reply
+                else:
+                    self._drop(reply)
         reply = self.ready.pop(key, None)
         if reply is None or reply[0] == 'error':
             self.misses += 1
@@ -653,21 +663,22 @@ while True:
 
     def close(self):
         """Free everything read ahead and stop the helper."""
-        if self.proc is None:
-            return
-        while self.pending:
-            self.pending.popleft()
-            self._drop(pickle.load(self.proc.stdout))
+        for proc, pending in zip(self.procs, self.pending):
+            while pending:
+                pending.popleft()
+                self._drop(pickle.load(proc.stdout))
         for reply in self.ready.values():
             self._drop(reply)
         self.ready.clear()
-        try:
-            pickle.dump(None, self.proc.stdin)
-            self.proc.stdin.close()
-        except (BrokenPipeError, ValueError):
-            pass
-        self.proc.wait()
-        self.proc = None
+        self.asked.clear()
+        for proc in self.procs:
+            try:
+                pickle.dump(None, proc.stdin)
+                proc.stdin.close()
+            except (BrokenPipeError, ValueError):
+                pass
+            proc.wait()
+        self.procs, self.pending = [], []
 
 
 READ_AHEAD = ReadAhead()
@@ -1166,15 +1177,16 @@ def report_timing(t0, t_read_end, t_draw_start, t_end):
     read_wall, read_cpu = READ_TIME
     row = [t_read_end[0] - t0[0], t_read_end[1] - t0[1], read_wall, read_cpu,
            t_draw_start[0] - t_read_end[0], t_end[0] - t_draw_start[0], t_end[1] - t_draw_start[1],
-           READ_AHEAD.hits, READ_AHEAD.misses]
+           READ_AHEAD.hits, READ_AHEAD.misses, resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+           + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime]
     rows = COMM.gather(row, root=0) if NRANKS > 1 else [row]
     if not IS_ROOT:
         return
     print('\nTime per task, s (CPU in brackets):')
-    print('  task   pieces        of which reading    then waiting   drawing        fields read ahead')
-    for r, (pw, pc, rw, rc, wait, dw, dc, hits, misses) in enumerate(rows):
+    print('  task   pieces        of which reading    then waiting   drawing        fields read ahead   readers\' CPU')
+    for r, (pw, pc, rw, rc, wait, dw, dc, hits, misses, helpers) in enumerate(rows):
         print(f'  {r:4d}  {pw:7.0f} ({pc:6.0f})  {rw:7.0f} ({rc:6.0f})  {wait:9.0f}  {dw:7.0f} ({dc:5.0f})'
-              f'  {hits} of {hits + misses}')
+              f'  {hits:7d} of {hits + misses:<7d}  {helpers:8.0f}')
 
 
 def run_plots(plots, files, start_file, clear, snaps):
