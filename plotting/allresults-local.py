@@ -417,6 +417,11 @@ def mass_bins_from(low):
     return low + MASS_SHIFT
 
 
+def mass_cut(mass):
+    """A mass threshold (Msun) set for Millennium, lowered with the run's resolution."""
+    return mass * 10.0**MASS_SHIFT
+
+
 def _plotted_curves(ax):
     """x and y of the lines and shaded bands drawn on ax in data units (not scatter points)."""
     xs, ys = [], []
@@ -521,6 +526,39 @@ PLOT_WORKERS = max(1, int(os.environ.get('SAGE_PLOT_WORKERS') or
 _plots = []
 
 
+# One plot's peak memory per galaxy (at the largest snapshot it uses), with some headroom:
+# measured ~45 bytes (local, compare), ~52 (history), ~64 (compare's history plots).
+PLOT_BYTES_PER_GALAXY = 65
+
+
+def galaxy_count(filepaths, group):
+    """Galaxies in one snapshot group over all the files (from their layouts, no data read)."""
+    todo = [(fp, group) for fp in filepaths if (fp, group) not in _layouts]
+    for key, layout in zip(todo, _run_tasks(_layout_task, todo)):
+        _layouts[key] = layout
+    return sum(_layouts[(fp, group)]['GalaxyIndex'][0][0] for fp in filepaths
+               if _layouts[(fp, group)] and 'GalaxyIndex' in _layouts[(fp, group)])
+
+
+def plots_that_fit(galaxies):
+    """
+    How many plots to draw at once: PLOT_WORKERS, but no more than fit in the job's memory
+    (SLURM_MEM_PER_NODE or SLURM_MEM_PER_CPU, in MB) with `galaxies` in the largest snapshot.
+    """
+    mem = os.environ.get('SLURM_MEM_PER_NODE')
+    if not mem and os.environ.get('SLURM_MEM_PER_CPU'):
+        mem = float(os.environ['SLURM_MEM_PER_CPU']) * int(os.environ.get('SLURM_CPUS_PER_TASK') or 1)
+    if not mem or PLOT_WORKERS <= 1:
+        return PLOT_WORKERS
+    per_plot = galaxies * PLOT_BYTES_PER_GALAXY + 3e9
+    free = float(mem) * 1e6 - galaxies * 8 - 3e9    # less what the main process holds
+    fit = max(1, min(PLOT_WORKERS, int(free // per_plot)))
+    if fit < PLOT_WORKERS:
+        print(f'{fit} plot(s) at a time, not {PLOT_WORKERS}: that is what fits in '
+              f'{float(mem) / 1e3:.0f} GB with {galaxies:.3g} galaxies\n')
+    return fit
+
+
 def _plot_task(i):
     """Draw plot i in a worker; return the fields it found missing, and any error."""
     global READ_WORKERS
@@ -536,10 +574,10 @@ def _plot_task(i):
     return set(MISSING_FIELDS), error
 
 
-def run_plots(plots):
-    """Draw every plot: one after another, or by PLOT_WORKERS forked processes at once."""
+def run_plots(plots, galaxies):
+    """Draw every plot: one after another, or by forked processes at once (as many as fit)."""
     global _plots
-    workers = min(PLOT_WORKERS, len(plots))
+    workers = min(plots_that_fit(galaxies), len(plots))
     if workers <= 1:
         for plot in plots:
             plot()
@@ -1458,7 +1496,7 @@ if __name__ == '__main__':
         plt.figure()  # New figure
         ax = plt.subplot(111)  # 1 plot on the figure
 
-        w = np.where((gals.Type == 0) & (gals.ColdGas / (gals.StellarMass + gals.ColdGas) > 0.1) & (gals.StellarMass > 1.0e8))[0]
+        w = np.where((gals.Type == 0) & (gals.ColdGas / (gals.StellarMass + gals.ColdGas) > 0.1) & (gals.StellarMass > mass_cut(1.0e8)))[0]
         if(len(w) > dilute): w = thin(w, dilute)
     
         mass = np.log10(gals.StellarMass[w])
@@ -1569,7 +1607,7 @@ if __name__ == '__main__':
         plt.figure()  # New figure
         ax = plt.subplot(111)  # 1 plot on the figure
 
-        w = np.where((gals.BulgeMass > 1.0e8) & (gals.BlackHoleMass > 01.0e6))[0]
+        w = np.where((gals.BulgeMass > mass_cut(1.0e8)) & (gals.BlackHoleMass > mass_cut(1.0e6)))[0]
         if(len(w) > dilute): w = thin(w, dilute)
 
         bh = np.log10(gals.BlackHoleMass[w])
@@ -1641,7 +1679,7 @@ if __name__ == '__main__':
         galtype = gals.Type[w]
         sSFR = (gals.SfrDisk[w] + gals.SfrBulge[w]) / gals.StellarMass[w]
 
-        MinRange = 9.5
+        MinRange = mass_bins_from(9.5)
         MaxRange = 12.5
         Interval = 0.1
         Nbins = int((MaxRange-MinRange)/Interval)
@@ -1743,7 +1781,7 @@ if __name__ == '__main__':
     
         binwidth = 0.5
         shift = binwidth/2.0
-        mass_range = np.arange(8.5-shift, 12.5+shift, binwidth)
+        mass_range = np.arange(mass_bins_from(8.5)-shift, 12.5+shift, binwidth)
         bins = len(mass_range)
     
         fBulge_ave = np.zeros(bins)
@@ -1773,7 +1811,7 @@ if __name__ == '__main__':
             fDisk_ave[w]-fDisk_var[w], 
             facecolor='k', alpha=0.25)
     
-        plt.axis([mass_range[0], mass_range[bins-1], 0.0, 1.05])
+        plt.axis([8.5-shift, mass_range[bins-1], 0.0, 1.05])    # (lowered with resolution as the figure is saved)
 
         plt.ylabel(r'$\mathrm{Stellar\ Mass\ Fraction}$')  # Set the y...
         plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
@@ -2105,7 +2143,7 @@ if __name__ == '__main__':
         plt.figure()  # New figure
         ax = plt.subplot(111)  # 1 plot on the figure
 
-        w = np.where((gals.Type == 0) & (gals.Mvir > 1.0e10) & (gals.StellarMass > 0.0))[0]
+        w = np.where((gals.Type == 0) & (gals.Mvir > mass_cut(1.0e10)) & (gals.StellarMass > 0.0))[0]
         dilute_mass_reservoir = dilute
         if(len(w) > dilute_mass_reservoir): w = thin(w, dilute_mass_reservoir)
 
@@ -2501,7 +2539,7 @@ if __name__ == '__main__':
 
         fig, (ax_cen, ax_sat) = plt.subplots(1, 2, figsize=(16, 7), sharey=True)
 
-        base = np.where((gals.Concentration > 0) & (gals.Mvir > 0) & (gals.StellarMass > 1.0e8))[0]
+        base = np.where((gals.Concentration > 0) & (gals.Mvir > 0) & (gals.StellarMass > mass_cut(1.0e8)))[0]
         if len(base) == 0:
             print('  Skipping concentration_vs_mvir: no galaxies with Concentration > 0 and M* > 1e8.\n')
             plt.close()
@@ -2894,7 +2932,7 @@ if __name__ == '__main__':
         gals.BulgeMass = read_hdf(file_list, Snapshot, 'BulgeMass') * 1.0e10 / Hubble_h      # Msun
         SFR = read_hdf(file_list, Snapshot, 'SfrDisk') + read_hdf(file_list, Snapshot, 'SfrBulge')  # Msun/yr
 
-        w = np.where((gals.StellarMass > 1.0e8) & ((gals.DiskRadius > 0.0) | (gals.BulgeRadius > 0.0)))[0]
+        w = np.where((gals.StellarMass > mass_cut(1.0e8)) & ((gals.DiskRadius > 0.0) | (gals.BulgeRadius > 0.0)))[0]
         if len(w) == 0:
             print('  Skipping half_mass_radius_vs_stellar_mass: no galaxies with M* > 1e8 and a size.\n')
             plt.close()
@@ -2940,7 +2978,7 @@ if __name__ == '__main__':
         HIGas = read_hdf(file_list, Snapshot, 'H1gas') * 1.0e10 / Hubble_h  # Msun
         gals.StellarMass = read_hdf(file_list, Snapshot, 'StellarMass') * 1.0e10 / Hubble_h  # Msun
 
-        w = np.where((gals.StellarMass > 1.0e8) & (H2Gas + HIGas > 0.0))[0]
+        w = np.where((gals.StellarMass > mass_cut(1.0e8)) & (H2Gas + HIGas > 0.0))[0]
         if len(w) == 0:
             print('  Skipping H2_fraction_vs_stellar_mass: no galaxies with M* > 1e8 and neutral gas.\n')
             plt.close()
@@ -3030,6 +3068,6 @@ if __name__ == '__main__':
                 sed_spectra(SedFiles, Snapshot)
 
 
-    run_plots([_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19, _plot_20, _plot_21, _plot_22, _plot_23, _plot_24, _plot_25, _plot_26, _plot_27, _plot_28])
+    run_plots(galaxies=len(_thin_rank), plots=[_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19, _plot_20, _plot_21, _plot_22, _plot_23, _plot_24, _plot_25, _plot_26, _plot_27, _plot_28])
 
     report_missing_fields()

@@ -355,6 +355,11 @@ def mass_bins_from(low):
     return low + MASS_SHIFT
 
 
+def mass_cut(mass):
+    """A mass threshold (Msun) set for Millennium, lowered with the run's resolution."""
+    return mass * 10.0**MASS_SHIFT
+
+
 def _plotted_curves(ax):
     """x and y of the lines and shaded bands drawn on ax in data units (not scatter points)."""
     xs, ys = [], []
@@ -459,6 +464,39 @@ PLOT_WORKERS = max(1, int(os.environ.get('SAGE_PLOT_WORKERS') or
 _plots = []
 
 
+# One plot's peak memory per galaxy (at the largest snapshot it uses), with some headroom:
+# measured ~45 bytes (local, compare), ~52 (history), ~64 (compare's history plots).
+PLOT_BYTES_PER_GALAXY = 65
+
+
+def galaxy_count(filepaths, group):
+    """Galaxies in one snapshot group over all the files (from their layouts, no data read)."""
+    todo = [(fp, group) for fp in filepaths if (fp, group) not in _layouts]
+    for key, layout in zip(todo, _run_tasks(_layout_task, todo)):
+        _layouts[key] = layout
+    return sum(_layouts[(fp, group)]['GalaxyIndex'][0][0] for fp in filepaths
+               if _layouts[(fp, group)] and 'GalaxyIndex' in _layouts[(fp, group)])
+
+
+def plots_that_fit(galaxies):
+    """
+    How many plots to draw at once: PLOT_WORKERS, but no more than fit in the job's memory
+    (SLURM_MEM_PER_NODE or SLURM_MEM_PER_CPU, in MB) with `galaxies` in the largest snapshot.
+    """
+    mem = os.environ.get('SLURM_MEM_PER_NODE')
+    if not mem and os.environ.get('SLURM_MEM_PER_CPU'):
+        mem = float(os.environ['SLURM_MEM_PER_CPU']) * int(os.environ.get('SLURM_CPUS_PER_TASK') or 1)
+    if not mem or PLOT_WORKERS <= 1:
+        return PLOT_WORKERS
+    per_plot = galaxies * PLOT_BYTES_PER_GALAXY + 3e9
+    free = float(mem) * 1e6 - galaxies * 8 - 3e9    # less what the main process holds
+    fit = max(1, min(PLOT_WORKERS, int(free // per_plot)))
+    if fit < PLOT_WORKERS:
+        print(f'{fit} plot(s) at a time, not {PLOT_WORKERS}: that is what fits in '
+              f'{float(mem) / 1e3:.0f} GB with {galaxies:.3g} galaxies\n')
+    return fit
+
+
 def _plot_task(i):
     """Draw plot i in a worker; return the fields it found missing, and any error."""
     global READ_WORKERS
@@ -474,10 +512,10 @@ def _plot_task(i):
     return set(MISSING_FIELDS), error
 
 
-def run_plots(plots):
-    """Draw every plot: one after another, or by PLOT_WORKERS forked processes at once."""
+def run_plots(plots, galaxies):
+    """Draw every plot: one after another, or by forked processes at once (as many as fit)."""
     global _plots
-    workers = min(PLOT_WORKERS, len(plots))
+    workers = min(plots_that_fit(galaxies), len(plots))
     if workers <= 1:
         for plot in plots:
             plot()
@@ -1391,7 +1429,7 @@ if __name__ == '__main__':
         ]
         colors = plt.cm.plasma(np.linspace(0.1, 0.9, len(z_bins)))
 
-        sfr_bins = np.arange(-3.0, 3.5, 0.2)
+        sfr_bins = np.arange(mass_bins_from(-3.0), 3.5, 0.2)
         sfr_centers = sfr_bins[:-1] + 0.1
         bin_width = sfr_bins[1] - sfr_bins[0]
 
@@ -2435,6 +2473,7 @@ if __name__ == '__main__':
             plt.close()
 
 
-    run_plots([_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19])
+    run_plots(galaxies=max(galaxy_count(file_list, f'Snap_{snap}') for snap in range(FirstSnap, LastSnap + 1)),
+              plots=[_plot_01, _plot_02, _plot_03, _plot_04, _plot_05, _plot_06, _plot_07, _plot_08, _plot_09, _plot_10, _plot_11, _plot_12, _plot_13, _plot_14, _plot_15, _plot_16, _plot_17, _plot_18, _plot_19])
 
     report_missing_fields()

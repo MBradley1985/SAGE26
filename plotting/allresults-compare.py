@@ -612,6 +612,11 @@ def mass_bins_from(low):
     return low + MASS_SHIFT
 
 
+def mass_cut(mass):
+    """A mass threshold (Msun) set for Millennium, lowered with the run's resolution."""
+    return mass * 10.0**MASS_SHIFT
+
+
 def _plotted_curves(ax):
     """x and y of the lines and shaded bands drawn on ax in data units (not scatter points)."""
     xs, ys = [], []
@@ -714,6 +719,39 @@ Figure.savefig = _savefig_widened
 PLOT_WORKERS = max(1, int(os.environ.get('SAGE_PLOT_WORKERS') or
                           os.environ.get('SLURM_CPUS_PER_TASK') or 1))
 _plots, _models = [], []
+
+
+# One plot's peak memory per galaxy (at the largest snapshot it uses), with some headroom:
+# measured ~45 bytes (local, compare), ~52 (history), ~64 (compare's history plots).
+PLOT_BYTES_PER_GALAXY = 65
+
+
+def galaxy_count(filepaths, group):
+    """Galaxies in one snapshot group over all the files (from their layouts, no data read)."""
+    todo = [(fp, group) for fp in filepaths if (fp, group) not in _layouts]
+    for key, layout in zip(todo, _run_tasks(_layout_task, todo)):
+        _layouts[key] = layout
+    return sum(_layouts[(fp, group)]['GalaxyIndex'][0][0] for fp in filepaths
+               if _layouts[(fp, group)] and 'GalaxyIndex' in _layouts[(fp, group)])
+
+
+def plots_that_fit(galaxies):
+    """
+    How many plots to draw at once: PLOT_WORKERS, but no more than fit in the job's memory
+    (SLURM_MEM_PER_NODE or SLURM_MEM_PER_CPU, in MB) with `galaxies` in the largest snapshot.
+    """
+    mem = os.environ.get('SLURM_MEM_PER_NODE')
+    if not mem and os.environ.get('SLURM_MEM_PER_CPU'):
+        mem = float(os.environ['SLURM_MEM_PER_CPU']) * int(os.environ.get('SLURM_CPUS_PER_TASK') or 1)
+    if not mem or PLOT_WORKERS <= 1:
+        return PLOT_WORKERS
+    per_plot = galaxies * PLOT_BYTES_PER_GALAXY + 3e9
+    free = float(mem) * 1e6 - galaxies * 8 - 3e9    # less what the main process holds
+    fit = max(1, min(PLOT_WORKERS, int(free // per_plot)))
+    if fit < PLOT_WORKERS:
+        print(f'{fit} plot(s) at a time, not {PLOT_WORKERS}: that is what fits in '
+              f'{float(mem) / 1e3:.0f} GB with {galaxies:.3g} galaxies\n')
+    return fit
 
 
 def _plot_task(i):
@@ -1304,7 +1342,7 @@ def local_metallicity(models):
         MetalsColdGas = m.get(snap, 'MetalsColdGas')
         Type = m.get(snap, 'Type')
 
-        w = np.where((Type == 0) & (ColdGas / (StellarMass + ColdGas) > 0.1) & (StellarMass > 1.0e8))[0]
+        w = np.where((Type == 0) & (ColdGas / (StellarMass + ColdGas) > 0.1) & (StellarMass > mass_cut(1.0e8)))[0]
         w = m.thin(snap, w, dilute)
 
         mass = np.log10(StellarMass[w])
@@ -1406,7 +1444,7 @@ def local_black_hole_bulge_relationship(models):
         BulgeMass = m.get(snap, 'BulgeMass')
         BlackHoleMass = m.get(snap, 'BlackHoleMass')
 
-        w = np.where((BulgeMass > 1.0e8) & (BlackHoleMass > 01.0e6))[0]
+        w = np.where((BulgeMass > mass_cut(1.0e8)) & (BlackHoleMass > mass_cut(1.0e6)))[0]
         w = m.thin(snap, w, dilute)
 
         bh = np.log10(BlackHoleMass[w])
@@ -1473,7 +1511,7 @@ def local_quiescent_fraction(models):
         galtype = Type[w]
         sSFR = (SfrDisk[w] + SfrBulge[w]) / StellarMass[w]
 
-        MinRange = 9.5
+        MinRange = mass_bins_from(9.5)
         MaxRange = 12.5
         Interval = 0.1
         Nbins = int((MaxRange-MinRange)/Interval)
@@ -1561,7 +1599,7 @@ def local_bulge_mass_fraction(models):
 
     binwidth = 0.5
     shift = binwidth/2.0
-    mass_range = np.arange(8.5-shift, 12.5+shift, binwidth)
+    mass_range = np.arange(mass_bins_from(8.5)-shift, 12.5+shift, binwidth)
     bins = len(mass_range)
 
     for k, m in enumerate(models):
@@ -1604,7 +1642,7 @@ def local_bulge_mass_fraction(models):
             fDisk_ave[w]-fDisk_var[w],
             facecolor='k', alpha=0.25)
 
-    plt.axis([mass_range[0], mass_range[bins-1], 0.0, 1.05])
+    plt.axis([8.5-shift, mass_range[bins-1], 0.0, 1.05])    # (lowered with resolution as the figure is saved)
 
     plt.ylabel(r'$\mathrm{Stellar\ Mass\ Fraction}$')  # Set the y...
     plt.xlabel(r'$\log_{10} M_{\mathrm{stars}}\ (M_{\odot})$')  # and the x-axis labels
@@ -2173,7 +2211,7 @@ def local_concentration_vs_mvir(models):
         snap = m.local_snap
         StellarMass = m.get(snap, 'StellarMass')
         bases.append(np.where((m.get(snap, 'Concentration') > 0) & (m.get(snap, 'Mvir') > 0)
-                              & (StellarMass > 1.0e8))[0])
+                              & (StellarMass > mass_cut(1.0e8)))[0])
     vmin = min(np.log10(m.get(m.local_snap, 'StellarMass')[b]).min() for m, b in zip(models, bases) if len(b))
     vmax = max(np.log10(m.get(m.local_snap, 'StellarMass')[b]).max() for m, b in zip(models, bases) if len(b))
 
@@ -2499,7 +2537,7 @@ def local_half_mass_radius_vs_stellar_mass(models):
         BulgeMass = m.get(snap, 'BulgeMass')
         SFR = m.get(snap, 'SfrDisk') + m.get(snap, 'SfrBulge')  # Msun/yr
 
-        w = np.where((StellarMass > 1.0e8) & ((DiskRadius > 0.0) | (BulgeRadius > 0.0)))[0]
+        w = np.where((StellarMass > mass_cut(1.0e8)) & ((DiskRadius > 0.0) | (BulgeRadius > 0.0)))[0]
         if len(w) == 0:
             print(f'  {m.label}: no galaxies with M* > 1e8 and a size.')
             continue
@@ -2539,7 +2577,7 @@ def local_h2_fraction_vs_stellar_mass(models):
         HIGas = m.get(snap, 'H1gas')
         StellarMass = m.get(snap, 'StellarMass')
 
-        w = np.where((StellarMass > 1.0e8) & (H2Gas + HIGas > 0.0))[0]
+        w = np.where((StellarMass > mass_cut(1.0e8)) & (H2Gas + HIGas > 0.0))[0]
         if len(w) == 0 or not np.any(H2Gas[w] > 0.0):
             print(f'  {m.label}: no galaxies with M* > 1e8 and H2.')
             continue
@@ -3407,7 +3445,7 @@ def history_sfr_function_evolution(models):
     z_bins = HISTORY_Z_BINS
     colors = plt.cm.plasma(np.linspace(0.1, 0.9, len(z_bins)))
 
-    sfr_bins = np.arange(-3.0, 3.5, 0.2)
+    sfr_bins = np.arange(mass_bins_from(-3.0), 3.5, 0.2)
     sfr_centers = sfr_bins[:-1] + 0.1
     bin_width = sfr_bins[1] - sfr_bins[0]
 
@@ -4349,7 +4387,12 @@ if __name__ == '__main__':
     if args.only:
         plots = [p for p in plots if any(s in p.__name__ for s in args.only)]
 
-    workers = min(PLOT_WORKERS, len(plots))
+    # every model is drawn in each plot, so their largest snapshots add up
+    galaxies = sum(max((galaxy_count(m.files, f'Snap_{snap}') for snap in
+                        ([m.local_snap] if run_local else []) + (list(m.history_snaps) if run_history else [])),
+                       default=0)
+                   for m in models)
+    workers = min(plots_that_fit(galaxies), len(plots))
     if workers <= 1:
         for plot in plots:
             run_plot(plot, models)
