@@ -1,5 +1,5 @@
 #!/bin/bash
-# The allresults plotting scripts as a batch job, NT, for outputs too big for a login node
+# The allresults plotting scripts as an MPI batch job, NT, for outputs too big for a login node
 # (Uchuu, Shin-Uchuu: ~2 TB each).
 #
 # Submit from the SAGE26 directory, with what you would give the scripts on the command line:
@@ -13,21 +13,25 @@
 # so give it its own output directory:
 #   sbatch --export=ALL,SCRIPTS=compare,COMPARE_ARGS="--model output/uchuu Uchuu --model output/miniuchuu miniUchuu -o output/compare_uchuu" run_allresults.slurm
 #
-# CPUs and memory: each script draws up to cpus-per-task plots at once, each in its own
-# process reading only the fields it uses, but never more than fit in --mem: it counts the
-# galaxies first and allows ~65 bytes per galaxy per plot (at the largest snapshot), plus
-# ~3 GB each. With one plot at a time, each field is read by cpus-per-task processes.
-#   Shin-Uchuu (<=5.1e8 galaxies a snapshot), local + history: the defaults (4 CPUs, 120G)
-#   Uchuu (4.2e9 galaxies at Snap_48): one plot needs ~190 GB, so plots run one at a time:
-#     sbatch --mem=230G --export=ALL,SCRIPTS=local run_allresults.slurm ...
-# Peak memory is printed per script when /usr/bin/time works there (GNU time).
+# MPI, as SAGE26 runs: every task reads its own run of the model_N.hdf5 files (whole files,
+# split so each task has about the same number of galaxies), works out its part of every
+# figure, and task 0 combines the parts and draws. Memory is shared out the same way, so
+# 3900 MB a core is plenty when there are enough tasks; a task can hold no less than one
+# file, so tasks beyond the number of files have nothing to do (the run prints a note):
+# use at most as many tasks as the SAGE run had (its number of model_N.hdf5 files).
+#   Shin-Uchuu: 1 node, 64 tasks (the defaults)
+#   Uchuu (4.2e9 galaxies at Snap_48, 384 files): 2 nodes, 128 tasks:
+#     sbatch --nodes=2 --export=ALL,SCRIPTS=local run_allresults.slurm output/uchuu ...
+# Needs mpi4py in the Python used (pip install --user mpi4py, with the MPI module SAGE26 was
+# built with loaded); without it a multi-task run stops at once rather than draw every figure
+# in every task.
 #SBATCH --job-name=SAGE26_allresults
 #SBATCH --output=%x_%j.out
 #SBATCH --partition=milan
 #SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=4
-#SBATCH --mem=120G
+#SBATCH --ntasks-per-node=64
+#SBATCH --cpus-per-task=1
+#SBATCH --mem-per-cpu=3900M
 #SBATCH --time=1-00:00:00
 
 module purge
@@ -45,9 +49,6 @@ if [[ $# -eq 0 && "$SCRIPTS" != "compare" ]]; then
   exit 1
 fi
 
-TIMER=()
-/usr/bin/time -f "" true 2>/dev/null && TIMER=(/usr/bin/time -f "  %C: %e s, peak memory %M kB")
-
 status=0
 for s in $SCRIPTS; do
   script=plotting/allresults-$s.py
@@ -56,12 +57,15 @@ for s in $SCRIPTS; do
     status=1
     continue
   fi
-  echo "=== allresults-$s ($(date))"
+  echo "=== allresults-$s on ${SLURM_NTASKS:-1} tasks ($(date))"
   if [[ "$s" == "compare" ]]; then
     # shellcheck disable=SC2086
-    "${TIMER[@]}" "$PYTHON" "$script" $COMPARE_ARGS || status=1
+    srun "$PYTHON" "$script" $COMPARE_ARGS || status=1
   else
-    "${TIMER[@]}" "$PYTHON" "$script" "$@" || status=1
+    srun "$PYTHON" "$script" "$@" || status=1
   fi
+  echo "=== allresults-$s done ($(date))"
 done
+# peak memory of each script's tasks, when the accounting is there
+sacct -j "$SLURM_JOB_ID" --format=JobID,NTasks,MaxRSS,AveRSS,Elapsed,TotalCPU 2>/dev/null
 exit $status
