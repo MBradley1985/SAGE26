@@ -802,7 +802,10 @@ def _blk_decode(raw, mask, table):
         if table['filters'][i] == h5py.h5z.FILTER_DEFLATE:
             raw = zlib.decompress(raw)
         elif dtype.itemsize > 1:                 # shuffle: byte k of every value together
-            raw = np.frombuffer(raw, np.uint8).reshape(dtype.itemsize, -1).T.tobytes()
+            shuffled = np.frombuffer(raw, np.uint8)
+            plain = np.empty(shuffled.size, np.uint8)
+            plain.reshape(-1, dtype.itemsize).T[...] = shuffled.reshape(dtype.itemsize, -1)
+            raw = plain
     return np.frombuffer(raw, dtype)
 
 
@@ -852,6 +855,14 @@ exec(BLOCK_CODE)
 ROW_ALIGN = 8192    # readers' shares start on SAGE26's chunk boundaries
 
 
+def _shares(start, stop, n):
+    """Rows start:stop cut into at most n runs, each starting on a ROW_ALIGN boundary."""
+    base = (start // ROW_ALIGN) * ROW_ALIGN
+    step = max(1, -(-(stop - base) // n // ROW_ALIGN)) * ROW_ALIGN
+    cuts = [start] + list(range(base + step, stop, step)) + [stop]
+    return list(zip(cuts[:-1], cuts[1:]))
+
+
 class ReadAhead:
     CODE = BLOCK_CODE + r'''
 import pickle, sys
@@ -895,7 +906,7 @@ while True:
     def __init__(self):
         self.procs = []                       # the reader processes
         self.pending = []                     # for each, its requests whose replies are not yet taken
-        self.asked = {}                       # key -> the readers still to reply for it
+        self.asked = {}                       # key -> the readers still to reply for it (one per part)
         self.ready = {}                       # key -> [(first row, shared memory name, dtype, shape)]
         self.failed = set()                   # keys a reader could not read
         self.keep = set()                     # the units whose fields may be held
@@ -930,7 +941,7 @@ while True:
         reply = pickle.load(self.procs[r].stdout)
         for j, field in enumerate(fields):
             key = unit + (field,)
-            self.asked[key].discard(r)
+            self.asked[key].remove(r)
             if not self.asked[key]:
                 del self.asked[key]
             if reply[0] == 'error':
@@ -953,7 +964,9 @@ while True:
         for key in [k for k in set(self.ready) | self.failed if k[:4] not in self.keep]:
             self._forget(key)
         for role, unit in nxt:
-            fields = FIELDS_USED.get((next_group, role), ())
+            fields = FIELDS_USED.get((next_group, role))
+            if not fields:    # first piece at this snapshot: the fields used at the others
+                fields = {x: None for (g, ro), used in list(FIELDS_USED.items()) if ro == role for x in used}
             layout = _layout(unit[0], next_group) if fields else None
             if not layout or unit[3] <= unit[2]:
                 continue
@@ -967,22 +980,18 @@ while True:
                               for _ in range(READERS)]
                 self.pending = [collections.deque() for _ in self.procs]
                 atexit.register(self.close)
-            start, stop = unit[2], unit[3]
-            step = max(ROW_ALIGN, -(-(stop - start) // len(self.procs) // ROW_ALIGN) * ROW_ALIGN)
-            cuts = [start] + list(range((start // ROW_ALIGN) * ROW_ALIGN + step, stop, step)) + [stop]
-            for i, (a, b) in enumerate(zip(cuts[:-1], cuts[1:])):
-                r = i % len(self.procs)
+            for r, (a, b) in enumerate(_shares(unit[2], unit[3], len(self.procs))):
                 pickle.dump((unit[0], next_group, fields, a, b), self.procs[r].stdin)
                 self.procs[r].stdin.flush()
                 self.pending[r].append((unit, fields, a))
                 for x in fields:
-                    self.asked.setdefault(unit + (x,), set()).add(r)
+                    self.asked.setdefault(unit + (x,), []).append(r)
 
     def fill(self, path, group, field, start, stop, out):
         """Copy the field into out if it was read ahead (True), else False."""
         key = (path, group, start, stop, field)
         while key in self.asked:
-            self._take(next(iter(self.asked[key])))
+            self._take(self.asked[key][0])
         parts = self.ready.pop(key, None)
         if parts is None or key in self.failed:
             self._forget(key)

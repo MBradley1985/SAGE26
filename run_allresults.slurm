@@ -58,10 +58,10 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 # print the sbatch line with the memory and time this run needs. Files are read in pieces of
 # at most ALLRESULTS_PIECE_GALAXIES (default 4e6) galaxies, so a task's memory is set by the
 # largest piece. Measured on NT (Dec 2026, peak per task with 1 reader): Uchuu local 1.35 GB,
-# Shin-Uchuu history 0.78 GB, with 4e6-galaxy pieces; each reader adds ~0.1 GB (Python, h5py,
-# and its read buffer, at most 8 MB a request). So local 0.6 GB + 170 B per galaxy of the
-# piece, history 0.45 GB + 90 B, compare (not yet measured on NT) 1.0 GB + 350 B, each + 0.1 GB
-# per reader.
+# Shin-Uchuu history 0.78 GB, with 4e6-galaxy pieces; each reader adds ~0.125 GB (Python,
+# h5py, its read buffer: Shin-Uchuu local with 12 readers peaked at 2.68 GB). So local 0.6 GB +
+# 170 B per galaxy of the piece, history 0.45 GB + 90 B, compare (not yet measured on NT)
+# 1.0 GB + 350 B, each + 0.15 GB per reader.
 # Time from the values read (4 B each): local 34 fields at its snapshot, history ~52 at each
 # snapshot, at 14.4 CPU-s per GB on 1 CPU per task, x1.3, + 15 min.
 if [[ "$1" == "--size" ]]; then
@@ -92,9 +92,9 @@ p_local = max(math.ceil(a / k) for a, k in zip(n_local, K_local))
 p_any = max(math.ceil(a / k) for a, k in zip(n_file_max, K))
 readers = int(os.environ.get('ALLRESULTS_READERS', 12))
 ntasks = int(os.environ.get('NTASKS', 1))
-mem = {'local': 600 + 100 * readers + 170e-6 * p_local,
-       'history': 450 + 100 * readers + 90e-6 * p_any,
-       'compare': 1000 + 100 * readers + 350e-6 * p_any}
+mem = {'local': 600 + 150 * readers + 170e-6 * p_local,
+       'history': 450 + 150 * readers + 90e-6 * p_any,
+       'compare': 1000 + 150 * readers + 350e-6 * p_any}
 gb = {'local': 136e-9 * sum(n_local),               # GB of values read
       'history': 208e-9 * sum(n.values()),
       'compare': 136e-9 * sum(n_local) + 208e-9 * sum(n.values())}
