@@ -21,15 +21,16 @@
 #
 # Within a file each snapshot is read once and every figure uses it before the next.
 #
-# 1 task (1 CPU), with ALLRESULTS_READERS (default 6) reader processes beside it that read
-# the next piece while it works on this one, each with ALLRESULTS_BLOCK_THREADS (8) requests to
-# the disk in flight. The readers read SAGE26's compressed chunks themselves, merging chunks
-# less than ALLRESULTS_BLOCK_GAP (32 kB) apart into one request, and unpack them.
-# Measured on NT (Dec 2026, login node, Shin-Uchuu Snap_69, 12 readers): 32 kB, 8 threads gave
-# 421 MB/s of values for history's 11 fields and 508 MB/s for local's 34, reading 1.2x what was
-# needed (a 1 MB gap read 7x for history); readers ~7.5 CPU-s per GB, the task's own work ~4.
-# One CPU gets through ~85 MB/s, so the disk keeps it busy with room to spare: more tasks
-# (NTASKS=2 or 4 with --size adds --ntasks) should stay busy too, up to ~4.
+# The job has 1 CPU.
+# local: 1 task, with ALLRESULTS_READERS (default 6) reader processes beside it that read the
+# next piece while it works on this one. Measured on NT: 82-92% CPU.
+# history: HISTORY_TASKS (default 4) tasks sharing the one CPU, each reading its own files,
+# readers off. Measured on NT compute nodes (Dec 2026, Shin-Uchuu files not read before):
+# history's 11 fields lie scattered through each file, and each file sits on one storage server
+# that gives ~14 MB/s of them however they are asked for (8 or 32 requests in flight: 14, 18
+# MB/s); 4 files at once gave 31 MB/s. History's work needs ~28 MB/s to keep 1 CPU busy, so
+# it reads 4 files at once. Its readers made it slower there (360 s against 174 s a file).
+# Reading files front to back (129 MB/s) does not help: history needs ~10% of each file.
 # Big files are read in pieces (cut between halos), so memory is set by the piece size. Size
 # each run first, on the login node (reads only the file headers, a few seconds):
 #   bash run_allresults.slurm --size Full_Sims/ShinUchuu
@@ -60,11 +61,12 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 # at most ALLRESULTS_PIECE_GALAXIES (default 4e6) galaxies, so a task's memory is set by the
 # largest piece. Measured on NT (Dec 2026, Shin-Uchuu local, 4e6-galaxy pieces, 12 readers):
 # peak 2.72 GB for the task and its readers; each reader ~0.125 GB. So local 0.6 GB + 170 B per
-# galaxy of the piece, history 0.45 GB + 220 B (it reads 3 snapshots ahead), compare (not yet measured on NT) 1.0 GB + 350 B,
-# each + 0.15 GB per reader. The timing table at the end of each script gives the task's and
-# the largest reader's peak.
+# galaxy of the piece, compare (not yet measured on NT) 1.0 GB + 350 B, each + 0.15 GB per
+# reader; history, without readers, 0.35 GB + 80 B per galaxy of the piece per task (measured
+# on NT: 0.59 GB, 3.6e6-galaxy pieces), times HISTORY_TASKS. The timing table at the end of
+# each script gives the task's and the largest reader's peak.
 # Time from the values read (4 B each): local 34 fields at its snapshot, history 11 at each
-# snapshot, at 12 CPU-s per GB per task, x1.5, + 15 min.
+# snapshot, at 12 CPU-s per GB, x1.5 (history x2: its disk only just keeps up), + 15 min.
 if [[ "$1" == "--size" ]]; then
   shift
   SCRIPTS=${SCRIPTS:-"local history"} exec "${PYTHON:-python3}" - "$@" <<'PY'
@@ -93,15 +95,17 @@ p_local = max(math.ceil(a / k) for a, k in zip(n_local, K_local))
 p_any = max(math.ceil(a / k) for a, k in zip(n_file_max, K))
 readers = int(os.environ.get('ALLRESULTS_READERS', 6))
 ntasks = int(os.environ.get('NTASKS', 1))
+htasks = int(os.environ.get('HISTORY_TASKS', 4))
 mem = {'local': 600 + 150 * readers + 170e-6 * p_local,
-       'history': 450 + 150 * readers + 220e-6 * p_any,
+       'history': htasks * (350 + 80e-6 * p_any),
        'compare': 1000 + 150 * readers + 350e-6 * p_any}
+slack = {'local': 1.5, 'history': 2.0, 'compare': 2.0}
 gb = {'local': 136e-9 * sum(n_local),               # GB of values read
       'history': 44e-9 * sum(n.values()),
       'compare': 136e-9 * sum(n_local) + 44e-9 * sum(n.values())}
 need = max(mem[s] for s in scripts) * 1.15
 need = int(math.ceil(need / 100.0) * 100)
-hours = sum(gb[s] for s in scripts) * 12 / ntasks / 3600.0 * 1.5 + 0.25
+hours = sum(gb[s] * slack[s] for s in scripts) * 12 / ntasks / 3600.0 + 0.25
 minutes = int(math.ceil(hours * 4)) * 15
 print(f'{len(files)} files; snapshots {snaps[0]}-{snaps[-1]} ({len(snaps)}); local snapshot {local}')
 print(f'galaxies at snapshot {local}: {sum(n_local):.4g} (largest file {max(n_local):.4g}); '
@@ -109,8 +113,12 @@ print(f'galaxies at snapshot {local}: {sum(n_local):.4g} (largest file {max(n_lo
 print(f'read in pieces of at most {piece:.3g} galaxies: local {sum(K_local)} (largest {p_local:.4g}), '
       f'history {sum(K)} (largest {p_any:.4g})')
 for s in scripts:
-    print(f'  {s}: ~{mem[s] / 1000:.1f} GB per task with {readers} readers; reads ~{gb[s]:.0f} GB of values, '
+    how = f'{htasks} tasks, no readers' if s == 'history' else f'per task, {readers} readers'
+    print(f'  {s}: ~{mem[s] / 1000:.1f} GB ({how}); reads ~{gb[s]:.0f} GB of values, '
           f'~{gb[s] * 12 / ntasks / 60:.0f} min on {ntasks} CPU(s)')
+if need > 3900:
+    print(f'  {need}M is more than one CPU\'s share on NT (3900M): use fewer HISTORY_TASKS or '
+          f'smaller pieces (ALLRESULTS_PIECE_GALAXIES)')
 extra = '' if scripts == ['local', 'history'] else f'--export=ALL,SCRIPTS="{" ".join(scripts)}" '
 tasks = '' if ntasks == 1 else f'--ntasks={ntasks} '
 print(f'sbatch {tasks}--mem-per-cpu={need}M --time={minutes // 60:02d}:{minutes % 60:02d}:00 {extra}run_allresults.slurm {d}')
@@ -123,6 +131,8 @@ export MPLBACKEND=Agg
 export PYTHONUNBUFFERED=1   # print progress to the log as it happens
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export ALLRESULTS_READERS=${ALLRESULTS_READERS:-6}
+HISTORY_TASKS=${HISTORY_TASKS:-4}
+export OMPI_MCA_mpi_yield_when_idle=1   # tasks sharing a CPU give it up while they wait
 
 if [[ $# -eq 0 && "$SCRIPTS" != "compare" ]]; then
   echo "Give the model directory or files, e.g. sbatch run_allresults.slurm output/uchuu" >&2
@@ -135,6 +145,13 @@ for s in $SCRIPTS; do
   if [[ ! -f "$script" ]]; then
     echo "No $script" >&2
     status=1
+    continue
+  fi
+  if [[ "$s" == "history" ]]; then
+    # several tasks on the job's CPU, each reading its own files, readers off (see the top)
+    echo "=== allresults-$s on $HISTORY_TASKS tasks sharing ${SLURM_CPUS_ON_NODE:-1} CPU(s) ($(date))"
+    ALLRESULTS_READ_AHEAD=0 srun --ntasks="$HISTORY_TASKS" --overcommit "$PYTHON" "$script" "$@" || status=1
+    echo "=== allresults-$s done ($(date))"
     continue
   fi
   echo "=== allresults-$s on ${SLURM_NTASKS:-1} tasks ($(date))"
