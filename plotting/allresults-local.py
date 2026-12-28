@@ -857,15 +857,17 @@ while True:
                 if unit + (field,) not in self.asked:
                     self._forget(unit + (field,))
 
-    def begin(self, piece, group, next_piece=None, next_group=None):
-        """Work moves to (piece, group): free what is not for it, and ask for the next unit."""
+    def begin(self, piece, group, *after):
+        """Work moves to (piece, group): free what is not for it, and ask for the units after
+        it (after: next piece, next group, the one after that, ...)."""
         if not READ_AHEAD_ON:
             return
-        nxt = self.units(next_piece, next_group) if next_piece is not None else []
+        nxt = [x for i in range(0, len(after), 2) for x in self.units(after[i], after[i + 1])]
         self.keep = {u for _, u in self.units(piece, group) + nxt}
         for key in [k for k in set(self.ready) | self.failed if k[:4] not in self.keep]:
             self._forget(key)
         for role, unit in nxt:
+            next_group = unit[1]
             fields = FIELDS_USED.get((next_group, role))
             if not fields:    # first piece at this snapshot: the fields used at the others
                 fields = {x: None for (g, ro), used in list(FIELDS_USED.items()) if ro == role for x in used}

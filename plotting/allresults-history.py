@@ -800,15 +800,17 @@ while True:
                 if unit + (field,) not in self.asked:
                     self._forget(unit + (field,))
 
-    def begin(self, piece, group, next_piece=None, next_group=None):
-        """Work moves to (piece, group): free what is not for it, and ask for the next unit."""
+    def begin(self, piece, group, *after):
+        """Work moves to (piece, group): free what is not for it, and ask for the units after
+        it (after: next piece, next group, the one after that, ...)."""
         if not READ_AHEAD_ON:
             return
-        nxt = self.units(next_piece, next_group) if next_piece is not None else []
+        nxt = [x for i in range(0, len(after), 2) for x in self.units(after[i], after[i + 1])]
         self.keep = {u for _, u in self.units(piece, group) + nxt}
         for key in [k for k in set(self.ready) | self.failed if k[:4] not in self.keep]:
             self._forget(key)
         for role, unit in nxt:
+            next_group = unit[1]
             fields = FIELDS_USED.get((next_group, role))
             if not fields:    # first piece at this snapshot: the fields used at the others
                 fields = {x: None for (g, ro), used in list(FIELDS_USED.items()) if ro == role for x in used}
@@ -1399,15 +1401,20 @@ def run_plots(plots, files, start_file, clear, snaps):
     global FILE_INDEX, ACTIVE_SNAP, ROW_OFFSET
     parts = [plot() for plot in plots]
     t0 = _clock()
-    units = [(piece, f'Snap_{snap}') for piece in files for snap in snaps]    # in the order read
+    # the (piece, snapshot) units with galaxies, in the order read: the readers are always
+    # asked for the next of these, not for snapshot numbers the run does not have
+    units = [(piece, f'Snap_{snap}') for piece in files for snap in snaps
+             if _layout(piece.path, f'Snap_{snap}')]
+    AHEAD = 3    # a snapshot of a piece is small: ask for the next three
     u = 0
     for k, piece in enumerate(files):
         FILE_INDEX = file_list.index(piece.path)
         start_file(piece)
         for snap in snaps:
             ACTIVE_SNAP = snap
-            READ_AHEAD.begin(*units[u], *(units[u + 1] if u + 1 < len(units) else ()))
-            u += 1
+            if u < len(units) and units[u] == (piece, f'Snap_{snap}'):
+                READ_AHEAD.begin(*units[u], *[x for unit in units[u + 1:u + 1 + AHEAD] for x in unit])
+                u += 1
             ROW_OFFSET = piece.rows(f'Snap_{snap}')[0] if _layout(piece.path, f'Snap_{snap}') else 0
             for add, _ in parts:
                 if add is not None:

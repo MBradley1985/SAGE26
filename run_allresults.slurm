@@ -60,7 +60,7 @@ cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
 # at most ALLRESULTS_PIECE_GALAXIES (default 4e6) galaxies, so a task's memory is set by the
 # largest piece. Measured on NT (Dec 2026, Shin-Uchuu local, 4e6-galaxy pieces, 12 readers):
 # peak 2.72 GB for the task and its readers; each reader ~0.125 GB. So local 0.6 GB + 170 B per
-# galaxy of the piece, history 0.45 GB + 90 B, compare (not yet measured on NT) 1.0 GB + 350 B,
+# galaxy of the piece, history 0.45 GB + 220 B (it reads 3 snapshots ahead), compare (not yet measured on NT) 1.0 GB + 350 B,
 # each + 0.15 GB per reader. The timing table at the end of each script gives the task's and
 # the largest reader's peak.
 # Time from the values read (4 B each): local 34 fields at its snapshot, history 11 at each
@@ -94,7 +94,7 @@ p_any = max(math.ceil(a / k) for a, k in zip(n_file_max, K))
 readers = int(os.environ.get('ALLRESULTS_READERS', 6))
 ntasks = int(os.environ.get('NTASKS', 1))
 mem = {'local': 600 + 150 * readers + 170e-6 * p_local,
-       'history': 450 + 150 * readers + 90e-6 * p_any,
+       'history': 450 + 150 * readers + 220e-6 * p_any,
        'compare': 1000 + 150 * readers + 350e-6 * p_any}
 gb = {'local': 136e-9 * sum(n_local),               # GB of values read
       'history': 44e-9 * sum(n.values()),
