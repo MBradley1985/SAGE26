@@ -61,6 +61,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Rectangle
 from matplotlib.patches import Patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -89,8 +90,10 @@ SIM_KEYS = ('TreeName', 'TreeType', 'SimulationDir', 'FileWithSnapList', 'FirstF
 SAGE26_EXTRA = dict(OutputFormat='sage_hdf5', SaveFullSFH='0', SaveFullMH='0', SaveFullICS='0',
                     MentariSEDOn='0', MentariOutput='0', MentariICSOn='0', DarkSAGEMode='0',
                     DustySAGEMode='0', CompressOutputOn='1',
-                    OutputFields='StellarMass,IntraClusterStars,Mvir,Type,CentralGalaxyIndex,GalaxyIndex')
-BETA_RUNS = (1.0, 0.5)               # SAGE26 with a shorter clock, on the base simulation (discussion)
+                    OutputFields='StellarMass,IntraClusterStars,Mvir,Type,CentralGalaxyIndex,GalaxyIndex,mergeType')
+BETA_RUNS = (4.0, 1.0, 0.5)          # SAGE26 with a longer or shorter clock, on the base simulation
+BETA_LS = {4.0: (0, (6, 1.5, 1.5, 1.5, 1.5, 1.5)), 1.0: '-.', 0.5: ':'}
+SWITCH_RUNS = {'noFIRE': dict(FIREmodeOn='0')}   # SAGE26 with one change switched off, base simulation
 TARGET_Z = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0)
 OUT_ROOT = 'output/paper3'
 SMALL_NPROCS = 6
@@ -101,8 +104,9 @@ def runs_of(box):
     base, second = BOXES[box]
     out = []
     for sim in (base, second):
-        out += [(f'SAGE16_{sim}', 'SAGE16', sim, 2.0), (f'SAGE26_{sim}', 'SAGE26', sim, 2.0)]
-    out += [(f'SAGE26_beta{b:g}_{base}', 'SAGE26', base, b) for b in BETA_RUNS]
+        out += [(f'SAGE16_{sim}', 'SAGE16', sim, 2.0, {}), (f'SAGE26_{sim}', 'SAGE26', sim, 2.0, {})]
+    out += [(f'SAGE26_beta{b:g}_{base}', 'SAGE26', base, b, {}) for b in BETA_RUNS]
+    out += [(f'SAGE26_{k}_{base}', 'SAGE26', base, 2.0, v) for k, v in SWITCH_RUNS.items()]
     return out
 
 
@@ -144,7 +148,7 @@ def write_par(template, path, values, snaps):
             line = f'{w[0]:24s} {vals.pop(w[0])}\n'
             if w[0] == 'NumOutputs':
                 line += '-> ' + ' '.join(str(s) for s in snaps) + '\n'
-        lines.append(line)
+        lines.append(line if line.endswith('\n') else line + '\n')
     lines += [f'{k:24s} {v}\n' for k, v in vals.items()]
     open(path, 'w').writelines(lines)
 
@@ -155,7 +159,7 @@ def make_runs(box):
     if not os.path.exists(SAGE16_TEMPLATE):
         sys.exit(f'no SAGE16 parameter file at {SAGE16_TEMPLATE}: set SAGE16_DIR')
     jobs = []
-    for name, model, sim, beta in runs_of(box):
+    for name, model, sim, beta, extra in runs_of(box):
         S = SIMS[sim]
         simvals = {k: v for k, v in par_items(S['par']).items() if k in SIM_KEYS}
         simvals.update(S.get('sim', {}))
@@ -169,7 +173,7 @@ def make_runs(box):
         out = os.path.abspath(run_dir(name))
         values = dict(simvals, OutputDir=os.path.join(out, ''), NumOutputs=str(len(snaps)))
         if model == 'SAGE26':
-            values.update(SAGE26_EXTRA, MergerTimeFactor=f'{beta:g}')
+            values.update(SAGE26_EXTRA, MergerTimeFactor=f'{beta:g}', **extra)
             template, exe = S['par'], os.path.abspath('sage')
         else:
             template, exe = SAGE16_TEMPLATE, os.path.join(SAGE16_DIR, 'sage')
@@ -223,6 +227,8 @@ MF_EDGES = np.arange(4.5, 14.01, 0.25)
 MF_BW = 0.25
 HOST_EDGES = (0.0, 1e10, 1e12, 1e13, 1e14, 1e18)     # first bin: counted in the total only
 FIELDS = ('StellarMass', 'IntraClusterStars', 'Mvir', 'Type', 'CentralGalaxyIndex', 'GalaxyIndex')
+SMF_EDGES = np.arange(8.0, 12.61, 0.1)   # stellar mass function of all galaxies (log10 Msun)
+DESTROY_HOSTS = (1e13, 1e14, 1e18)       # groups, clusters: destroyed satellites by host mass
 
 
 def model_files(d):
@@ -250,6 +256,7 @@ def haloes(g, conv):
     """Per FoF halo of one snapshot of one file: Mvir, m_ICS, m*,gal, the central's
     GalaxyIndex, and the halo of every galaxy."""
     d = {k: g[k][:] for k in FIELDS}
+    mt = g['mergeType'][:] if 'mergeType' in g else None
     _, idx = np.unique(d['CentralGalaxyIndex'], return_inverse=True)
     n = idx.max() + 1
     cen = d['Type'] == 0
@@ -262,7 +269,23 @@ def haloes(g, conv):
     return dict(mvir=mvir, cid=cid, mcen=mcen,
                 ics=np.bincount(idx, d['IntraClusterStars'], n) * conv,
                 mgal=np.bincount(idx, d['StellarMass'], n) * conv,
-                gid=d['GalaxyIndex'], gidx=idx)
+                gid=d['GalaxyIndex'], gidx=idx,
+                smf=np.histogram(np.log10(np.maximum(d['StellarMass'] * conv, 1e-30)), SMF_EDGES)[0],
+                destroyed=destroyed(d, mt, idx, mvir, conv))
+
+
+def destroyed(d, mt, idx, mvir, conv):
+    """Stellar mass of the satellites flagged to merge (mergeType 1, 2) or to be disrupted (4) during
+    the next snapshot interval, in groups and in clusters (SAGE writes the flag on the last output
+    of a destroyed galaxy). None if the run has no mergeType."""
+    if mt is None:
+        return None
+    out = np.zeros((len(DESTROY_HOSTS) - 1, 2))
+    host = np.digitize(mvir[idx], DESTROY_HOSTS) - 1
+    for j, sel in enumerate((np.isin(mt, (1, 2)), mt == 4)):
+        for k in range(len(DESTROY_HOSTS) - 1):
+            out[k, j] = d['StellarMass'][sel & (d['Type'] > 0) & (host == k)].sum() * conv
+    return out
 
 
 def reduce_file(args):
@@ -281,6 +304,9 @@ def reduce_file(args):
         r = dict(mf=np.zeros((len(HOST_EDGES) - 1, MF_EDGES.size - 1)))
         if s in H:
             h = H[s]
+            r['smf'] = h['smf']
+            if h['destroyed'] is not None:
+                r['destroyed'] = h['destroyed']
             ok = h['ics'] > 0
             host = np.digitize(h['mvir'], HOST_EDGES) - 1
             for k in range(len(HOST_EDGES) - 1):
@@ -309,6 +335,12 @@ def reduce_run(name, workers):
     for s in hdr['snaps']:
         rs = [p[0][s] for p in parts]
         r = dict(mf=sum(x['mf'] for x in rs) / hdr['volume'] / MF_BW)       # Mpc^-3 dex^-1
+        sm = [x['smf'] for x in rs if 'smf' in x]
+        if sm:
+            r['smf'] = sum(sm) / hdr['volume'] / (SMF_EDGES[1] - SMF_EDGES[0])  # Mpc^-3 dex^-1
+        de = [x['destroyed'] for x in rs if 'destroyed' in x]
+        if de:
+            r['destroyed'] = sum(de)
         for k in ('mvir', 'ics', 'mgal', 'mcen', 'prog_ics', 'prog_mvir'):
             v = [x[k] for x in rs if k in x]
             r[k] = np.concatenate(v) if v else np.array([])
@@ -627,17 +659,21 @@ def plot_1(D, base, fname='fig1_fICS'):
     med = {}
     for m in ('SAGE16', 'SAGE26'):
         R = D[f'{m}_{base}']
-        z, p = [], []
+        z, p, ncl = [], [], []
         for s in R['hdr']['snaps']:
             r = R['snaps'][s]
             cl = r['mvir'] >= CLUSTER_LO
             z.append(zof(R, s))
+            ncl.append(cl.sum())
             p.append(np.percentile(fics(r)[cl], (16, 50, 84)) if cl.sum() >= 3 else [np.nan] * 3)
         z, p = np.array(z), np.array(p)
         med[m] = p[:, 1]
         bx.fill_between(z, p[:, 0], p[:, 2], color=COLOUR[m], alpha=0.2, lw=0)
         bx.plot(z, p[:, 1], color=COLOUR[m], ls=LS[m], lw=1.8)
     rbx.plot(z, med['SAGE26'] / med['SAGE16'], color='k', lw=1.5)
+    for zz, n in zip(z, ncl):                                 # clusters at each redshift (same trees)
+        if n >= 3 and zz <= 2.2:
+            bx.text(zz, 0.03, f'{n}', ha='center', va='bottom', fontsize=7.5, color='0.35')
     for e in ICL_CAT:
         if e['m'] is None or lmvir(e) >= np.log10(CLUSTER_LO):
             obs_mark(bx, e, e['z'])
@@ -668,6 +704,9 @@ def plot_2(D, base, fname='fig2_ics_mf'):
         s16, s26 = snap_near(R16, zt), snap_near(R26, zt)
         for m, R, s in (('SAGE16', R16, s16), ('SAGE26', R26, s26)):
             mf, tot = mf_curves(R, s)
+            err = np.sqrt(tot * R['hdr']['volume'] * MF_BW) / (R['hdr']['volume'] * MF_BW)   # Poisson
+            ax.fill_between(c, np.where(tot > 0, tot - err, np.nan), np.where(tot > 0, tot + err, np.nan),
+                            color='k', alpha=0.15, lw=0)
             ax.plot(c, np.where(tot > 0, tot, np.nan), color='k', ls=LS[m], lw=0.9)
             for k, col, _ in MF_HOSTS:
                 ax.plot(c, np.where(mf[k] > 0, mf[k], np.nan), color=col, ls=LS[m], lw=1.6,
@@ -677,6 +716,9 @@ def plot_2(D, base, fname='fig2_ics_mf'):
             a, b = mf_curves(R16, s16)[0][k], mf_curves(R26, s26)[0][k]
             ok = (a >= n_min) & (b >= n_min)
             rax.plot(c[ok], np.log10(b[ok] / a[ok]), color=col, lw=1.4)
+        a, b = mf_curves(R16, s16)[1], mf_curves(R26, s26)[1]   # all haloes
+        ok = (a >= n_min) & (b >= n_min)
+        rax.plot(c[ok], np.log10(b[ok] / a[ok]), color='k', lw=1.1)
         for a_ in (ax, rax):
             a_.axvspan(MF_XLIM[0], MF_VALID_LOG, color='0.88', lw=0, zorder=0)
         rax.axhline(0.0, color='0.6', lw=0.7, zorder=0)
@@ -719,7 +761,7 @@ def plot_3(D, base, second):
             ax.fill_between(c, p[:, 0], p[:, 2], color=COLOUR[m], alpha=0.15, lw=0)
             ax.plot(c, p[:, 1], color=COLOUR[m], ls=LS[m], lw=lw)
         rax.plot(c, 10 ** (med['SAGE26'] - med['SAGE16']), color='k', lw=lw)
-        keys.append(Line2D([], [], color='k', lw=lw, label=rf'$z = {zof(R, snap_near(R, zt)):.1f}$'))
+        keys.append(Line2D([], [], color='k', lw=lw, label=rf'$z = {zof(R, snap_near(R, zt)):.2f}$'))
     for a_ in (ax, rax):                                    # haloes whose ICS depends on resolution
         a_.axvspan(11.0, 12.0, color='0.92', lw=0, zorder=0)
     ax.legend(handles=[Line2D([], [], color=COLOUR[m], ls=LS[m], label=m) for m in COLOUR], loc='upper left')
@@ -740,6 +782,12 @@ def plot_3(D, base, second):
         for lab, col in (('groups', '#e08214'), ('clusters', '#8c1a1a')):
             rr = [P26[lab][s] / P16[lab][s] for s in R['hdr']['snaps']]
             bx.plot(z, rr, color=col, ls=ls, lw=2.0 if ls == '-' else 1.3, marker='o' if ls == '-' else None, ms=3.5)
+    nf = f'SAGE26_noFIRE_{base}'                               # the feedback test (Section 4.1)
+    if nf in D:
+        P16, Pnf = prog_medians(D[f'SAGE16_{base}']), prog_medians(D[nf])
+        z = np.array([zof(D[nf], s) for s in D[nf]['hdr']['snaps']])
+        for lab, col in (('groups', '#e08214'), ('clusters', '#8c1a1a')):
+            bx.plot(z, [Pnf[lab][s] / P16[lab][s] for s in D[nf]['hdr']['snaps']], color=col, ls=':', lw=1.6)
     bx.axhline(1.0, color='0.6', lw=0.7, zorder=0)
     bx.set_yscale('log')
     bx.set_ylim(0.15, 1.5)
@@ -753,7 +801,9 @@ def plot_3(D, base, second):
     bx.legend(handles=[Line2D([], [], color='#e08214', lw=2, label=r'groups, $M_{\rm vir,0} = 10^{13.5-14}\,{\rm M}_\odot$'),
                        Line2D([], [], color='#8c1a1a', lw=2, label='clusters'),
                        Line2D([], [], color='0.3', lw=2, label=SIMS[base]['label']),
-                       Line2D([], [], color='0.3', lw=1.3, ls='--', label=SIMS[second]['label'])],
+                       Line2D([], [], color='0.3', lw=1.3, ls='--', label=SIMS[second]['label'])]
+              + ([Line2D([], [], color='0.3', lw=1.6, ls=':', label=f'{SIMS[base]["label"]}, SAGE26 without FIRE feedback')]
+                 if f'SAGE26_noFIRE_{base}' in D else []),
               loc='lower left')
     save(fig, 'fig3_relation_progenitors')
 
@@ -766,7 +816,7 @@ def plot_4(D, base):
     lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', 1.8),
              (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
     lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', COLOUR['SAGE26'], ls, 1.6)
-              for b, ls in zip(BETA_RUNS, ('-.', ':'))]
+              for b, ls in BETA_LS.items()]
     for name, lab, col, ls, lw in lines:
         if name not in D:
             continue
@@ -790,6 +840,62 @@ def plot_4(D, base):
     save(fig, 'fig4_beta_clock')
 
 
+def plot_smf(D, base, second):
+    """The present-day stellar mass function of both models on both simulations (Appendix B)."""
+    fig, ax = plt.subplots(figsize=(6.0, 4.6))
+    c = 0.5 * (SMF_EDGES[:-1] + SMF_EDGES[1:])
+    for sim, lw in ((base, 2.0), (second, 1.2)):
+        for m in ('SAGE16', 'SAGE26'):
+            n = f'{m}_{sim}'
+            if n not in D or 'smf' not in D[n]['snaps'][present(D[n])]:
+                continue
+            phi = D[n]['snaps'][present(D[n])]['smf']
+            ax.plot(c, np.where(phi > 0, phi, np.nan), color=COLOUR[m], ls=LS[m] if lw > 1.5 else ':', lw=lw,
+                    label=f'{m}, {SIMS[sim]["label"]}')
+    ax.set_yscale('log')
+    ax.set_xlim(8.0, 12.5)
+    ax.set_ylim(1e-6, 1e-1)
+    ax.set_xlabel(r'$\log_{10}(m_\star\ [{\rm M}_\odot])$')
+    ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$')
+    ax.legend(loc='lower left', fontsize=9)
+    save(fig, 'figB3_smf')
+
+
+BROUGH24 = ((0.58, 0.14, 'simulated'), (0.51, 0.12, 'mock observed'))   # BCG+ICL fractions within 1 Mpc,
+BROUGH24_M200C = (14.0, 14.5)                                         # 61 clusters (Brough et al. 2024)
+
+
+def plot_5(D, base):
+    """The fraction of the stars in the BCG and ICS together, against halo mass today."""
+    fig, ax = plt.subplots(figsize=(6.0, 4.6))
+    c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
+    lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', 1.8),
+             (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
+    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', COLOUR['SAGE26'], ls, 1.4)
+              for b, ls in BETA_LS.items()]
+    for name, lab, col, ls, lw in lines:
+        if name not in D:
+            continue
+        r = D[name]['snaps'][present(D[name])]
+        with np.errstate(invalid='ignore', divide='ignore'):
+            f = (r['mcen'] + r['ics']) / (r['mgal'] + r['ics'])
+        p = binned(np.log10(r['mvir']), f, MVIR_EDGES)
+        p[c < 12.4] = np.nan
+        if name in (f'SAGE16_{base}', f'SAGE26_{base}'):
+            ax.fill_between(c, p[:, 0], p[:, 2], color=col, alpha=0.18, lw=0)
+        ax.plot(c, p[:, 1], color=col, ls=ls, lw=lw, label=lab)
+    lo, hi = (np.log10(10 ** m * to_mvir('200c', 0.0)) for m in BROUGH24_M200C)
+    for (f, s, lab), hatch in zip(BROUGH24, ('', '//')):
+        ax.add_patch(Rectangle((lo, f - s), hi - lo, 2 * s, fc='none', ec='0.25', hatch=hatch, lw=1.0,
+                               label=f'Brough et al. (2024), {lab}'))
+    ax.legend(loc='lower left', fontsize=8.5)
+    ax.set_xlim(12.4, 15.7)
+    ax.set_ylim(0.0, 1.0)
+    ax.set_xlabel(r'$\log_{10}(M_{\rm vir}\ [{\rm M}_\odot])$')
+    ax.set_ylabel(r'$(m_{\rm BCG} + m_{\rm ICS})/(m_{\rm ICS} + m_{\star,\rm gal})$')
+    save(fig, 'fig5_bcg_ics')
+
+
 # ========================== FILES AND NUMBERS ==========================
 
 def write_mf_file(D, base):
@@ -804,9 +910,12 @@ def write_mf_file(D, base):
         for zt in TARGET_Z:
             s16, s26 = snap_near(R16, zt), snap_near(R26, zt)
             a, b = R16['snaps'][s16]['mf'].sum(0), R26['snaps'][s26]['mf'].sum(0)
-            f.write(f'# z = {zof(R26, s26):.2f}\n# log10_mICS  phi_SAGE16  phi_SAGE26  resolved\n')
+            va, vb = R16['hdr']['volume'] * MF_BW, R26['hdr']['volume'] * MF_BW
+            f.write(f'# z = {zof(R26, s26):.2f}\n# log10_mICS  phi_SAGE16  err_SAGE16  phi_SAGE26  err_SAGE26  '
+                    f'resolved   (err: Poisson)\n')
             for j in np.flatnonzero((a > 0) | (b > 0)):
-                f.write(f'{c[j]:6.3f}  {a[j]:.4e}  {b[j]:.4e}  {int(c[j] >= MF_VALID_LOG)}\n')
+                f.write(f'{c[j]:6.3f}  {a[j]:.4e}  {np.sqrt(a[j] * va) / va:.4e}  {b[j]:.4e}  '
+                        f'{np.sqrt(b[j] * vb) / vb:.4e}  {int(c[j] >= MF_VALID_LOG)}\n')
     print(f'  wrote {path}')
 
 
@@ -878,6 +987,33 @@ def numbers(D, base, second, out):
                 f'clusters {median_in(r, CLUSTER_LO, 1e18)[0]:.3f} (beta 2: '
                 f'{median_in(r0, GROUP_LO, CLUSTER_LO)[0]:.3f}, {median_in(r0, CLUSTER_LO, 1e18)[0]:.3f}); '
                 f'total ICS / beta 2: {r["ics"].sum() / r0["ics"].sum():.2f}')
+    say('== referee round 1')
+    for name in sorted(D):
+        R = D[name]
+        r = R['snaps'][present(R)]
+        with np.errstate(invalid='ignore', divide='ignore'):
+            fb = (r['mcen'] + r['ics']) / (r['mgal'] + r['ics'])
+        lm = np.log10(r['mvir'])
+        k = (lm >= 14) & (lm < 14.5)
+        say(f'  {name}: median (BCG+ICS)/(ICS+m*,gal) at Mvir 10^14-14.5: {np.median(fb[k]):.2f} '
+            f'[{np.percentile(fb[k], 16):.2f}, {np.percentile(fb[k], 84):.2f}]')
+        de = [(zof(R, s), R['snaps'][s]['destroyed']) for s in R['hdr']['snaps']
+              if 'destroyed' in R['snaps'][s] and R['snaps'][s]['destroyed'].sum() > 0]
+        if de:
+            tot = sum(x[1] for x in de)
+            say(f'    disrupted share of destroyed satellite stellar mass (all output snapshots): '
+                f'groups {tot[0, 1] / tot[0].sum():.2f}, clusters {tot[1, 1] / tot[1].sum():.2f}; by z: ' +
+                ', '.join(f'z={z:.2f} {x[:, 1].sum() / max(x.sum(), 1e-30):.2f}' for z, x in de))
+        if 'smf' in r:
+            cc = 0.5 * (SMF_EDGES[:-1] + SMF_EDGES[1:])
+            say(f'    SMF today at log m* = 9, 10, 10.5, 11, 11.5: ' +
+                ', '.join(f'{np.interp(x, cc, np.log10(np.maximum(r["smf"], 1e-30))):.2f}' for x in (9, 10, 10.5, 11, 11.5)))
+    nf = f'SAGE26_noFIRE_{base}'
+    if nf in D:
+        P16, Pnf = prog_medians(D[f'SAGE16_{base}']), prog_medians(D[nf])
+        for lab in ('groups', 'clusters'):
+            say(f'  progenitor median m_ICS SAGE26 without FIRE / SAGE16, {lab}: ' +
+                ', '.join(f'z={zof(D[nf], s):.2f}: {Pnf[lab][s] / P16[lab][s]:.2f}' for s in D[nf]['hdr']['snaps']))
     text = '\n'.join(lines) + '\n'
     print(text)
     with open(out, 'w') as f:
@@ -923,9 +1059,11 @@ def main():
     plot_2(D, base)
     plot_3(D, base, second)
     plot_4(D, base)
+    plot_5(D, base)
     if f'SAGE16_{second}' in D and f'SAGE26_{second}' in D:      # the second simulation (appendix)
         plot_1(D, second, 'figB1_fICS_second')
         plot_2(D, second, 'figB2_ics_mf_second')
+    plot_smf(D, base, second)
     write_mf_file(D, base)
     numbers(D, base, second, os.path.join(OUT_DIR, 'numbers.txt'))
 
