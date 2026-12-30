@@ -93,6 +93,7 @@ SAGE26_EXTRA = dict(OutputFormat='sage_hdf5', SaveFullSFH='0', SaveFullMH='0', S
                     OutputFields='StellarMass,IntraClusterStars,Mvir,Type,CentralGalaxyIndex,GalaxyIndex,mergeType')
 BETA_RUNS = (4.0, 1.0, 0.5)          # SAGE26 with a longer or shorter clock, on the base simulation
 BETA_LS = {4.0: (0, (6, 1.5, 1.5, 1.5, 1.5, 1.5)), 1.0: '-.', 0.5: ':'}
+BETA_COL = {4.0: '#2a9d8f', 1.0: 'steelblue', 0.5: 'steelblue'}
 SWITCH_RUNS = {'noFIRE': dict(FIREmodeOn='0')}   # SAGE26 with one change switched off, base simulation
 TARGET_Z = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0)
 OUT_ROOT = 'output/paper3'
@@ -673,7 +674,7 @@ def plot_1(D, base, fname='fig1_fICS'):
     rbx.plot(z, med['SAGE26'] / med['SAGE16'], color='k', lw=1.5)
     for zz, n in zip(z, ncl):                                 # clusters at each redshift (same trees)
         if n >= 3 and zz <= 2.2:
-            bx.text(zz, 0.03, f'{n}', ha='center', va='bottom', fontsize=7.5, color='0.35')
+            bx.text(zz, 0.86, f'{n}', ha='center', va='bottom', fontsize=8.5, color='0.35')
     for e in ICL_CAT:
         if e['m'] is None or lmvir(e) >= np.log10(CLUSTER_LO):
             obs_mark(bx, e, e['z'])
@@ -815,7 +816,7 @@ def plot_4(D, base):
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
     lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', 1.8),
              (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
-    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', COLOUR['SAGE26'], ls, 1.6)
+    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], ls, 1.6)
               for b, ls in BETA_LS.items()]
     for name, lab, col, ls, lw in lines:
         if name not in D:
@@ -871,7 +872,7 @@ def plot_5(D, base):
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
     lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', 1.8),
              (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
-    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', COLOUR['SAGE26'], ls, 1.4)
+    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], ls, 1.4)
               for b, ls in BETA_LS.items()]
     for name, lab, col, ls, lw in lines:
         if name not in D:
