@@ -61,7 +61,6 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
-from matplotlib.patches import Rectangle
 from matplotlib.patches import Patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -887,9 +886,11 @@ def plot_5(D, base):
             ax.fill_between(c, p[:, 0], p[:, 2], color=col, alpha=0.18, lw=0)
         ax.plot(c, p[:, 1], color=col, ls=ls, lw=lw, label=lab)
     lo, hi = (np.log10(10 ** m * to_mvir('200c', 0.0)) for m in BROUGH24_M200C)
-    for (f, s, lab), hatch in zip(BROUGH24, ('', '//')):
-        ax.add_patch(Rectangle((lo, f - s), hi - lo, 2 * s, fc='none', ec='0.25', hatch=hatch, lw=1.0,
-                               label=f'Brough et al. (2024), {lab}'))
+    mid, dx = 0.5 * (lo + hi), 0.04                     # mean +/- s.d., offset so the two do not overlap
+    for (f, s, lab), (mk, fc, off) in zip(BROUGH24, (('o', 'white', -dx), ('s', '0.25', dx))):
+        ax.errorbar(mid + off, f, yerr=s, xerr=[[0.5 * (hi - lo) + off], [0.5 * (hi - lo) - off]],
+                    fmt=mk, mfc=fc, mec='0.25', ecolor='0.25', ms=7, lw=1.0, capsize=3, zorder=5,
+                    label=f'Brough et al. (2024), {lab}')
     ax.legend(loc='lower left', fontsize=8.5)
     ax.set_xlim(12.4, 15.7)
     ax.set_ylim(0.0, 1.0)
@@ -1010,8 +1011,23 @@ def numbers(D, base, second, out):
             cc = 0.5 * (SMF_EDGES[:-1] + SMF_EDGES[1:])
             say(f'    SMF today at log m* = 9, 10, 10.5, 11, 11.5: ' +
                 ', '.join(f'{np.interp(x, cc, np.log10(np.maximum(r["smf"], 1e-30))):.2f}' for x in (9, 10, 10.5, 11, 11.5)))
+    say('== referee round 4')
+    for sim in sorted({n.split('_')[-1] for n in D}):
+        a, b = D.get(f'SAGE16_{sim}'), D.get(f'SAGE26_{sim}')
+        if a is None or b is None:
+            continue
+        ra, rb = a['snaps'][present(a)], b['snaps'][present(b)]
+        for lab, lo, hi in (('groups 10^13-14', 1e13, 1e14), ('clusters', CLUSTER_LO, 1e18)):
+            q = [float(np.median(y(rb)[(rb['mvir'] >= lo) & (rb['mvir'] < hi)]) /
+                       np.median(y(ra)[(ra['mvir'] >= lo) & (ra['mvir'] < hi)]))
+                 for y in (lambda r: r['mcen'], lambda r: r['mgal'] - r['mcen'], lambda r: r['ics'])]
+            say(f'  {sim} {lab}: median SAGE26/SAGE16 central {q[0]:.2f}, satellites {q[1]:.2f}, ICS {q[2]:.2f}')
     nf = f'SAGE26_noFIRE_{base}'
     if nf in D:
+        R = D[nf]
+        say('  median cluster f without FIRE by z: ' + ', '.join(
+            f'z={zof(R, s):.2f}: {median_in(R["snaps"][s], CLUSTER_LO, 1e18)[0]:.2f}' for s in R['hdr']['snaps']
+            if median_in(R['snaps'][s], CLUSTER_LO, 1e18)[1] >= 10))
         P16, Pnf = prog_medians(D[f'SAGE16_{base}']), prog_medians(D[nf])
         for lab in ('groups', 'clusters'):
             say(f'  progenitor median m_ICS SAGE26 without FIRE / SAGE16, {lab}: ' +
