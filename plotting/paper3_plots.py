@@ -674,7 +674,8 @@ def plot_1(D, base, fname='fig1_fICS'):
     rbx.plot(z, med['SAGE26'] / med['SAGE16'], color='k', lw=1.5)
     for zz, n in zip(z, ncl):                                 # clusters at each redshift (same trees)
         if n >= 3 and zz <= 2.2:
-            bx.text(zz, 0.86, f'{n}', ha='center', va='bottom', fontsize=8.5, color='0.35')
+            bx.text(max(zz, 0.0), 0.86, f'{n}', ha='left' if zz < 0.1 else 'center', va='bottom',
+                    fontsize=8.5, color='0.35')
     for e in ICL_CAT:
         if e['m'] is None or lmvir(e) >= np.log10(CLUSTER_LO):
             obs_mark(bx, e, e['z'])
