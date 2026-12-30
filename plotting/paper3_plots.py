@@ -700,8 +700,10 @@ def plot_2(D, base, fname='fig2_ics_mf'):
     c = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
     fig = plt.figure(figsize=(11.7, 4.75))
     gs = fig.add_gridspec(1, 3, wspace=0.05)
+    raxes, ys = [], [-1.05, 1.65]                             # strip range: every plotted ratio, shared
     for i, zt in enumerate((3.0, 1.0, 0.0)):
         ax, rax = main_and_strip(fig, gs[i])
+        raxes.append(rax)
         s16, s26 = snap_near(R16, zt), snap_near(R26, zt)
         for m, R, s in (('SAGE16', R16, s16), ('SAGE26', R26, s26)):
             mf, tot = mf_curves(R, s)
@@ -717,17 +719,17 @@ def plot_2(D, base, fname='fig2_ics_mf'):
             a, b = mf_curves(R16, s16)[0][k], mf_curves(R26, s26)[0][k]
             ok = (a >= n_min) & (b >= n_min)
             rax.plot(c[ok], np.log10(b[ok] / a[ok]), color=col, lw=1.4)
+            ys += list(np.log10(b[ok] / a[ok]))
         a, b = mf_curves(R16, s16)[1], mf_curves(R26, s26)[1]   # all haloes
         ok = (a >= n_min) & (b >= n_min)
         rax.plot(c[ok], np.log10(b[ok] / a[ok]), color='k', lw=1.1)
+        ys += list(np.log10(b[ok] / a[ok]))
         for a_ in (ax, rax):
             a_.axvspan(MF_XLIM[0], MF_VALID_LOG, color='0.88', lw=0, zorder=0)
         rax.axhline(0.0, color='0.6', lw=0.7, zorder=0)
         ax.set_yscale('log')
         ax.set_xlim(*MF_XLIM)
         ax.set_ylim(*MF_YLIM)
-        rax.set_ylim(-1.2, 1.8)
-        rax.set_yticks([-1, 0, 1])
         ax.text(0.95, 0.93, rf'$z = {zof(R26, s26):.2f}$', transform=ax.transAxes, ha='right', va='top')
         rax.set_xlabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$')
         if i == 0:
@@ -736,6 +738,9 @@ def plot_2(D, base, fname='fig2_ics_mf'):
         else:
             ax.tick_params(labelleft=False)
             rax.tick_params(labelleft=False)
+    for rax in raxes:
+        rax.set_ylim(min(ys) - 0.15, max(ys) + 0.15)
+        rax.set_yticks([-2, -1, 0, 1] if min(ys) < -1.6 else [-1, 0, 1])
     h = [Line2D([], [], color=col, lw=1.6, alpha=0.5 if k == 1 else 1.0, label=lab) for k, col, lab in MF_HOSTS]
     h += [Line2D([], [], color='k', lw=0.9, label='all haloes'),
           Line2D([], [], color='0.3', ls='-', label='SAGE26'), Line2D([], [], color='0.3', ls='--', label='SAGE16'),
