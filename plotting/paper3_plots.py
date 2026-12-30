@@ -906,15 +906,18 @@ def plot_5(D, base):
 
 # ========================== FILES AND NUMBERS ==========================
 
-def write_mf_file(D, base):
-    R16, R26 = D[f'SAGE16_{base}'], D[f'SAGE26_{base}']
+def write_mf_file(D, bases):
     c = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
     path = os.path.join(OUT_DIR, 'ics_mass_function.txt')
     with open(path, 'w') as f:
+      for base in bases:
+        if f'SAGE16_{base}' not in D or f'SAGE26_{base}' not in D:
+            continue
+        R16, R26 = D[f'SAGE16_{base}'], D[f'SAGE26_{base}']
         f.write(f'# ICS mass function of all haloes, {SIMS[base]["label"]}: phi in Mpc^-3 dex^-1, '
                 f'bins of {MF_BW} dex in log10 m_ICS [Msun].\n'
                 f'# resolved = 1 above m_ICS = 10^{MF_VALID_LOG:g} Msun, where haloes of Mvir < 10^12 Msun '
-                f'supply at most 1% of the total.\n')
+                f'supply at most 1% of the total (on {SIMS[base]["label"]}).\n')
         for zt in TARGET_Z:
             s16, s26 = snap_near(R16, zt), snap_near(R26, zt)
             a, b = R16['snaps'][s16]['mf'].sum(0), R26['snaps'][s26]['mf'].sum(0)
@@ -1087,7 +1090,7 @@ def main():
         plot_1(D, second, 'figB1_fICS_second')
         plot_2(D, second, 'figB2_ics_mf_second')
     plot_smf(D, base, second)
-    write_mf_file(D, base)
+    write_mf_file(D, (base, second))
     numbers(D, base, second, os.path.join(OUT_DIR, 'numbers.txt'))
 
 
