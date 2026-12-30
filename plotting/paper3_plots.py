@@ -578,10 +578,10 @@ COLOUR = {'SAGE16': 'purple', 'SAGE26': 'steelblue'}
 LS = {'SAGE16': '--', 'SAGE26': '-'}
 MVIR_EDGES = np.arange(11.5, 15.51, 0.25)
 FICS_LABEL = r'$f_{\rm ICS} = m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm gal})$'
-MF_HOSTS = ((1, '#1a9850', r'$10^{10} \leq M_{\rm vir} < 10^{12}\,{\rm M}_\odot$'),
-            (2, '#b8a300', r'$10^{12} \leq M_{\rm vir} < 10^{13}\,{\rm M}_\odot$'),
-            (3, '#e08214', r'groups, $10^{13} \leq M_{\rm vir} < 10^{14}\,{\rm M}_\odot$'),
-            (4, '#8c1a1a', r'clusters, $M_{\rm vir} \geq 10^{14}\,{\rm M}_\odot$'))
+MF_HOSTS = ((1, '#1f77b4', r'$10^{10} \leq M_{\rm vir} < 10^{12}\,{\rm M}_\odot$'),
+            (2, '#2ca02c', r'$10^{12} \leq M_{\rm vir} < 10^{13}\,{\rm M}_\odot$'),
+            (3, '#ff7f0e', r'groups, $10^{13} \leq M_{\rm vir} < 10^{14}\,{\rm M}_\odot$'),
+            (4, '#d62728', r'clusters, $M_{\rm vir} \geq 10^{14}\,{\rm M}_\odot$'))
 MF_VALID_LOG = 10.5                  # above this, unresolved haloes supply < 1% (checked in numbers.txt)
 MF_XLIM, MF_YLIM = (10.0, 13.6), (1e-7, 3e-3)
 OUT_DIR = 'output/paper3/plots/'
@@ -785,14 +785,14 @@ def plot_3(D, base, second):
         P16, P26 = prog_medians(D[f'SAGE16_{sim}']), prog_medians(D[f'SAGE26_{sim}'])
         R = D[f'SAGE26_{sim}']
         z = np.array([zof(R, s) for s in R['hdr']['snaps']])
-        for lab, col in (('groups', '#e08214'), ('clusters', '#8c1a1a')):
+        for lab, col in (('groups', '#ff7f0e'), ('clusters', '#d62728')):
             rr = [P26[lab][s] / P16[lab][s] for s in R['hdr']['snaps']]
             bx.plot(z, rr, color=col, ls=ls, lw=2.0 if ls == '-' else 1.3, marker='o' if ls == '-' else None, ms=3.5)
     nf = f'SAGE26_noFIRE_{base}'                               # the feedback test (Section 4.1)
     if nf in D:
         P16, Pnf = prog_medians(D[f'SAGE16_{base}']), prog_medians(D[nf])
         z = np.array([zof(D[nf], s) for s in D[nf]['hdr']['snaps']])
-        for lab, col in (('groups', '#e08214'), ('clusters', '#8c1a1a')):
+        for lab, col in (('groups', '#ff7f0e'), ('clusters', '#d62728')):
             bx.plot(z, [Pnf[lab][s] / P16[lab][s] for s in D[nf]['hdr']['snaps']], color=col, ls=':', lw=1.6)
     bx.axhline(1.0, color='0.6', lw=0.7, zorder=0)
     bx.set_yscale('log')
@@ -804,8 +804,8 @@ def plot_3(D, base, second):
     bx.set_xlabel('Redshift')
     bx.set_ylabel(r'median progenitor $m_{\rm ICS}$, SAGE26 / SAGE16')
     bx.text(0.97, 0.95, '(b)', transform=bx.transAxes, ha='right', va='top')
-    bx.legend(handles=[Line2D([], [], color='#e08214', lw=2, label=r'groups, $M_{\rm vir,0} = 10^{13.5-14}\,{\rm M}_\odot$'),
-                       Line2D([], [], color='#8c1a1a', lw=2, label='clusters'),
+    bx.legend(handles=[Line2D([], [], color='#ff7f0e', lw=2, label=r'groups, $M_{\rm vir,0} = 10^{13.5-14}\,{\rm M}_\odot$'),
+                       Line2D([], [], color='#d62728', lw=2, label='clusters'),
                        Line2D([], [], color='0.3', lw=2, label=SIMS[base]['label']),
                        Line2D([], [], color='0.3', lw=1.3, ls='--', label=SIMS[second]['label'])]
               + ([Line2D([], [], color='0.3', lw=1.6, ls=':', label=f'{SIMS[base]["label"]}, SAGE26 without FIRE feedback')]
