@@ -613,7 +613,7 @@ def main_and_strip(fig, spec, ratios=(3, 1)):
     return ax, rax
 
 
-def ratio_axis(rax, lo=0.3, hi=1.5, ticks=(0.4, 0.6, 1.0), label='S26 / S16'):
+def ratio_axis(rax, lo=0.3, hi=1.5, ticks=(0.4, 0.6, 1.0), label=r'$\mathcal{R}(f_{\rm ICS})$'):
     rax.set_yscale('log')
     rax.axhline(1.0, color='0.6', lw=0.7, zorder=0)
     rax.set_ylim(lo, hi)
@@ -734,7 +734,7 @@ def plot_2(D, base, fname='fig2_ics_mf'):
         rax.set_xlabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$')
         if i == 0:
             ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$')
-            rax.set_ylabel(r'$\log_{10}$(S26/S16)', fontsize=9)
+            rax.set_ylabel(r'$\log_{10}\mathcal{R}(\phi)$', fontsize=9)
         else:
             ax.tick_params(labelleft=False)
             rax.tick_params(labelleft=False)
@@ -775,7 +775,7 @@ def plot_3(D, base, second):
     ax.set_ylabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$')
     ax.set_xlim(11.5, 15.6)
     ax.text(0.97, 0.05, '(a)', transform=ax.transAxes, ha='right')
-    ratio_axis(rax, 0.15, 1.6, (0.2, 0.3, 0.5, 1.0), 'median ratio\nSAGE26 / SAGE16')
+    ratio_axis(rax, 0.15, 1.6, (0.2, 0.3, 0.5, 1.0), r'$\mathcal{R}(m_{\rm ICS})$')
     rax.set_xlabel(r'$\log_{10}(M_{\rm vir}\ [{\rm M}_\odot])$')
 
     bx = fig.add_subplot(gs[1])
@@ -802,7 +802,7 @@ def plot_3(D, base, second):
     bx.minorticks_off()
     bx.set_xlim(-0.05, 4.1)
     bx.set_xlabel('Redshift')
-    bx.set_ylabel(r'median progenitor $m_{\rm ICS}$, SAGE26 / SAGE16')
+    bx.set_ylabel(r'$\mathcal{R}(m_{\rm ICS})$ of the main progenitors')
     bx.text(0.97, 0.95, '(b)', transform=bx.transAxes, ha='right', va='top')
     bx.legend(handles=[Line2D([], [], color='#2ca02c', lw=2, label=r'groups, $M_{\rm vir,0} = 10^{13.5-14}\,{\rm M}_\odot$'),
                        Line2D([], [], color='#1f77b4', lw=2, label='clusters'),
