@@ -624,6 +624,14 @@ struct params
     double LowMassHostThreshold; /* used by AGNAccretionScheme=13: unlimited accretion for merger/instability
                                      events whose host StellarMass is below this (code units, 1e10 Msun/h) at
                                      event time -- produces high f_BH as an outcome rather than a precondition. */
+    double BHMergerRatioZCut;          /* above this redshift the merger mass-ratio factor q in the merger-driven BH
+                                          demand is replaced by q^BHMergerRatioExponentHighZ (default -1: off) */
+    double BHMergerRatioExponentHighZ; /* exponent applied to q above BHMergerRatioZCut (0 = no q-weighting, as in
+                                          Shark-style bursts; 1 = standard Croton+06 scaling) */
+    int BHMergerPeakOn;                /* 1: also apply q^BHMergerRatioExponentHighZ in "rare-peak" halos, where
+                                          log10(Mvir / M_*,PS(z)) >= BHMergerPeakLogThresh (default 0: off) */
+    double BHMergerPeakLogThresh;      /* threshold on log10(Mvir / M_*,PS(z)); M_*,PS(z) is the Press-Schechter
+                                          clustering mass from interpolate_clustering_mass() (default 4.5) */
 
     /* AGNAccretionScheme 14/15: lambda_max(M_BH,z) = 1 + (lambda0-1) (M_BH/M0)^-alpha ((1+z)/(1+z0))^beta,
      * clipped to [1, lambda_cap].  M0 is in Msun.  Schemes 15 and 17 additionally multiply BlackHoleGrowthRate

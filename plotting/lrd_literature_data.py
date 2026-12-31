@@ -259,3 +259,58 @@ LIT_STYLE = {
     'Taylor+25':   {'marker': '>', 'color': '#F4511E', 'ms': 8},
     'Shen+20':    {'marker': None, 'color': '#000000', 'ms': 0},
 }
+
+# ============================================================================
+# Observed LRD comoving number densities, integrated above an L_bol cut, for
+# the number-density-vs-redshift figure (panel g in bh_lrd_analysis.py).
+#
+# These are NOT numbers quoted by the papers: they are our own integrals of
+# each paper's binned luminosity function, put on one scale (intrinsic,
+# dust-corrected L_bol >= 3e44 erg/s) in the SHAM/LRD project notes
+# (SAGE26_SHAM_LRD_paper/PLAN.md items 1.2d and 1.2f). Errors are statistical
+# only (photo-z, dust and contamination systematics not included). Several
+# inputs are still to be checked against the published PDFs -- see PLAN.md.
+#
+#   kind = 'measurement'   point with error bars
+#          'lower_limit'   no dust correction -> lower limit on this scale
+#          'other_cut'     different (higher) L_bol cut, shown open for context
+# ============================================================================
+LRD_NUMBER_DENSITIES = [
+    # Kokorev+24 (arXiv:2401.09981) Table 2 bolometric LF, photometric sample,
+    # dust-corrected L_bol from the 5100A continuum; summed over L_bol >= 3e44.
+    dict(label='Kokorev+24', z=5.5, z_lo=4.5, z_hi=6.5, n=4.1e-5,
+         n_err_lo=0.8e-5, n_err_hi=0.8e-5, kind='measurement',
+         lcut=r'$L_{\rm bol}\geq3\times10^{44}$'),
+    dict(label='Kokorev+24', z=7.5, z_lo=6.5, z_hi=8.5, n=5.2e-5,
+         n_err_lo=1.8e-5, n_err_hi=1.8e-5, kind='measurement',
+         lcut=r'$L_{\rm bol}\geq3\times10^{44}$'),
+    # Matthee+24 (arXiv:2306.05448) broad-Halpha LF, z = 4.2-5.5; L_bol not
+    # dust-corrected, so a lower limit on the intrinsic scale.
+    dict(label='Matthee+24', z=4.9, z_lo=4.2, z_hi=5.5, n=3.6e-5,
+         n_err_lo=0.0, n_err_hi=0.0, kind='lower_limit',
+         lcut=r'$L_{\rm bol}\geq3\times10^{44}$ (no dust corr.)'),
+    # Loiacono+26, z ~ 2.4 (L_bol = 130 L_Halpha, Pa-gamma based).
+    dict(label='Loiacono+26', z=2.4, z_lo=2.4, z_hi=2.4, n=3.4e-5,
+         n_err_lo=2.4e-5, n_err_hi=5.6e-5, kind='measurement',
+         lcut=r'$L_{\rm bol}\gtrsim5\times10^{44}$'),
+    # Akins+24 (arXiv:2406.10341) bolometric LF (L_3000 x 5.15); higher cuts.
+    dict(label='Akins+24', z=6.0, z_lo=5.0, z_hi=7.0, n=9.5e-5,
+         n_err_lo=0.0, n_err_hi=0.0, kind='other_cut',
+         lcut=r'$L_{\rm bol}\geq10^{44.75}$'),
+    dict(label='Akins+24', z=8.0, z_lo=7.0, z_hi=9.0, n=6.5e-5,
+         n_err_lo=0.0, n_err_hi=0.0, kind='other_cut',
+         lcut=r'$L_{\rm bol}\geq10^{45.25}$'),
+]
+
+# Primary target band on the intrinsic L_bol >= 3e44 scale (PLAN.md 1.2d/1.3),
+# drawn over the redshift range the Kokorev/Matthee/Akins samples cover.
+LRD_TARGET_BAND = dict(n_lo=3.0e-5, n_hi=7.0e-5, z_lo=4.0, z_hi=9.0)
+
+# Observations are drawn in black/greys only (distinguished by marker), so
+# colour is reserved for the model samples.
+LRD_NDENS_STYLE = {
+    'Kokorev+24':  {'marker': 'o', 'color': '#212121', 'ms': 7},
+    'Matthee+24':  {'marker': 's', 'color': '#616161', 'ms': 7},
+    'Loiacono+26': {'marker': 'P', 'color': '#9E9E9E', 'ms': 8},
+    'Akins+24':    {'marker': 'h', 'color': '#757575', 'ms': 8},
+}

@@ -43,6 +43,7 @@ import h5py
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.ticker import FixedLocator, FixedFormatter
 from scipy.stats import gaussian_kde
 
@@ -57,10 +58,13 @@ from bh_lrd_analysis import (
     # plotting helpers
     plot_lit_points, lit_legend_handles, lit_z_mask, _line_rotation_deg,
     draw_contours_multirun,
+    # panel h: halo-mass distribution of the event classes
+    read_central_halo_masses, draw_halo_mass_distribution, PANEL_H_XLIM, PANEL_H_YLIM,
     jones25_family_masks, jones25_family_mstar_mbh, jones25_family_fbh, plot_jones25_family,
     # constants
     snap_to_z, MILLENNIUM_SNAP_TO_Z, LIT_Z_TOL,
     LRD_BHAR_DEFAULT, LRD_BHAR_ALT, LRD_FBHM_THRESH, SEED_GROWTH_THRESHOLD,
+    UNIT_TIME_IN_S, SEC_PER_YEAR,
     MASS_RATIO_LINES, EDDINGTON_RATIO_LINES, KORMENDY_HO_SCATTER,
     PANEL_A_XLIM, PANEL_A_YLIM, PANEL_B_XLIM, PANEL_B_YLIM,
     PANEL_C_XLIM, PANEL_C_YLIM, PANEL_D_XLIM, PANEL_D_YLIM,
@@ -69,6 +73,7 @@ from bh_lrd_analysis import (
     PANG26, MATHEE24, LABBE25, FURTAK23, LIN25,
     KOCEVSKI23, HARIKANE23, MAIOLINO23, KOCEVSKI25, TAYLOR25, JONES25_LRD_SOURCES,
 )
+from lrd_literature_data import LRD_NUMBER_DENSITIES, LRD_TARGET_BAND, LRD_NDENS_STYLE
 from run_style import contour_style_for_index, style_for_index, lighten_color
 
 # ============================================================================
@@ -1373,6 +1378,24 @@ def draw_panel_c_compare(ax, datasets, z_target, show_lit=True, bhar_floor=LRD_B
 
 
 # ============================================================================
+# PANEL H: halo-mass distribution of the event classes (one subplot per z)
+# ============================================================================
+
+def draw_panel_h(ax, data, z_target, volume_cmpc3=None, bhar_floor=LRD_BHAR_DEFAULT,
+                 xlim=None, ylim=None, range_only=False, mask_seeds=True):
+    xl = xlim or PANEL_H_XLIM; yl = ylim or PANEL_H_YLIM
+    if range_only:
+        return None, xl, yl
+    handles = draw_halo_mass_distribution(ax, data, data.get('hmf_logm', np.array([])), volume_cmpc3,
+                                          n_cols=len(data.get('ev_cols', [0])),
+                                          n_hmf_cols=max(data.get('n_hmf_cols', 1), 1),
+                                          bhar_floor=bhar_floor, mask_seeds=mask_seeds, xlim=xl, ylim=yl,
+                                          show_counts=False)
+    ax.text(0.95, 0.95, _fmt_z(z_target), transform=ax.transAxes, ha='right', va='top', fontsize=10)
+    return handles, xl, yl
+
+
+# ============================================================================
 # GRID ASSEMBLY
 # ============================================================================
 
@@ -1401,6 +1424,10 @@ PANEL_SPECS = {
               xlabel=r'$\log\,L_{\rm bol}\ [{\rm erg\,s^{-1}}]$',
               ylabel=r'$\log\,({\rm d}N/{\rm d}\log L_{\rm bol}\ /\ {\rm Mpc^{-3}}\,h^3)$',
               fname='lrd_bolometric_luminosity_function_multiz.png'),
+    'h': dict(title='Halo-mass distribution of the LRD classes',
+              xlabel=r'$\log\,M_{\rm vir}\ [M_\odot]$',
+              ylabel=r'$\log\,({\rm d}n/{\rm d}\log M_{\rm vir}\ /\ {\rm cMpc^{-3}\,dex^{-1}})$',
+              fname='lrd_halo_mass_distribution_multiz.png'),
 }
 
 # Per-panel legend placement as (subplot index, loc), tuned by hand against
@@ -1413,6 +1440,7 @@ LEGEND_PLACEMENT = {
     'b': (5, 'upper right'),
     'c': (0, 'upper left'),
     'd': (0, 'upper left'),
+    'h': (1, 'lower left'),
 }
 DEFAULT_LEGEND_PLACEMENT = (0, 'lower left')
 
@@ -1603,6 +1631,209 @@ def make_grid(panel_key, redshifts, snap_data, output_file, draw_fn,
     plt.close(fig)
     print(f'✓  Saved  →  {output_file}')
 
+
+# ============================================================================
+# PANEL G: LRD-candidate number density vs redshift (single panel)
+# ============================================================================
+# One point per snapshot that has its own Snap_<c> catalogue, i.e. the
+# population present at that redshift. A galaxy counts if its accretion
+# history has a qualifying event in column c -- an EVENT count per snapshot
+# interval, not an instantaneous LRD phase, so it over-counts relative to a
+# snapshot survey if real LRD phases are shorter than the snapshot spacing.
+#
+# Two black-hole mass definitions are drawn for every sample:
+#   solid  = 'pre'  : M_BH = BHMassatAccretion (mass BEFORE the recorded
+#                     event), Mdot_Edd = the stored value for that mass --
+#                     the same definition panels a-c use.
+#   dashed = 'post' : M_BH = BlackHoleMass of Snap_<c> (end of the snapshot,
+#                     after the event), Mdot_Edd rescaled by M_post/M_pre.
+# They differ most when one event grows the BH by a large factor (e.g. a seed
+# jumping 1e5 -> 1e7): 'pre' calls it super-Eddington with a small f_BH,
+# 'post' calls it overmassive but sub-Eddington.
+
+NDENS_SAMPLES = [
+    # key,      label,                                            colour,    marker
+    ('full',    r'Full LRD (super-Edd, $f_{\rm BH}\geq3\%$)',    '#C10020', 'D'),
+    ('partial', r'Partial (super-Edd, $f_{\rm BH}<3\%$)',        '#00538A', 's'),
+    ('subedd',  r'Partial test (sub-Edd, $f_{\rm BH}\geq3\%$)',  '#E08E00', 'o'),
+]
+NDENS_DEFS = [('pre', '-', r'pre-event $M_{\rm BH}$'),
+              ('post', '--', r'post-event $M_{\rm BH}$ (end of snapshot)')]
+NDENS_XLIM = (2.0, 9.0)      # z
+NDENS_YLIM = (-7.6, -2.8)    # log n [cMpc^-3]; headroom above the data for the legend
+NDENS_POST_DZ = 0.05         # small z offset so dashed markers don't sit on solid ones
+
+
+def lrd_samples(bh_mass, mdot, medd, star, bhar_floor):
+    """Three disjoint samples, all with Mdot >= bhar_floor and a valid M_star:
+    full (super-Edd, f_BH >= 3%), partial (super-Edd, f_BH < 3%) [Chen & Mo
+    2026], and subedd (sub-Edd, f_BH >= 3%) [test: drops the super-Eddington
+    requirement instead of the f_BH one]."""
+    f_bh, full, partial = compute_selection(bh_mass, mdot, medd, star, bhar_floor)
+    bhar_pass = mdot >= bhar_floor
+    edd_pass = mdot >= np.where(medd > 0, medd, np.inf)
+    subedd = bhar_pass & ~edd_pass & (f_bh >= LRD_FBHM_THRESH) & np.isfinite(star)
+    return {'full': full, 'partial': partial, 'subedd': subedd}
+
+
+def read_snapshot_events(files, c, h_h):
+    """Events recorded in history column c, read from c's own catalogue
+    (Snap_<c>), so StellarMass and BlackHoleMass are at that same epoch."""
+    mass_conv = 1e10 / h_h
+    rate_conv = mass_conv / (UNIT_TIME_IN_S / SEC_PER_YEAR)
+    cols = dict(mdot=[], medd=[], bh_pre=[], bh_post=[], star=[], seed=[], hlen=[])
+    for fpath in files:
+        with h5py.File(fpath, 'r') as hf:
+            g = hf.get(f'Snap_{c}')
+            if g is None or 'BHMaxaccretionRate' not in g:
+                continue
+            mdot = g['BHMaxaccretionRate'][:, c].astype(np.float64)
+            ev = mdot > 0
+            if not ev.any():
+                continue
+            n = len(mdot)
+            cols['mdot'].append(mdot[ev] * rate_conv)
+            cols['medd'].append(g['BHEddingtonRateLimit'][:, c][ev].astype(np.float64) * rate_conv)
+            cols['bh_pre'].append(g['BHMassatAccretion'][:, c][ev].astype(np.float64) * mass_conv)
+            cols['bh_post'].append(g['BlackHoleMass'][:][ev].astype(np.float64) * mass_conv)
+            cols['star'].append(g['StellarMass'][:][ev].astype(np.float64) * mass_conv)
+            cols['seed'].append((g['BHSeedMass'][:] if 'BHSeedMass' in g else np.zeros(n))[ev] * mass_conv)
+            cols['hlen'].append((g['Len'][:] if 'Len' in g else np.full(n, np.iinfo(np.int32).max))[ev])
+    return {k: (np.concatenate(v) if v else np.array([])) for k, v in cols.items()}
+
+
+def lrd_number_densities(files, h_h, redshifts, bhar_floor=LRD_BHAR_DEFAULT,
+                         mask_seeds=True, min_halo_len=0, z_range=NDENS_XLIM,
+                         volume_h3=None):
+    """Counts and number densities [cMpc^-3] of each sample, for both BH-mass
+    definitions, at every Snap_<c> catalogue with z in z_range.
+    Keys: 'z', 'snap', 'volume_cmpc3', '<def>_<sample>_N', '<def>_<sample>_n'."""
+    if volume_h3 is None:
+        volume_h3 = read_box_volume_h3(files)
+    vol = volume_h3 / h_h**3                          # (Mpc/h)^3 -> cMpc^3
+    snaps = [c for c in available_catalogue_snaps(files[0])
+             if z_range[0] <= snap_to_z(c, redshifts) <= z_range[1]]
+    out = {'z': [], 'snap': [], 'volume_cmpc3': vol}
+    for c in snaps:
+        e = read_snapshot_events(files, c, h_h)
+        out['z'].append(snap_to_z(c, redshifts)); out['snap'].append(c)
+        with np.errstate(invalid='ignore', divide='ignore'):
+            medd_post = e['medd'] * e['bh_post'] / np.where(e['bh_pre'] > 0, e['bh_pre'], np.nan)
+        for dfn, bh, medd in (('pre', e['bh_pre'], e['medd']), ('post', e['bh_post'], medd_post)):
+            ok = _valid_mask(bh, e['mdot'], e['star'])
+            if mask_seeds:
+                ok &= mask_ungrown_seeds(bh, e['seed'])   # grown past its seed by this mass?
+            if min_halo_len > 0:
+                ok &= e['hlen'] >= min_halo_len
+            smp = lrd_samples(bh[ok], e['mdot'][ok], medd[ok], e['star'][ok], bhar_floor)
+            for key, *_ in NDENS_SAMPLES:
+                out.setdefault(f'{dfn}_{key}_N', []).append(int(smp[key].sum()))
+    for k, v in list(out.items()):
+        if isinstance(v, list):
+            out[k] = np.asarray(v)
+    for dfn, *_ in NDENS_DEFS:
+        for key, *_ in NDENS_SAMPLES:
+            out[f'{dfn}_{key}_n'] = out[f'{dfn}_{key}_N'] / vol
+    return out
+
+
+def print_number_densities(nz):
+    print(f"  Volume {nz['volume_cmpc3']:.4e} cMpc^3 (1 object = {1 / nz['volume_cmpc3']:.2e} cMpc^-3)")
+    hdr = ''.join(f'{d}_{k}'.rjust(19) for d, *_ in NDENS_DEFS for k, *_ in NDENS_SAMPLES)
+    print('  snap     z' + hdr)
+    for i, c in enumerate(nz['snap']):
+        row = ''.join(f"{nz[f'{d}_{k}_n'][i]:10.2e} ({nz[f'{d}_{k}_N'][i]:5d})"
+                      for d, *_ in NDENS_DEFS for k, *_ in NDENS_SAMPLES)
+        print(f'  {c:4d} {nz["z"][i]:6.2f} {row}')
+
+
+def _draw_observed_ndens(ax):
+    """Observed LRD abundances + target band (lrd_literature_data.py)."""
+    handles = []
+    b = LRD_TARGET_BAND
+    ax.fill_between([b['z_lo'], b['z_hi']], np.log10(b['n_lo']), np.log10(b['n_hi']),
+                    color='#BDBDBD', alpha=0.35, lw=0, zorder=1)
+    handles.append(Patch(facecolor='#BDBDBD', alpha=0.35,
+                         label=r'Obs. target band ($L_{\rm bol}\geq3\times10^{44}$)'))
+    seen = set()
+    for e in LRD_NUMBER_DENSITIES:
+        st = LRD_NDENS_STYLE[e['label']]
+        y = np.log10(e['n'])
+        xerr = [[e['z'] - e['z_lo']], [e['z_hi'] - e['z']]]
+        common = dict(fmt=st['marker'], ms=st['ms'], capsize=2, elinewidth=1.0, zorder=6)
+        if e['kind'] == 'measurement':
+            yerr = [[y - np.log10(e['n'] - e['n_err_lo'])], [np.log10(e['n'] + e['n_err_hi']) - y]]
+            ax.errorbar(e['z'], y, xerr=xerr, yerr=yerr, color=st['color'], mec='black', mew=0.6, **common)
+        elif e['kind'] == 'lower_limit':
+            ax.errorbar(e['z'], y, xerr=xerr, yerr=0.25, lolims=True, color=st['color'],
+                        mec='black', mew=0.6, **common)
+        else:   # 'other_cut': open symbol
+            ax.errorbar(e['z'], y, xerr=xerr, color=st['color'], mfc='none', mew=1.2, **common)
+        if e['label'] not in seen:
+            seen.add(e['label'])
+            tag = {'measurement': '', 'lower_limit': ' (lower lim.)',
+                   'other_cut': r' (higher $L$ cut)'}[e['kind']]
+            open_ = e['kind'] == 'other_cut'
+            handles.append(Line2D([0], [0], marker=st['marker'], color=st['color'], ls='none',
+                                  mfc='none' if open_ else st['color'],
+                                  mec=st['color'] if open_ else 'black',
+                                  ms=st['ms'] - 1, label=e['label'] + tag))
+    return handles
+
+
+def plot_number_density(nz, output_file, bhar_floor=LRD_BHAR_DEFAULT, show_lit=True, title=None):
+    """Panel g: one panel, number density vs z of the three samples; solid =
+    pre-event M_BH, dashed = post-event M_BH; observed LRD abundances."""
+    fig, ax = plt.subplots(figsize=(9.0, 7.5))
+    ax.minorticks_on()
+    vol = nz['volume_cmpc3']
+    order = np.argsort(nz['z'])
+    for dfn, ls, _ in NDENS_DEFS:
+        dz = NDENS_POST_DZ if dfn == 'post' else 0.0
+        for key, _, color, marker in NDENS_SAMPLES:
+            z = nz['z'][order] + dz
+            N = nz[f'{dfn}_{key}_N'][order]
+            pos = N > 0
+            logn = np.where(pos, np.log10(np.maximum(N, 1) / vol), np.nan)
+            err = 1.0 / (np.sqrt(np.maximum(N, 1)) * np.log(10))     # Poisson, dex
+            ax.plot(z, logn, color=color, ls=ls, lw=1.6, zorder=4)
+            ax.errorbar(z[pos], logn[pos], yerr=err[pos], fmt=marker, color=color,
+                        mfc=color if dfn == 'pre' else 'white', mec=color if dfn == 'post' else 'black',
+                        mew=0.6 if dfn == 'pre' else 1.3, ms=6, capsize=2, elinewidth=0.9, zorder=5)
+            if (~pos).any():   # zero counts: 84% Poisson upper limit (1.84 objects)
+                ax.errorbar(z[~pos], np.full((~pos).sum(), np.log10(1.84 / vol)), yerr=0.2,
+                            uplims=True, fmt='none', ecolor=color, elinewidth=1.0, capsize=2,
+                            ls=ls, alpha=1.0 if dfn == 'pre' else 0.6, zorder=5)
+
+    # Legend in column groups: model samples | line styles (+ obs. band) | observations
+    col_samples = [Line2D([0], [0], color=c, marker=m, mec='black', ms=6, lw=1.6, label=l)
+                   for _, l, c, m in NDENS_SAMPLES]
+    col_styles = [Line2D([0], [0], color='#444444', ls=ls, lw=1.6, label=l) for _, ls, l in NDENS_DEFS]
+    col_obs = []
+    if show_lit:
+        lit = _draw_observed_ndens(ax)
+        col_styles.append(lit[0])        # target band
+        col_obs = lit[1:]
+    groups = [g for g in (col_samples, col_styles, col_obs) if g]
+    nrow = max(len(g) for g in groups)
+    blank = Line2D([0], [0], color='none', label=' ')
+    handles = [h for g in groups for h in g + [blank] * (nrow - len(g))]
+
+    ax.axhline(np.log10(1.0 / vol), color='#9E9E9E', ls=':', lw=1.0, zorder=0)
+    ax.text(NDENS_XLIM[1] - 0.05, np.log10(1.0 / vol) + 0.05, '1 object / volume',
+            ha='right', va='bottom', fontsize=9, color='#757575')
+    ax.set_xlim(*NDENS_XLIM)
+    ax.set_ylim(*NDENS_YLIM)
+    ax.set_xlabel(r'$z$', fontsize=14)
+    ax.set_ylabel(r'$\log\,n\ [{\rm cMpc^{-3}}]$', fontsize=14)
+    if title:
+        ax.set_title(title, fontsize=12)
+    ax.legend(handles=handles, loc='upper center', ncol=len(groups), fontsize=8.5, frameon=False,
+              columnspacing=1.0, handlelength=2.2, handletextpad=0.4, labelspacing=0.35)
+    fig.savefig(output_file, dpi=150, bbox_inches='tight')
+    plt.close(fig)
+    print(f'✓  Saved  →  {output_file}')
+
 # ============================================================================
 # CLI
 # ============================================================================
@@ -1629,7 +1860,7 @@ def main():
                    help='Skip the literature overlay on panels a-e.')
     p.add_argument('--no-mask-seeds', action='store_true',
                    help='Do not mask BH accretion events still essentially at '
-                        f'their own BHSeedMass (< {SEED_GROWTH_THRESHOLD:.0%} grown); '
+                        f'their own BHSeedMass (< {SEED_GROWTH_THRESHOLD * 100:g}%% grown); '
                         'by default these are excluded everywhere since they '
                         'pile up as a spurious cluster at log M_BH ~ 2.')
     p.add_argument('--min-halo-len', type=int, default=DEFAULT_MIN_HALO_LEN,
@@ -1645,6 +1876,14 @@ def main():
     p.add_argument('--no-panel-d', action='store_true')
     p.add_argument('--no-panel-e', action='store_true')
     p.add_argument('--no-panel-f', action='store_true')
+    p.add_argument('--no-panel-h', action='store_true',
+                   help='Skip panel h (halo-mass distribution of the event classes).')
+    p.add_argument('--no-panel-g', action='store_true',
+                   help='Skip panel g (LRD-candidate number density vs z).')
+    p.add_argument('--ndens-zrange', type=float, nargs=2, default=list(NDENS_XLIM),
+                   help='Redshift range for panel g (default %(default)s); every '
+                        'snapshot with its own catalogue in this range is used.')
+    p.add_argument('--title', default=None, help='Optional title for panel g (e.g. the run name).')
     p.add_argument('--sim-volume', type=float, default=None,
                    help='Override comoving volume in (Mpc/h)^3 for panel f.')
     p.add_argument('--lf-bins', type=int, default=30,
@@ -1682,6 +1921,7 @@ def main():
                 z_list = ', '.join(f'{snap_to_z(c, redshifts):.2f}' for c in cols)
                 print(f'  z ~ {lo:g}-{hi:g}  ->  snapshots {cols} (z = {z_list})')
             data = read_epoch(files, cols[0], h_h, catalogue=args.catalogue, cols=cols)
+            ev_cols = list(cols)
         else:
             snap_col = nearest_catalogue_snap(zb, redshifts, avail_snaps)
             ideal_col = nearest_snap_for_z(zb, redshifts)
@@ -1699,12 +1939,14 @@ def main():
             data = read_epoch(files, snap_col, h_h,
                               catalogue=args.catalogue or f'Snap_{snap_col}',
                               window=args.window)
+            ev_cols = list(range(snap_col - args.window, snap_col + args.window + 1))
         n_all = len(data['bh_mass'])
         data = apply_min_halo_len(data, args.min_halo_len)
         n_events = len(data['bh_mass'])
         if args.min_halo_len > 0:
             print(f'    Len >= {args.min_halo_len}: kept {n_events:,} of {n_all:,} events')
         print(f'    catalogue={data["cat_group"]}  events={n_events:,}')
+        data['ev_cols'] = ev_cols
         snap_data[zb] = data
 
     outdir = Path(args.outdir) if args.outdir else Path(files[0]).parent / 'plots'
@@ -1730,6 +1972,28 @@ def main():
                   draw_panel_c, show_lrd=(not args.no_lrd),
                   bhar_floor=args.bhar_floor, show_lit=(not args.no_lit),
                   mask_seeds=(not args.no_mask_seeds))
+
+    if not args.no_panel_h:
+        print('Building panel h grid (halo-mass distribution)...')
+        volume_h3 = args.sim_volume if args.sim_volume is not None else read_box_volume_h3(files)
+        for zb, data in snap_data.items():
+            data['hmf_logm'], data['n_hmf_cols'] = read_central_halo_masses(
+                files, data['ev_cols'], h_h, min_len=args.min_halo_len)
+        make_grid('h', redshift_bins, snap_data, outdir / PANEL_SPECS['h']['fname'],
+                  draw_panel_h, volume_cmpc3=volume_h3 / h_h**3,
+                  bhar_floor=args.bhar_floor, mask_seeds=(not args.no_mask_seeds))
+
+    if not args.no_panel_g:
+        print('Building panel g (number density vs z)...')
+        nz = lrd_number_densities(files, h_h, redshifts, bhar_floor=args.bhar_floor,
+                                  mask_seeds=(not args.no_mask_seeds),
+                                  min_halo_len=args.min_halo_len,
+                                  z_range=tuple(args.ndens_zrange),
+                                  volume_h3=args.sim_volume)
+        print_number_densities(nz)
+        plot_number_density(nz, outdir / 'lrd_number_density_vs_z_multiz.png',
+                            bhar_floor=args.bhar_floor, show_lit=(not args.no_lit),
+                            title=args.title)
 
     # Panels d (L_bol vs M_BH), e (M_1450 vs M_BH) and f (bolometric LF) are
     # disabled by default until the L_bol conversion is reworked.

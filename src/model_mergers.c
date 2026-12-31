@@ -503,7 +503,26 @@ void deal_with_galaxy_merger(const int p, const int merger_centralgal, const int
     double BHaccrete_demanded = 0.0;
     double bh_accretiontime = dt;
     if(run_params->AGNrecipeOn && cold_gas > 0.0 && bh_can_grow) {
-        BHaccrete_demanded = effective_bh_growth_rate(&galaxies[merger_centralgal], run_params) * mass_ratio /
+        // Merger mass-ratio weighting of the BH demand (Croton+06: proportional to q).
+        // Use q^BHMergerRatioExponentHighZ instead (0 = feed on the whole cold-gas reservoir
+        // regardless of mass ratio, as in Shark-style merger bursts) when either
+        //   (a) z > BHMergerRatioZCut (BHMergerRatioZCut >= 0), or
+        //   (b) BHMergerPeakOn and the remnant's halo is a rare peak for its epoch:
+        //       log10(Mvir / M_*,PS(z)) >= BHMergerPeakLogThresh. M_*,PS(z) rises steeply with
+        //       time, so (b) switches itself off at low z -- around z ~ 5 for Mvir ~ 1e11-1e12 Msun
+        //       at the default threshold 4.5 -- and later for more massive halos.
+        double q_bh = mass_ratio;
+        const double z_merger = run_params->ZZ[galaxies[merger_centralgal].SnapNum];
+        int use_high_z_q = (run_params->BHMergerRatioZCut >= 0.0 && z_merger > run_params->BHMergerRatioZCut);
+        if(!use_high_z_q && run_params->BHMergerPeakOn && galaxies[merger_centralgal].Mvir > 0.0) {
+            const double log_mvir_msun = log10(galaxies[merger_centralgal].Mvir * 1.0e10 / run_params->Hubble_h);
+            use_high_z_q = (log_mvir_msun - interpolate_clustering_mass(z_merger, run_params)
+                            >= run_params->BHMergerPeakLogThresh);
+        }
+        if(use_high_z_q) {
+            q_bh = pow(mass_ratio, run_params->BHMergerRatioExponentHighZ);
+        }
+        BHaccrete_demanded = effective_bh_growth_rate(&galaxies[merger_centralgal], run_params) * q_bh /
             (1.0 + SQR(BH_GROWTH_V_KMS / galaxies[merger_centralgal].Vvir)) * cold_gas;
         if(BHaccrete_demanded < 0.0) BHaccrete_demanded = 0.0;
 

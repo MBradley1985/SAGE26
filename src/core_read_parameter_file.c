@@ -160,6 +160,10 @@ int read_parameter_file(const char *fname, struct params *run_params)
     run_params->FirstEventGrowthBoost = 1.0; // Default: no effect (decoupled R2 growth-rate boost)
     run_params->EarlyUniverseZCut = 4.0;    // Default threshold for AGNAccretionScheme=11 (unused unless selected)
     run_params->LowMassHostThreshold = 0.1; // Default: 1e9 Msun/h, typical LRD host scale (unused unless scheme=13)
+    run_params->BHMergerRatioZCut = -1.0;          // Default: off (standard q-weighting at all z)
+    run_params->BHMergerRatioExponentHighZ = 0.0;  // Used only when BHMergerRatioZCut >= 0 or BHMergerPeakOn = 1
+    run_params->BHMergerPeakOn = 0;                // Default: off
+    run_params->BHMergerPeakLogThresh = 4.5;       // Used only when BHMergerPeakOn = 1
 
     // DarkSAGEMode: 0 = standard SAGE26; 1, 2 = SAGE26 with radially resolved discs (1: bulk recipes shared over the annuli; 2: recipes per annulus)
     run_params->DarkSAGEMode               = 0; /* default: standard SAGE behavior */
@@ -256,6 +260,10 @@ int read_parameter_file(const char *fname, struct params *run_params)
     REG("FirstEventGrowthBoost", &(run_params->FirstEventGrowthBoost),DOUBLE, 0);
     REG("EarlyUniverseZCut",    &(run_params->EarlyUniverseZCut),    DOUBLE, 0);
     REG("LowMassHostThreshold", &(run_params->LowMassHostThreshold), DOUBLE, 0);
+    REG("BHMergerRatioZCut",          &(run_params->BHMergerRatioZCut),          DOUBLE, 0);
+    REG("BHMergerRatioExponentHighZ", &(run_params->BHMergerRatioExponentHighZ), DOUBLE, 0);
+    REG("BHMergerPeakOn",             &(run_params->BHMergerPeakOn),             INT, 0);
+    REG("BHMergerPeakLogThresh",      &(run_params->BHMergerPeakLogThresh),      DOUBLE, 0);
 
 
     /* ---- Optional: model parameters ---- */

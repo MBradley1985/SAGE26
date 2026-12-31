@@ -37,20 +37,20 @@ def main():
         # Pass the glob pattern as a literal string, same as quoting it in the shell —
         # the plotting script expands it internally.
         run([
-            "python3",
+            "/usr/bin/python3",
             "plotting/allresults-blackholes.py",
             "--i", f"./output/{args.sim}/model_*.hdf5",
         ])
 
         run([
-            "python3",
+            "/usr/bin/python3",
             "plotting/bh_lrd_analysis.py",
             "-i", f"./output/{args.sim}/model_*.hdf5",
             "-s", "27",
         ])
 
         run([
-                    "python3",
+                    "/usr/bin/python3",
                     "plotting/bh_lrd_analysis_multiz.py",
                     "-i", f"./output/{args.sim}/model_*.hdf5",
                     #"-s", "27",

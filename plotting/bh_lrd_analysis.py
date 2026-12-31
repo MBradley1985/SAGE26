@@ -348,6 +348,7 @@ def read_epoch(file_list, snap_col, h_h, catalogue=None, window=0, cols=None):
         acc_type       {0,1,2,-1}
         stellar_mass   [M_sun]   (StellarMass of Snap_<c> at the event column; NaN if unavailable)
         seed_mass      [M_sun]   (catalogue-level BHSeedMass, for mask_ungrown_seeds())
+        halo_mvir      [M_sun]   (Mvir of Snap_<c> at the event column; NaN if unavailable)
         halo_len       [particles] (catalogue-level Len, for a resolution cut)
         cat_group      str       (which group was read)
     """
@@ -355,6 +356,7 @@ def read_epoch(file_list, snap_col, h_h, catalogue=None, window=0, cols=None):
     rate_conv = mass_conv / (UNIT_TIME_IN_S / SEC_PER_YEAR)
 
     out_bh, out_mdot, out_edd, out_type, out_star, out_seed, out_len = [], [], [], [], [], [], []
+    out_mvir = []
     cat_used = None
     cols = cols if cols is not None else list(range(snap_col - window, snap_col + window + 1))
 
@@ -404,15 +406,24 @@ def read_epoch(file_list, snap_col, h_h, catalogue=None, window=0, cols=None):
                 out_type.append(type_c[ev])
                 # M_star at the SAME epoch as the accretion event: Snap_<c>/StellarMass,
                 # matched to the history (final-snapshot) galaxy via GalaxyIndex.
+                # Mvir likewise from Snap_<c>, i.e. the halo mass at the event epoch.
                 snap_grp = hf.get(f'Snap_{c}')
                 if snap_grp is None or 'StellarMass' not in snap_grp:
                     star_c = np.full(ev.sum(), np.nan)
+                    mvir_c = np.full(ev.sum(), np.nan)
                 else:
                     row = {k: i for i, k in enumerate(snap_grp['GalaxyIndex'][:])}
                     sm_c = snap_grp['StellarMass'][:]
                     star_c = np.array([sm_c[row[k]] * mass_conv if k in row else np.nan
                                        for k in gal_id[ev]])
+                    if 'Mvir' in snap_grp:
+                        mv_c = snap_grp['Mvir'][:]
+                        mvir_c = np.array([mv_c[row[k]] * mass_conv if k in row else np.nan
+                                           for k in gal_id[ev]])
+                    else:
+                        mvir_c = np.full(ev.sum(), np.nan)
                 out_star.append(star_c)
+                out_mvir.append(mvir_c)
                 out_seed.append(seed[ev]  * mass_conv)
                 out_len.append(hlen[ev])
 
@@ -422,6 +433,7 @@ def read_epoch(file_list, snap_col, h_h, catalogue=None, window=0, cols=None):
             'mdot_edd': np.array([]), 'acc_type': np.array([]),
             'stellar_mass': np.array([]), 'seed_mass': np.array([]),
             'halo_len': np.array([], dtype=np.int64),
+            'halo_mvir': np.array([]),
             'cat_group': cat_used,
         }
 
@@ -433,6 +445,7 @@ def read_epoch(file_list, snap_col, h_h, catalogue=None, window=0, cols=None):
         'stellar_mass' : np.concatenate(out_star),
         'seed_mass'    : np.concatenate(out_seed),
         'halo_len'     : np.concatenate(out_len),
+        'halo_mvir'    : np.concatenate(out_mvir),   # Mvir [M_sun] from Snap_<c> (event epoch; NaN if unavailable)
         'cat_group'    : cat_used,
     }
 
@@ -2410,6 +2423,116 @@ def plot_panel_f_compare(runs, snap_col, output_file, volume_h3, bhar_floor=LRD_
 # CLI
 # ============================================================================
 
+
+# ============================================================================
+# PANEL H: halo-mass distribution of the event classes
+# ============================================================================
+# Number density per dex of host halo mass (Mvir of Snap_<c>, the event epoch)
+# for each class of recorded accretion event, against the mass function of all
+# central halos at that snapshot, so the ratio of a curve to the halo mass
+# function reads directly as the fraction of halos hosting that kind of event.
+# LRD classes as in panels a-c (pre-event M_BH).  Densities are per snapshot column: with stacked
+# columns (--window / range bins) they are divided by the number of columns.
+
+PANEL_H_XLIM = (10.0, 13.5)      # log Mvir [Msun]
+PANEL_H_YLIM = (-8.0, -1.0)      # log dn/dlogMvir [cMpc^-3 dex^-1]
+PANEL_H_BIN_DEX = 0.2
+PANEL_H_HMF_STYLE = dict(color='black', lw=1.0, ls=':', label='All central halos')
+PANEL_H_EVENTS_STYLE = dict(color='#9E9E9E', lw=1.8, ls='-', label='All accretion events')
+
+
+def read_central_halo_masses(file_list, snap_cols, h_h, min_len=0):
+    """log10 Mvir [Msun] of every central (Type 0) halo in each Snap_<c> of snap_cols
+    (concatenated), plus the number of columns actually found."""
+    out, found = [], 0
+    for c in snap_cols:
+        got = False
+        for fpath in file_list:
+            with h5py.File(fpath, 'r') as hf:
+                g = hf.get(f'Snap_{c}')
+                if g is None or 'Mvir' not in g or 'Type' not in g:
+                    continue
+                got = True
+                m = g['Mvir'][:] * 1e10 / h_h
+                keep = (g['Type'][:] == 0) & (m > 0)
+                if min_len > 0 and 'Len' in g:
+                    keep &= g['Len'][:] >= min_len
+                out.append(np.log10(m[keep]))
+        found += got
+    return (np.concatenate(out) if out else np.array([])), found
+
+
+def halo_mass_event_classes(data, bhar_floor=LRD_BHAR_DEFAULT, mask_seeds=True):
+    """[(label, colour, log Mvir array)] for all events and each LRD class: full /
+    partial / sub-Eddington test (pre-event M_BH, as panels a-c)."""
+    bh, mdot, medd, star = data['bh_mass'], data['mdot_msun_yr'], data['mdot_edd'], data['stellar_mass']
+    mvir = data.get('halo_mvir', np.full(len(bh), np.nan))
+    ok = np.isfinite(mvir) & (mvir > 0) & (mdot > 0) & (bh > 0)
+    if mask_seeds:
+        ok &= mask_ungrown_seeds(bh, data['seed_mass'])
+    lm = np.log10(np.where(ok, mvir, 1.0))
+    classes = [('__events__', None, lm[ok])]
+    with np.errstate(invalid='ignore', divide='ignore'):
+        f_bh, red, blue = compute_selection(bh, mdot, medd, star, bhar_floor)
+        sub_edd = ((mdot >= bhar_floor) & (mdot < np.where(medd > 0, medd, np.inf))
+                   & (f_bh >= LRD_FBHM_THRESH) & np.isfinite(star))
+    classes += [(r'Full LRD (super-Edd, $f_{\rm BH}\geq3\%$)', '#C10020', lm[ok & red]),
+                (r'Partial (super-Edd, $f_{\rm BH}<3\%$)', '#00538A', lm[ok & blue]),
+                (r'Partial test (sub-Edd, $f_{\rm BH}\geq3\%$)', '#E08E00', lm[ok & sub_edd])]
+    return classes
+
+
+def draw_halo_mass_distribution(ax, data, hmf_logm, vol_cmpc3, n_cols=1, n_hmf_cols=1,
+                                bhar_floor=LRD_BHAR_DEFAULT, mask_seeds=True, bin_dex=PANEL_H_BIN_DEX,
+                                xlim=PANEL_H_XLIM, ylim=PANEL_H_YLIM, show_counts=True):
+    """Draw panel h onto ax; returns legend handles (event counts in the labels if show_counts)."""
+    bins = np.arange(xlim[0], xlim[1] + 1e-9, bin_dex)
+    cen = 0.5 * (bins[1:] + bins[:-1])
+
+    def curve(logm, ncol, **kw):
+        cnt, _ = np.histogram(logm, bins=bins)
+        y = np.where(cnt > 0, np.log10(np.maximum(cnt, 1) / (bin_dex * vol_cmpc3 * max(ncol, 1))), np.nan)
+        ax.plot(cen, y, drawstyle='steps-mid', **kw)
+        return cnt
+
+    handles = []
+    if len(hmf_logm):
+        curve(hmf_logm, n_hmf_cols, **PANEL_H_HMF_STYLE)
+        handles.append(Line2D([0], [0], **PANEL_H_HMF_STYLE))
+    for lab, col, lm in halo_mass_event_classes(data, bhar_floor=bhar_floor, mask_seeds=mask_seeds):
+        if lab == '__events__':
+            curve(lm, n_cols, **PANEL_H_EVENTS_STYLE)
+            handles.append(Line2D([0], [0], **PANEL_H_EVENTS_STYLE))
+        else:
+            curve(lm, n_cols, color=col, lw=2.0, label=lab)
+            handles.append(Line2D([0], [0], color=col, lw=2.0, label=f'{lab} ({len(lm)})' if show_counts else lab))
+    ax.axhline(np.log10(1.0 / (bin_dex * vol_cmpc3 * max(n_cols, 1))), color='#BDBDBD', lw=0.8, ls='--', zorder=0)
+    ax.set_xlim(*xlim); ax.set_ylim(*ylim)
+    return handles
+
+
+def plot_panel_h(data, snap_col, output_file, file_list, h_h, bhar_floor=LRD_BHAR_DEFAULT,
+                 z_override=None, mask_seeds=True, n_cols=1, sim_volume_h3=None):
+    """Panel (h): halo-mass distribution of the event classes at the chosen redshift."""
+    vol_h3 = sim_volume_h3 if sim_volume_h3 else read_box_volume_h3(file_list)
+    vol = vol_h3 / h_h**3
+    cols = list(range(snap_col - (n_cols - 1) // 2, snap_col + (n_cols - 1) // 2 + 1))
+    hmf, n_hmf = read_central_halo_masses(file_list, cols, h_h)
+    if np.all(~np.isfinite(data.get('halo_mvir', np.array([np.nan])))):
+        print(f'  WARNING: no Snap_{snap_col} Mvir available; panel h has no event curves.')
+    fig, ax = plt.subplots(figsize=(7.5, 6.5))
+    handles = draw_halo_mass_distribution(ax, data, hmf, vol, n_cols=n_cols, n_hmf_cols=max(n_hmf, 1),
+                                          bhar_floor=bhar_floor, mask_seeds=mask_seeds)
+    z = z_override if z_override is not None else snap_to_z(snap_col)
+    ax.text(0.97, 0.97, rf'$z \approx {z:.2f}$', transform=ax.transAxes, ha='right', va='top', fontsize=14)
+    ax.set_xlabel(r'$\log\,M_{\rm vir}\ [M_\odot]$')
+    ax.set_ylabel(r'$\log\,({\rm d}n/{\rm d}\log M_{\rm vir}\ /\ {\rm cMpc^{-3}\,dex^{-1}})$')
+    ax.legend(handles=handles, loc='lower left', fontsize=10)
+    plt.savefig(output_file, dpi=140, bbox_inches='tight')
+    plt.close(fig)
+    print(f'✓  Saved  →  {output_file}')
+
+
 def main():
     p = argparse.ArgumentParser(
         description='Recreate panels (a) and (b) of Chen & Mo 2026 (arXiv:2605.31077), '
@@ -2436,7 +2559,7 @@ def main():
                         'Labbe+25, Furtak+23, Lin+25) on panels a-e.')
     p.add_argument('--no-mask-seeds', action='store_true',
                    help='Do not mask BH accretion events still essentially at '
-                        f'their own BHSeedMass (< {SEED_GROWTH_THRESHOLD:.0%} grown); '
+                        f'their own BHSeedMass (< {SEED_GROWTH_THRESHOLD * 100:g}%% grown); '
                         'by default these are excluded everywhere since they '
                         'pile up as a spurious cluster at log M_BH ~ 2.')
     p.add_argument('--bhar-floor', type=float, default=LRD_BHAR_DEFAULT,
@@ -2470,6 +2593,8 @@ def main():
                    help='Skip panel e (M_1450 vs M_BH).')
     p.add_argument('--no-panel-f', action='store_true',
                    help='Skip panel f (bolometric luminosity function).')
+    p.add_argument('--no-panel-h', action='store_true',
+                   help='Skip panel h (halo-mass distribution of the event classes).')
     p.add_argument('--sim-volume', type=float, default=None,
                    help='Override comoving volume in (Mpc/h)^3 for panel f '
                         '(default: auto from box_size * frac_volume_processed).')
@@ -2547,6 +2672,13 @@ def main():
                      z_override=z,
                      show_lit=(not args.no_lit),
                      mask_seeds=(not args.no_mask_seeds))
+
+    if not args.no_panel_h:
+        print('Plotting panel h (halo-mass distribution of the LRD classes)...')
+        plot_panel_h(data, args.snapshot, d / f'lrd_halo_mass_distribution_snap{args.snapshot:02d}.png',
+                     files, h_h, bhar_floor=args.bhar_floor, z_override=z,
+                     mask_seeds=(not args.no_mask_seeds), n_cols=2 * args.window + 1,
+                     sim_volume_h3=args.sim_volume)
 
     # Panels d (L_bol vs M_BH), e (M_1450 vs M_BH) and f (bolometric LF) are
     # disabled by default until the L_bol conversion is reworked.
