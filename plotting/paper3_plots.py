@@ -99,6 +99,14 @@ BETA_RUNS = (4.0, 1.0, 0.5)          # SAGE26 with a longer or shorter clock, on
 BETA_LS = {4.0: (0, (6, 1.5, 1.5, 1.5, 1.5, 1.5)), 1.0: '-.', 0.5: ':'}
 BETA_COL = {4.0: '#2a9d8f', 1.0: '#e76f51', 0.5: '#8c564b'}
 SWITCH_RUNS = {'noFIRE': dict(FIREmodeOn='0')}   # SAGE26 with one change switched off, base simulation
+# ICS channels (ICS_disrupt, ICS_accrete; present day only). SAGE16 writes no channels and neither code is
+# changed, so SAGE16 is stood in for by SAGE26 with its new physics switched off and SAGE16's feedback
+# parameters ('SAGE16mode'); the saving flags leave every galaxy bit-identical.
+CHANNEL_OUT = dict(SaveFullSFH='1', SaveFullICS='1',
+                   OutputFields=SAGE26_EXTRA['OutputFields'] + ',ICS_disrupt,ICS_accrete')
+SAGE16_MODE = dict(SFprescription='0', CGMrecipeOn='0', FIREmodeOn='0', EnhancedStarFormationOn='0',
+                   FeedbackReheatingEpsilon='3.0', ReIncorporationFactor='0.15')
+CHANNEL_RUNS = {'SAGE26_channels': CHANNEL_OUT, 'SAGE16mode_channels': dict(CHANNEL_OUT, **SAGE16_MODE)}
 TARGET_Z = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0)
 OUT_ROOT = 'output/paper3'
 SMALL_NPROCS = 6
@@ -112,6 +120,7 @@ def runs_of(box):
         out += [(f'SAGE16_{sim}', 'SAGE16', sim, 2.0, {}), (f'SAGE26_{sim}', 'SAGE26', sim, 2.0, {})]
     out += [(f'SAGE26_beta{b:g}_{base}', 'SAGE26', base, b, {}) for b in BETA_RUNS]
     out += [(f'SAGE26_{k}_{base}', 'SAGE26', base, 2.0, v) for k, v in SWITCH_RUNS.items()]
+    out += [(f'{k}_{base}', 'SAGE26', base, 2.0, v) for k, v in CHANNEL_RUNS.items()]
     return out
 
 
@@ -175,6 +184,8 @@ def make_runs(box):
             snaps = output_snaps(snap_redshifts(simvals['FileWithSnapList']), S['present'])
         except OSError:
             sys.exit(f'{name}: snapshot list {simvals["FileWithSnapList"]} not found')
+        if 'SaveFullICS' in extra:                    # channel runs: the present day only
+            snaps = [S['present']]
         out = os.path.abspath(run_dir(name))
         values = dict(simvals, OutputDir=os.path.join(out, ''), NumOutputs=str(len(snaps)))
         if model == 'SAGE26':
@@ -199,18 +210,19 @@ def make_runs(box):
     else:
         script = 'run_paper3.slurm'
         with open(script, 'w') as f:
-            f.write(SLURM.format(last=len(jobs) - 1,
+            f.write(SLURM.format(last=len(jobs) - 1, mem=MEM_PER_CPU,
                                  jobs='\n'.join(f'  "{exe} {path}"' for _, exe, path in jobs)))
     print(f'wrote {script}')
 
 
+MEM_PER_CPU = '2GB'                  # the channel runs also hold per-galaxy histories
 SLURM = '''#!/bin/bash
 #SBATCH --job-name=paper3
 #SBATCH --array=0-{last}
 #SBATCH --ntasks=64
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task=1
-#SBATCH --mem-per-cpu=1GB
+#SBATCH --mem-per-cpu={mem}
 #SBATCH --time=02:00:00
 # written by plotting/paper3_plots.py --make-runs --box big
 # Both codes need an MPI build here (SAGE16: make in SAGE16_DIR with CC=mpicc).
@@ -271,7 +283,9 @@ def haloes(g, conv):
     cid[idx[cen]] = d['GalaxyIndex'][cen]
     mcen = np.zeros(n)
     mcen[idx[cen]] = d['StellarMass'][cen] * conv
-    return dict(mvir=mvir, cid=cid, mcen=mcen,
+    chan = {k: np.bincount(idx, g[f][:], n) * conv
+            for k, f in (('ics_dis', 'ICS_disrupt'), ('ics_acc', 'ICS_accrete')) if f in g}
+    return dict(mvir=mvir, cid=cid, mcen=mcen, **chan,
                 ics=np.bincount(idx, d['IntraClusterStars'], n) * conv,
                 mgal=np.bincount(idx, d['StellarMass'], n) * conv,
                 gid=d['GalaxyIndex'], gidx=idx,
@@ -317,7 +331,8 @@ def reduce_file(args):
             for k in range(len(HOST_EDGES) - 1):
                 r['mf'][k] = np.histogram(np.log10(h['ics'][ok & (host == k)]), MF_EDGES)[0]
             keep = h['mvir'] >= KEEP_LO
-            r.update({k: h[k][keep].astype(np.float32) for k in ('mvir', 'ics', 'mgal', 'mcen')})
+            r.update({k: h[k][keep].astype(np.float32) for k in ('mvir', 'ics', 'mgal', 'mcen', 'ics_dis', 'ics_acc')
+                      if k in h})
             if track is not None and track['id'].size:
                 pos = {g: i for i, g in enumerate(h['gid'])}
                 j = np.array([pos.get(g, -1) for g in track['id']])
@@ -346,8 +361,10 @@ def reduce_run(name, workers):
         de = [x['destroyed'] for x in rs if 'destroyed' in x]
         if de:
             r['destroyed'] = sum(de)
-        for k in ('mvir', 'ics', 'mgal', 'mcen', 'prog_ics', 'prog_mvir'):
+        for k in ('mvir', 'ics', 'mgal', 'mcen', 'prog_ics', 'prog_mvir', 'ics_dis', 'ics_acc'):
             v = [x[k] for x in rs if k in x]
+            if not v and k in ('ics_dis', 'ics_acc'):
+                continue
             r[k] = np.concatenate(v) if v else np.array([])
         R['snaps'][s] = r
     tr = [p[1] for p in parts if p[1] is not None]
@@ -1156,6 +1173,56 @@ def numbers(D, base, second, out):
         for lab in ('groups', 'clusters'):
             say(f'  progenitor median m_ICS SAGE26 without FIRE / SAGE16, {lab}: ' +
                 ', '.join(f'z={zof(D[nf], s):.2f}: {Pnf[lab][s] / P16[lab][s]:.2f}' for s in D[nf]['hdr']['snaps']))
+    say('== bootstrap errors (1000 resamples) on the medians, base simulation')
+    rng = np.random.default_rng(1)
+
+    def boot(x, y=None):
+        """Median of x (or ratio of medians x / y) and its bootstrap standard deviation."""
+        mx = np.median(x[rng.integers(0, x.size, (1000, x.size))], axis=1)
+        if y is None:
+            return np.median(x), np.std(mx)
+        my = np.median(y[rng.integers(0, y.size, (1000, y.size))], axis=1)
+        return np.median(x) / np.median(y), np.std(mx / my)
+
+    def inbin(r, lo, hi, v):
+        return v[(r['mvir'] >= lo) & (r['mvir'] < hi)]
+
+    R16, R26 = D[f'SAGE16_{base}'], D[f'SAGE26_{base}']
+    for s_ in R26['hdr']['snaps']:
+        a16, a26 = R16['snaps'][s_], R26['snaps'][s_]
+        f16, f26 = inbin(a16, CLUSTER_LO, 1e18, fics(a16)), inbin(a26, CLUSTER_LO, 1e18, fics(a26))
+        if f26.size >= 3:
+            say(f'  cluster f z={zof(R26, s_):.2f} (N {f26.size}): SAGE16 %.3f +- %.3f, SAGE26 %.3f +- %.3f'
+                % (*boot(f16), *boot(f26)))
+    rows = [(base, base, None), (second, second, None), (base, f'noFIRE_{base}', None), (base, base, 1.5)]
+    for s16, s26, zt in rows:
+        k16, k26 = f'SAGE16_{s16}', (f'SAGE26_{s26}')
+        if k16 not in D or k26 not in D:
+            continue
+        A, B = D[k16], D[k26]
+        sa = snap_near(A, zt) if zt else present(A)
+        sb = snap_near(B, zt) if zt else present(B)
+        for lab, lo, hi in bins:
+            a, b = A['snaps'][sa], B['snaps'][sb]
+            cells = [boot(inbin(b, lo, hi, b[q] if q != 'sat' else b['mgal'] - b['mcen']),
+                          inbin(a, lo, hi, a[q] if q != 'sat' else a['mgal'] - a['mcen']))
+                     for q in ('mcen', 'sat', 'ics')]
+            say(f'  Table 1 {k26} z={zof(B, sb):.2f} {lab}: R(BCG), R(sat), R(ICS) = ' +
+                ', '.join('%.2f +- %.2f' % c for c in cells))
+    c16, c26 = f'SAGE16mode_channels_{base}', f'SAGE26_channels_{base}'
+    if c16 in D and c26 in D:
+        say('== ICS channels today (ICS_disrupt: disrupted into this halo; ICS_accrete: brought in by '
+            'infalling haloes), SAGE16 mode = SAGE26 with its new physics off and SAGE16 feedback')
+        a, b = D[c16]['snaps'][present(D[c16])], D[c26]['snaps'][present(D[c26])]
+        p16 = R16['snaps'][present(R16)]
+        for lab, lo, hi in bins:
+            fa, fp = median_in(a, lo, hi)[0], median_in(p16, lo, hi)[0]
+            say(f'  {lab}: median f SAGE16 mode {fa:.3f} against public SAGE16 {fp:.3f}')
+            share = [inbin(x, lo, hi, x['ics_acc']).sum() / inbin(x, lo, hi, x['ics']).sum() for x in (a, b)]
+            say(f'    accreted share of the summed ICS: SAGE16 mode {share[0]:.2f}, SAGE26 {share[1]:.2f}')
+            for q, nm in (('ics', 'all'), ('ics_dis', 'disrupted'), ('ics_acc', 'accreted')):
+                xa, xb = inbin(a, lo, hi, a[q]), inbin(b, lo, hi, b[q])
+                say(f'    {nm}: summed SAGE26 / SAGE16 mode {xb.sum() / xa.sum():.2f}')
     text = '\n'.join(lines) + '\n'
     print(text)
     with open(out, 'w') as f:
@@ -1170,6 +1237,7 @@ def main():
     p.add_argument('--box', choices=('small', 'big'), default='small')
     p.add_argument('--make-runs', action='store_true', help='write the par files and the run script, then stop')
     p.add_argument('--replot', action='store_true', help='draw from the saved reductions')
+    p.add_argument('--add', action='store_true', help='reduce only the runs missing from the saved reductions')
     p.add_argument('--out', default=None, help='directory for figures, files and reductions')
     p.add_argument('--runs', default=OUT_ROOT, help='directory holding the run outputs')
     p.add_argument('--workers', type=int, default=4)
@@ -1184,8 +1252,10 @@ def main():
     if a.replot:
         D = pickle.load(open(pkl, 'rb'))
     else:
-        D = {}
+        D = pickle.load(open(pkl, 'rb')) if a.add else {}
         for name, *_ in runs_of(a.box):
+            if name in D:
+                continue
             R = reduce_run(name, a.workers)
             if R is None:
                 print(f'  {name}: no output in {run_dir(name)}')
