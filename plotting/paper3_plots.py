@@ -97,7 +97,7 @@ SAGE26_EXTRA = dict(OutputFormat='sage_hdf5', SaveFullSFH='0', SaveFullMH='0', S
                     OutputFields='StellarMass,IntraClusterStars,Mvir,Type,CentralGalaxyIndex,GalaxyIndex,mergeType')
 BETA_RUNS = (4.0, 1.0, 0.5)          # SAGE26 with a longer or shorter clock, on the base simulation
 BETA_LS = {4.0: (0, (6, 1.5, 1.5, 1.5, 1.5, 1.5)), 1.0: '-.', 0.5: ':'}
-BETA_COL = {4.0: '#2a9d8f', 1.0: 'steelblue', 0.5: 'steelblue'}
+BETA_COL = {4.0: '#2a9d8f', 1.0: '#e76f51', 0.5: '#8c564b'}
 SWITCH_RUNS = {'noFIRE': dict(FIREmodeOn='0')}   # SAGE26 with one change switched off, base simulation
 TARGET_Z = (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0)
 OUT_ROOT = 'output/paper3'
@@ -582,6 +582,9 @@ def obs_handles(colour='0.25', lower=True):
 
 COLOUR = {'SAGE16': 'purple', 'SAGE26': 'steelblue'}
 LS = {'SAGE16': '--', 'SAGE26': '-'}
+LW = {'SAGE16': 1.1, 'SAGE26': 2.2}      # SAGE16 thinner, so the two models separate at a glance
+MF_SECOND = '#17becf'                     # Fig. 2: all haloes of the second simulation
+FAINT = 0.4                               # alpha of the second simulation's lines in Figs 1 and 2
 MVIR_EDGES = np.arange(11.5, 15.51, 0.25)
 FICS_LABEL = r'$f_{\rm ICS} = m_{\rm ICS}/(m_{\rm ICS} + m_{\star,\rm gal})$'
 MF_HOSTS = ((1, '#ff7f0e', r'$10^{10} \leq M_{\rm vir} < 10^{12}\,{\rm M}_\odot$'),
@@ -629,7 +632,7 @@ def ratio_axis(rax, lo=0.3, hi=1.5, ticks=(0.4, 0.6, 1.0), label=r'$\mathcal{R}(
     rax.set_ylabel(label, fontsize=9)
 
 
-def plot_1(D, base, fname='fig1_fICS'):
+def plot_1(D, base, fname='fig1_fICS', second=None):
     """f_ICS against halo mass today, and for clusters against redshift."""
     fig = plt.figure(figsize=(6.0, 10.2))
     gs = fig.add_gridspec(2, 1, hspace=0.12)
@@ -645,7 +648,12 @@ def plot_1(D, base, fname='fig1_fICS'):
         p[~inside] = np.nan
         med[m] = p[:, 1]
         ax.fill_between(c, p[:, 0], p[:, 2], color=COLOUR[m], alpha=0.2, lw=0)
-        ax.plot(c, p[:, 1], color=COLOUR[m], ls=LS[m], lw=1.8, label=m)
+        ax.plot(c, p[:, 1], color=COLOUR[m], ls=LS[m], lw=LW[m], label=m)
+        if second and f'{m}_{second}' in D:                   # the other simulation, faint
+            R2 = D[f'{m}_{second}']
+            p2 = binned(np.log10(R2['snaps'][present(R2)]['mvir']), fics(R2['snaps'][present(R2)]), MVIR_EDGES)
+            p2[~inside] = np.nan
+            ax.plot(c, p2[:, 1], color=COLOUR[m], ls=LS[m], lw=LW[m], alpha=FAINT)
     rax.plot(c, med['SAGE26'] / med['SAGE16'], color='k', lw=1.5)
     for e in ICL_CAT:
         if e['m'] is not None and e['z'] <= OBS_TOP_ZMAX:
@@ -654,7 +662,10 @@ def plot_1(D, base, fname='fig1_fICS'):
     ax.text(0.03, 0.96, rf'$z = {zof(R0, present(R0)):.2f}$', transform=ax.transAxes, va='top')
     ax.text(0.97, 0.96, rf'observed: $z \leq {OBS_TOP_ZMAX:g}$', transform=ax.transAxes,
             ha='right', va='top', fontsize=9, color='0.3')
-    ax.legend(loc='upper left', bbox_to_anchor=(0.01, 0.9))
+    h = ax.get_legend_handles_labels()[0]
+    if second and f'SAGE26_{second}' in D:
+        h.append(Line2D([], [], color='0.3', lw=2.0, alpha=FAINT, label=f'faint: {SIMS[second]["label"]}'))
+    ax.legend(handles=h, loc='upper left', bbox_to_anchor=(0.01, 0.9))
     ax.set_ylabel(FICS_LABEL)
     ax.set_ylim(0.0, 1.0)
     ax.set_xlim(12.4, 15.7)
@@ -675,7 +686,15 @@ def plot_1(D, base, fname='fig1_fICS'):
         z, p = np.array(z), np.array(p)
         med[m] = p[:, 1]
         bx.fill_between(z, p[:, 0], p[:, 2], color=COLOUR[m], alpha=0.2, lw=0)
-        bx.plot(z, p[:, 1], color=COLOUR[m], ls=LS[m], lw=1.8)
+        bx.plot(z, p[:, 1], color=COLOUR[m], ls=LS[m], lw=LW[m])
+        if second and f'{m}_{second}' in D:                   # the other simulation, faint
+            R2 = D[f'{m}_{second}']
+            z2, p2 = [], []
+            for s in R2['hdr']['snaps']:
+                cl = R2['snaps'][s]['mvir'] >= CLUSTER_LO
+                z2.append(zof(R2, s))
+                p2.append(np.median(fics(R2['snaps'][s])[cl]) if cl.sum() >= 3 else np.nan)
+            bx.plot(z2, p2, color=COLOUR[m], ls=LS[m], lw=LW[m], alpha=FAINT)
     rbx.plot(z, med['SAGE26'] / med['SAGE16'], color='k', lw=1.5)
     for zz, n in zip(z, ncl):                                 # clusters at each redshift (same trees)
         if n >= 3 and zz <= 2.2:
@@ -700,7 +719,7 @@ def mf_curves(R, s):
     return mf, mf.sum(axis=0)
 
 
-def plot_2(D, base, fname='fig2_ics_mf'):
+def plot_2(D, base, fname='fig2_ics_mf', second=None):
     """The ICS mass function at z ~ 3, 1 and 0, split by host halo mass."""
     R16, R26 = D[f'SAGE16_{base}'], D[f'SAGE26_{base}']
     c = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
@@ -716,10 +735,14 @@ def plot_2(D, base, fname='fig2_ics_mf'):
             err = np.sqrt(tot * R['hdr']['volume'] * MF_BW) / (R['hdr']['volume'] * MF_BW)   # Poisson
             ax.fill_between(c, np.where(tot > 0, tot - err, np.nan), np.where(tot > 0, tot + err, np.nan),
                             color='k', alpha=0.15, lw=0)
-            ax.plot(c, np.where(tot > 0, tot, np.nan), color='k', ls=LS[m], lw=0.9)
+            ax.plot(c, np.where(tot > 0, tot, np.nan), color='k', ls=LS[m], lw=0.6 * LW[m])
             for k, col, _ in MF_HOSTS:
-                ax.plot(c, np.where(mf[k] > 0, mf[k], np.nan), color=col, ls=LS[m], lw=1.6,
+                ax.plot(c, np.where(mf[k] > 0, mf[k], np.nan), color=col, ls=LS[m], lw=0.8 * LW[m],
                         alpha=0.5 if k == 1 else 1.0)
+            if second and f'{m}_{second}' in D:               # the other simulation, all haloes, faint
+                R2 = D[f'{m}_{second}']
+                tot2 = mf_curves(R2, snap_near(R2, zt))[1]
+                ax.plot(c, np.where(tot2 > 0, tot2, np.nan), color=MF_SECOND, ls=LS[m], lw=0.6 * LW[m])
         n_min = 10 / (R16['hdr']['volume'] * MF_BW)            # at least 10 haloes in both
         for k, col, _ in MF_HOSTS[1:]:
             a, b = mf_curves(R16, s16)[0][k], mf_curves(R26, s26)[0][k]
@@ -748,8 +771,11 @@ def plot_2(D, base, fname='fig2_ics_mf'):
         rax.set_ylim(min(ys) - 0.15, max(ys) + 0.15)
         rax.set_yticks([-2, -1, 0, 1] if min(ys) < -1.6 else [-1, 0, 1])
     h = [Line2D([], [], color=col, lw=1.6, alpha=0.5 if k == 1 else 1.0, label=lab) for k, col, lab in MF_HOSTS]
-    h += [Line2D([], [], color='k', lw=0.9, label='all haloes'),
-          Line2D([], [], color='0.3', ls='-', label='SAGE26'), Line2D([], [], color='0.3', ls='--', label='SAGE16'),
+    h += [Line2D([], [], color='k', lw=1.3, label='all haloes')]
+    if second and f'SAGE26_{second}' in D:
+        h.append(Line2D([], [], color=MF_SECOND, lw=1.3, label=f'all haloes, {SIMS[second]["label"]}'))
+    h += [Line2D([], [], color='0.6', ls='-', lw=LW['SAGE26'], label='SAGE26'),
+          Line2D([], [], color='0.6', ls='--', lw=LW['SAGE16'], label='SAGE16'),
           Patch(color='0.88', label=r'$M_{\rm vir} < 10^{12}\,{\rm M}_\odot$ haloes: $> 1\%$ of the total')]
     fig.legend(handles=h, loc='upper center', bbox_to_anchor=(0.5, 0.02), ncol=4, fontsize=9.5)
     save(fig, fname)
@@ -771,12 +797,12 @@ def plot_3(D, base, second):
                 p = binned(np.log10(r['mvir']), np.log10(r['ics']), MVIR_EDGES, n_min=20)
             med[m] = p[:, 1]
             ax.fill_between(c, p[:, 0], p[:, 2], color=COLOUR[m], alpha=0.15, lw=0)
-            ax.plot(c, p[:, 1], color=COLOUR[m], ls=LS[m], lw=lw)
+            ax.plot(c, p[:, 1], color=COLOUR[m], ls=LS[m], lw=lw * LW[m] / LW['SAGE26'])
         rax.plot(c, 10 ** (med['SAGE26'] - med['SAGE16']), color='k', lw=lw)
         keys.append(Line2D([], [], color='k', lw=lw, label=rf'$z = {zof(R, snap_near(R, zt)):.2f}$'))
     for a_ in (ax, rax):                                    # haloes whose ICS depends on resolution
         a_.axvspan(11.0, 12.0, color='0.92', lw=0, zorder=0)
-    ax.legend(handles=[Line2D([], [], color=COLOUR[m], ls=LS[m], label=m) for m in COLOUR], loc='upper left')
+    ax.legend(handles=[Line2D([], [], color=COLOUR[m], ls=LS[m], lw=LW[m], label=m) for m in COLOUR], loc='upper left')
     rax.legend(handles=keys, loc='lower right', fontsize=8.5)
     ax.set_ylabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$')
     ax.set_xlim(11.5, 15.6)
@@ -825,7 +851,7 @@ def plot_4(D, base):
     with the observed fractions."""
     fig, ax = plt.subplots(figsize=(6.0, 4.6))
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
-    lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', 1.8),
+    lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', LW['SAGE16']),
              (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
     lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], ls, 1.6)
               for b, ls in BETA_LS.items()]
@@ -882,7 +908,7 @@ def plot_5(D, base):
     """The fraction of the stars in the BCG and ICS together, against halo mass today."""
     fig, ax = plt.subplots(figsize=(6.0, 4.6))
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
-    lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', 1.8),
+    lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', LW['SAGE16']),
              (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
     lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], ls, 1.4)
               for b, ls in BETA_LS.items()]
@@ -1104,8 +1130,8 @@ def main():
         if f'{m}_{base}' not in D:
             sys.exit(f'{m}_{base} is needed')
     setup_style()
-    plot_1(D, base)
-    plot_2(D, base)
+    plot_1(D, base, second=second)
+    plot_2(D, base, second=second)
     plot_3(D, base, second)
     plot_4(D, base)
     plot_5(D, base)
