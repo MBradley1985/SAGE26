@@ -664,7 +664,7 @@ MF_HOSTS = ((1, '#ff7f0e', r'$10^{10} \leq M_{\rm vir} < 10^{12}\,{\rm M}_\odot$
             (3, '#2ca02c', r'groups, $10^{13} \leq M_{\rm vir} < 10^{14}\,{\rm M}_\odot$'),
             (4, '#1f77b4', r'clusters, $M_{\rm vir} \geq 10^{14}\,{\rm M}_\odot$'))
 MF_VALID_LOG = 10.5                  # above this, unresolved haloes supply < 1% (checked in numbers.txt)
-MF_XLIM, MF_YLIM = (10.0, 13.6), (1e-7, 3e-3)
+MF_XLIM, MF_YLIM = (10.0, 13.6), (1e-6, 3e-3)
 OUT_DIR = 'output/paper3/plots/'
 
 
@@ -798,71 +798,90 @@ def mf_curves(R, s):
 
 
 def plot_2(D, base, fname='fig2_ics_mf', second=None):
-    """The ICS mass function at z ~ 3, 1 and 0, split by host halo mass."""
+    """The ICS mass function: (a) all haloes at z ~ 3, 1 and 0; (b)-(d) split by host halo mass."""
     R16, R26 = D[f'SAGE16_{base}'], D[f'SAGE26_{base}']
     c = 0.5 * (MF_EDGES[:-1] + MF_EDGES[1:])
-    fig = plt.figure(figsize=(11.7, 4.75))
-    gs = fig.add_gridspec(1, 3, wspace=0.05)
-    raxes, ys = [], [-1.05, 1.65]                             # strip range: every plotted ratio, shared
-    for i, zt in enumerate((3.0, 1.0, 0.0)):
+    zts = (0.0, 1.0, 3.0)
+    Q = ((D[f'SAGE16_{second}'], D[f'SAGE26_{second}'])
+         if second and f'SAGE16_{second}' in D and f'SAGE26_{second}' in D else None)
+
+    def second_ratio(rax, Q, zt, k, col):
+        """log10 R(phi) on the other simulation (all haloes if k is None), thin and dotted."""
+        q16, q26 = Q
+        a_, b_ = [mf_curves(q, snap_near(q, zt))[0 if k is not None else 1] for q in (q16, q26)]
+        if k is not None:
+            a_, b_ = a_[k], b_[k]
+        n2 = 10 / (q16['hdr']['volume'] * MF_BW)
+        ok_ = (a_ >= n2) & (b_ >= n2)
+        rax.plot(c[ok_], np.log10(b_[ok_] / a_[ok_]), color=col, lw=0.9, ls=':')
+        return list(np.log10(b_[ok_] / a_[ok_]))
+
+    fig = plt.figure(figsize=(5.6, 12.0))
+    gs = fig.add_gridspec(4, 1, hspace=0.08)
+    n_min = 10 / (R16['hdr']['volume'] * MF_BW)                # at least 10 haloes in both
+    axes, raxes, ys = [], [], [-1.05, 1.65]                    # strip range: every plotted ratio, shared
+    for i in range(4):
         ax, rax = main_and_strip(fig, gs[i])
+        axes.append(ax)
         raxes.append(rax)
+    ax, rax = axes[0], raxes[0]                                # (a) all haloes, darker = later
+    zcol = {3.0: '0.72', 1.0: '0.42', 0.0: 'k'}
+    for zt in zts:
         s16, s26 = snap_near(R16, zt), snap_near(R26, zt)
         for m, R, s in (('SAGE16', R16, s16), ('SAGE26', R26, s26)):
-            mf, tot = mf_curves(R, s)
+            tot = mf_curves(R, s)[1]
             err = np.sqrt(tot * R['hdr']['volume'] * MF_BW) / (R['hdr']['volume'] * MF_BW)   # Poisson
             ax.fill_between(c, np.where(tot > 0, tot - err, np.nan), np.where(tot > 0, tot + err, np.nan),
-                            color='k', alpha=0.15, lw=0)
-            ax.plot(c, np.where(tot > 0, tot, np.nan), color='k', ls=LS[m], lw=0.6 * LW[m])
+                            color=zcol[zt], alpha=0.2, lw=0)
+            ax.plot(c, np.where(tot > 0, tot, np.nan), color=zcol[zt], ls=LS[m], lw=0.8 * LW[m])
+        a, b = mf_curves(R16, s16)[1], mf_curves(R26, s26)[1]
+        ok = (a >= n_min) & (b >= n_min)
+        rax.plot(c[ok], np.log10(b[ok] / a[ok]), color=zcol[zt], lw=1.4)
+        ys += list(np.log10(b[ok] / a[ok]))
+        if Q:                                                  # the other simulation: thin, dotted
+            ys += second_ratio(rax, Q, zt, None, zcol[zt])
+    ax.text(0.95, 0.93, '(a) all haloes', transform=ax.transAxes, ha='right', va='top')
+    ax.legend(handles=[Line2D([], [], color=zcol[zt], lw=1.8, label=rf'$z = {zof(R26, snap_near(R26, zt)):.2f}$')
+                       for zt in zts], loc='upper right', bbox_to_anchor=(0.99, 0.87), fontsize=9, frameon=False)
+    for i, zt in enumerate(zts):                               # (b)-(d) by host halo mass
+        ax, rax = axes[i + 1], raxes[i + 1]
+        s16, s26 = snap_near(R16, zt), snap_near(R26, zt)
+        for m, R, s in (('SAGE16', R16, s16), ('SAGE26', R26, s26)):
+            mf = mf_curves(R, s)[0]
             for k, col, _ in MF_HOSTS:
                 ax.plot(c, np.where(mf[k] > 0, mf[k], np.nan), color=col, ls=LS[m], lw=0.8 * LW[m],
                         alpha=0.5 if k == 1 else 1.0)
-            if second and f'{m}_{second}' in D:               # the other simulation, all haloes, faint
-                R2 = D[f'{m}_{second}']
-                tot2 = mf_curves(R2, snap_near(R2, zt))[1]
-                ax.plot(c, np.where(tot2 > 0, tot2, np.nan), color=MF_SECOND, ls=LS[m], lw=0.6 * LW[m])
-        n_min = 10 / (R16['hdr']['volume'] * MF_BW)            # at least 10 haloes in both
         for k, col, _ in MF_HOSTS[1:]:
             a, b = mf_curves(R16, s16)[0][k], mf_curves(R26, s26)[0][k]
             ok = (a >= n_min) & (b >= n_min)
             rax.plot(c[ok], np.log10(b[ok] / a[ok]), color=col, lw=1.4)
             ys += list(np.log10(b[ok] / a[ok]))
-        a, b = mf_curves(R16, s16)[1], mf_curves(R26, s26)[1]   # all haloes
-        ok = (a >= n_min) & (b >= n_min)
-        rax.plot(c[ok], np.log10(b[ok] / a[ok]), color='k', lw=1.1)
-        ys += list(np.log10(b[ok] / a[ok]))
-        if second and f'SAGE16_{second}' in D and f'SAGE26_{second}' in D:   # the other simulation, all haloes
-            Q16, Q26 = D[f'SAGE16_{second}'], D[f'SAGE26_{second}']
-            a2, b2 = mf_curves(Q16, snap_near(Q16, zt))[1], mf_curves(Q26, snap_near(Q26, zt))[1]
-            n2 = 10 / (Q16['hdr']['volume'] * MF_BW)
-            ok = (a2 >= n2) & (b2 >= n2)
-            rax.plot(c[ok], np.log10(b2[ok] / a2[ok]), color=MF_SECOND, lw=1.1)
-            ys += list(np.log10(b2[ok] / a2[ok]))
+            if Q:
+                ys += second_ratio(rax, Q, zt, k, col)
+        ax.text(0.95, 0.93, '(%s) ' % 'bcd'[i] + rf'$z = {zof(R26, s26):.2f}$', transform=ax.transAxes, ha='right', va='top')
+    for i, (ax, rax) in enumerate(zip(axes, raxes)):
         for a_ in (ax, rax):
             a_.axvspan(MF_XLIM[0], MF_VALID_LOG, color='0.88', lw=0, zorder=0)
         rax.axhline(0.0, color='0.6', lw=0.7, zorder=0)
         ax.set_yscale('log')
         ax.set_xlim(*MF_XLIM)
         ax.set_ylim(*MF_YLIM)
-        ax.text(0.95, 0.93, rf'$z = {zof(R26, s26):.2f}$', transform=ax.transAxes, ha='right', va='top')
-        rax.set_xlabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$')
-        if i == 0:
-            ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$')
-            rax.set_ylabel(r'$\log_{10}\mathcal{R}(\phi)$', fontsize=9)
-        else:
-            ax.tick_params(labelleft=False)
-            rax.tick_params(labelleft=False)
-    for rax in raxes:
         rax.set_ylim(min(ys) - 0.15, max(ys) + 0.15)
-        rax.set_yticks([-2, -1, 0, 1] if min(ys) < -1.6 else [-1, 0, 1])
+        rax.set_yticks([-1, 0, 1])
+        ax.set_yticks([1e-5, 1e-4, 1e-3])
+        ax.set_ylabel(r'$\phi\ [{\rm Mpc}^{-3}\,{\rm dex}^{-1}]$')
+        rax.set_ylabel(r'$\log_{10}\mathcal{R}(\phi)$', fontsize=9)
+        if i == 3:
+            rax.set_xlabel(r'$\log_{10}(m_{\rm ICS}\ [{\rm M}_\odot])$')
+        else:
+            rax.tick_params(labelbottom=False)
     h = [Line2D([], [], color=col, lw=1.6, alpha=0.5 if k == 1 else 1.0, label=lab) for k, col, lab in MF_HOSTS]
-    h += [Line2D([], [], color='k', lw=1.3, label='all haloes')]
-    if second and f'SAGE26_{second}' in D:
-        h.append(Line2D([], [], color=MF_SECOND, lw=1.3, label=f'all haloes, {SIMS[second]["label"]}'))
     h += [Line2D([], [], color='0.6', ls='-', lw=LW['SAGE26'], label='SAGE26'),
-          Line2D([], [], color='0.6', ls='--', lw=LW['SAGE16'], label='SAGE16'),
-          Patch(color='0.88', label=r'$M_{\rm vir} < 10^{12}\,{\rm M}_\odot$ haloes: $> 1\%$ of the total')]
-    fig.legend(handles=h, loc='upper center', bbox_to_anchor=(0.5, 0.02), ncol=4, fontsize=9.5)
+          Line2D([], [], color='0.6', ls='--', lw=LW['SAGE16'], label='SAGE16')]
+    if Q:
+        h.append(Line2D([], [], color='0.6', ls=':', lw=0.9, label=f'ratio on {SIMS[second]["label"]}'))
+    h.append(Patch(color='0.88', label=r'$M_{\rm vir} < 10^{12}\,{\rm M}_\odot$ haloes: $> 1\%$ of the total'))
+    fig.legend(handles=h, loc='upper center', bbox_to_anchor=(0.5, 0.075), ncol=2, fontsize=9)
     save(fig, fname)
 
 
@@ -873,7 +892,7 @@ def plot_3(D, base, second):
     ax, rax = main_and_strip(fig, gs[0], (1.5, 1))
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
     keys = []
-    for zt, lw in ((3.0, 1.1), (0.0, 2.0)):
+    for zt, lw in ((0.0, 2.0), (1.0, 1.5), (3.0, 1.0)):
         med = {}
         for m in ('SAGE16', 'SAGE26'):
             R = D[f'{m}_{base}']
@@ -937,9 +956,10 @@ def plot_4(D, base):
     fig, ax = plt.subplots(figsize=(6.0, 4.6))
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
     lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', LW['SAGE16']),
+             (f'SAGE26_beta4_{base}', r'SAGE26, $\beta_{\rm clock} = 4$', BETA_COL[4.0], BETA_LS[4.0], 1.6),
              (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
-    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], ls, 1.6)
-              for b, ls in BETA_LS.items()]
+    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], BETA_LS[b], 1.6)
+              for b in (1.0, 0.5)]
     for name, lab, col, ls, lw in lines:
         if name not in D:
             continue
@@ -994,9 +1014,10 @@ def plot_5(D, base):
     fig, ax = plt.subplots(figsize=(6.0, 4.6))
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
     lines = [(f'SAGE16_{base}', 'SAGE16', COLOUR['SAGE16'], '--', LW['SAGE16']),
+             (f'SAGE26_beta4_{base}', r'SAGE26, $\beta_{\rm clock} = 4$', BETA_COL[4.0], BETA_LS[4.0], 1.4),
              (f'SAGE26_{base}', r'SAGE26, $\beta_{\rm clock} = 2$', COLOUR['SAGE26'], '-', 2.2)]
-    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], ls, 1.4)
-              for b, ls in BETA_LS.items()]
+    lines += [(f'SAGE26_beta{b:g}_{base}', rf'SAGE26, $\beta_{{\rm clock}} = {b:g}$', BETA_COL[b], BETA_LS[b], 1.4)
+              for b in (1.0, 0.5)]
     for name, lab, col, ls, lw in lines:
         if name not in D:
             continue
