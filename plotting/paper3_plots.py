@@ -1209,8 +1209,11 @@ def numbers(D, base, second, out):
             cells = [boot(inbin(b, lo, hi, b[q] if q != 'sat' else b['mgal'] - b['mcen']),
                           inbin(a, lo, hi, a[q] if q != 'sat' else a['mgal'] - a['mcen']))
                      for q in ('mcen', 'sat', 'ics')]
+            m16 = [np.median(inbin(a, lo, hi, a[q] if q != 'sat' else a['mgal'] - a['mcen']))
+                   for q in ('mcen', 'sat', 'ics')]
             say(f'  Table 1 {k26} z={zof(B, sb):.2f} {lab}: R(BCG), R(sat), R(ICS) = ' +
-                ', '.join('%.2f +- %.2f' % c for c in cells))
+                ', '.join('%.2f +- %.2f' % c for c in cells) +
+                '; SAGE16 medians (BCG, sat, ICS) = ' + ', '.join('%.3g' % m for m in m16))
     say('== SAGE26 with one change switched off: median cluster f and central galaxy mass, against SAGE16 and SAGE26')
     for k in ('SAGE16', 'SAGE26') + tuple(f'SAGE26_{x}' for x in SWITCH_RUNS):
         R = D.get(f'{k}_{base}')
