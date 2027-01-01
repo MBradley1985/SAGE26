@@ -71,6 +71,8 @@ os.chdir(ROOT)
 SAGE16_DIR = os.environ.get('SAGE16_DIR', os.path.join(os.path.dirname(ROOT), 'SAGE-VANILLA', 'sage-model'))
 SAGE16_TEMPLATE = os.path.join(SAGE16_DIR, 'input', 'millennium.par')
 MILL_DIR = '/fred/oz004/simulations/Millennium/'          # the full Millennium trees on NT
+UCHUU_DIR = '/fred/oz004/simulations/uchuu_suite/'
+MINIU_DIR = '/fred/oz004/msinha/simulations/uchuu_suite/U400/trees/Uchuu400Planck2016_C50/lhalo/'   # the miniUchuu trees on NT
 
 SIMS = {
     'minimillennium': dict(label='mini-Millennium', par='input/millennium.par', present=63),
@@ -79,7 +81,10 @@ SIMS = {
                        sim=dict(SimulationDir=MILL_DIR, FileWithSnapList=MILL_DIR + 'millennium.alist',
                                 FirstFile='0', LastFile='511', NumSimulationTreeFiles='512',
                                 BoxSize='500')),
-    'miniuchuu': dict(label='miniUchuu', par='input/miniuchuu.par', present=48),
+    'miniuchuu': dict(label='miniUchuu', par='input/miniuchuu.par', present=48,
+                      sim=dict(SimulationDir=MINIU_DIR, FileWithSnapList=UCHUU_DIR + 'U400/Uchuu400_scalefactor.txt',
+                               TreeName='lhalotree.bin', TreeType='lhalo_binary',
+                               FirstFile='0', LastFile='511', NumSimulationTreeFiles='512')),
 }
 BOXES = {'small': ('microuchuu', 'minimillennium'), 'big': ('miniuchuu', 'millennium')}   # (base, second)
 SIM_KEYS = ('TreeName', 'TreeType', 'SimulationDir', 'FileWithSnapList', 'FirstFile', 'LastFile',
