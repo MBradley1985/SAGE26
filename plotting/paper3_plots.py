@@ -40,7 +40,7 @@ Usage (from the SAGE26 root):
     python3 plotting/paper3_plots.py --box small               # read the runs, draw, write the numbers
     python3 plotting/paper3_plots.py --make-runs --box big     # par files + run_paper3.slurm (NT)
     sbatch run_paper3.slurm
-    sbatch --dependency=afterok:<runs job id> run_paper3_plots.slurm   # = --box big
+    python3 plotting/paper3_plots.py --box big
     python3 plotting/paper3_plots.py --box big --replot        # redraw from the saved reductions
 """
 
@@ -201,9 +201,6 @@ def make_runs(box):
         with open(script, 'w') as f:
             f.write(SLURM.format(last=len(jobs) - 1,
                                  jobs='\n'.join(f'  "{exe} {path}"' for _, exe, path in jobs)))
-        with open('run_paper3_plots.slurm', 'w') as f:
-            f.write(PLOT_SLURM)
-        print('wrote run_paper3_plots.slurm')
     print(f'wrote {script}')
 
 
@@ -224,20 +221,6 @@ JOBS=(
 {jobs}
 )
 srun ${{JOBS[$SLURM_ARRAY_TASK_ID]}}
-'''
-
-PLOT_SLURM = '''#!/bin/bash
-#SBATCH --job-name=paper3_plots
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=4
-#SBATCH --mem=32GB
-#SBATCH --time=02:00:00
-# written by plotting/paper3_plots.py --make-runs --box big
-# after the runs: sbatch --dependency=afterok:<runs job id> run_paper3_plots.slurm
-module purge
-ml restore basic
-cd "$SLURM_SUBMIT_DIR"
-python3 plotting/paper3_plots.py --box big --workers 4
 '''
 
 # ========================== READING THE RUNS ==========================
