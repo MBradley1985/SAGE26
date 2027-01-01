@@ -694,7 +694,7 @@ def plot_1(D, base, fname='fig1_fICS', second=None):
     c = 0.5 * (MVIR_EDGES[:-1] + MVIR_EDGES[1:])
     lms = [lmvir(e) for e in ICL_CAT if e['m'] is not None]
     inside = (c >= min(lms)) & (c <= max(lms))               # the model over the observed range
-    med = {}
+    med, med2 = {}, {}
     for m in ('SAGE16', 'SAGE26'):
         R = D[f'{m}_{base}']
         r = R['snaps'][present(R)]
@@ -707,8 +707,11 @@ def plot_1(D, base, fname='fig1_fICS', second=None):
             R2 = D[f'{m}_{second}']
             p2 = binned(np.log10(R2['snaps'][present(R2)]['mvir']), fics(R2['snaps'][present(R2)]), MVIR_EDGES)
             p2[~inside] = np.nan
+            med2[m] = p2[:, 1]
             ax.plot(c, p2[:, 1], color=COLOUR[m], ls=LS[m], lw=LW[m], alpha=FAINT)
     rax.plot(c, med['SAGE26'] / med['SAGE16'], color='k', lw=1.5)
+    if len(med2) == 2:                                        # the other simulation's ratio, faint
+        rax.plot(c, med2['SAGE26'] / med2['SAGE16'], color='k', lw=1.5, alpha=FAINT)
     for e in ICL_CAT:
         if e['m'] is not None and e['z'] <= OBS_TOP_ZMAX:
             obs_mark(ax, e, lmvir(e), k=to_mvir(e['mdef'], e['z']))
@@ -727,7 +730,7 @@ def plot_1(D, base, fname='fig1_fICS', second=None):
     rax.set_xlabel(r'$\log_{10}(M_{\rm vir}\ [{\rm M}_\odot])$')
 
     bx, rbx = main_and_strip(fig, gs[1])
-    med = {}
+    med, med2 = {}, {}
     for m in ('SAGE16', 'SAGE26'):
         R = D[f'{m}_{base}']
         z, p, ncl = [], [], []
@@ -748,8 +751,11 @@ def plot_1(D, base, fname='fig1_fICS', second=None):
                 cl = R2['snaps'][s]['mvir'] >= CLUSTER_LO
                 z2.append(zof(R2, s))
                 p2.append(np.median(fics(R2['snaps'][s])[cl]) if cl.sum() >= 3 else np.nan)
+            med2[m] = np.array(p2)
             bx.plot(z2, p2, color=COLOUR[m], ls=LS[m], lw=LW[m], alpha=FAINT)
     rbx.plot(z, med['SAGE26'] / med['SAGE16'], color='k', lw=1.5)
+    if len(med2) == 2:                                        # same trees, same snapshots in both models
+        rbx.plot(z2, med2['SAGE26'] / med2['SAGE16'], color='k', lw=1.5, alpha=FAINT)
     for zz, n in zip(z, ncl):                                 # clusters at each redshift (same trees)
         if n >= 3 and zz <= 2.2:
             bx.text(max(zz, 0.0), 0.86, f'{n}', ha='left' if zz < 0.1 else 'center', va='bottom',
