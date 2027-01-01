@@ -98,7 +98,8 @@ SAGE26_EXTRA = dict(OutputFormat='sage_hdf5', SaveFullSFH='0', SaveFullMH='0', S
 BETA_RUNS = (4.0, 1.0, 0.5)          # SAGE26 with a longer or shorter clock, on the base simulation
 BETA_LS = {4.0: (0, (6, 1.5, 1.5, 1.5, 1.5, 1.5)), 1.0: '-.', 0.5: ':'}
 BETA_COL = {4.0: '#2a9d8f', 1.0: '#e76f51', 0.5: '#8c564b'}
-SWITCH_RUNS = {'noFIRE': dict(FIREmodeOn='0')}   # SAGE26 with one change switched off, base simulation
+SWITCH_RUNS = {'noFIRE': dict(FIREmodeOn='0'),   # SAGE26 with one change switched off, base simulation
+               'noESF': dict(EnhancedStarFormationOn='0'), 'noCGM': dict(CGMrecipeOn='0')}
 # ICS channels (ICS_disrupt, ICS_accrete; present day only). SAGE16 writes no channels and neither code is
 # changed, so SAGE16 is stood in for by SAGE26 with its new physics switched off and SAGE16's feedback
 # parameters ('SAGE16mode'); the saving flags leave every galaxy bit-identical.
@@ -1194,7 +1195,8 @@ def numbers(D, base, second, out):
         if f26.size >= 3:
             say(f'  cluster f z={zof(R26, s_):.2f} (N {f26.size}): SAGE16 %.3f +- %.3f, SAGE26 %.3f +- %.3f'
                 % (*boot(f16), *boot(f26)))
-    rows = [(base, base, None), (second, second, None), (base, f'noFIRE_{base}', None), (base, base, 1.5)]
+    rows = [(base, base, None), (second, second, None), (base, base, 1.5)]
+    rows += [(base, f'{k}_{base}', zt) for k in SWITCH_RUNS for zt in (None, 1.5)]
     for s16, s26, zt in rows:
         k16, k26 = f'SAGE16_{s16}', (f'SAGE26_{s26}')
         if k16 not in D or k26 not in D:
@@ -1209,6 +1211,19 @@ def numbers(D, base, second, out):
                      for q in ('mcen', 'sat', 'ics')]
             say(f'  Table 1 {k26} z={zof(B, sb):.2f} {lab}: R(BCG), R(sat), R(ICS) = ' +
                 ', '.join('%.2f +- %.2f' % c for c in cells))
+    say('== SAGE26 with one change switched off: median cluster f and central galaxy mass, against SAGE16 and SAGE26')
+    for k in ('SAGE16', 'SAGE26') + tuple(f'SAGE26_{x}' for x in SWITCH_RUNS):
+        R = D.get(f'{k}_{base}')
+        if R is None:
+            continue
+        cells = []
+        for s_ in R['hdr']['snaps']:
+            r = R['snaps'][s_]
+            f_ = inbin(r, CLUSTER_LO, 1e18, fics(r))
+            if f_.size >= 10:
+                mc = inbin(r, CLUSTER_LO, 1e18, r['mcen'])
+                cells.append(f'z={zof(R, s_):.2f}: f %.3f +- %.3f, BCG %.2e' % (*boot(f_), np.median(mc)))
+        say(f'  {k}: ' + '; '.join(cells))
     c16, c26 = f'SAGE16mode_channels_{base}', f'SAGE26_channels_{base}'
     if c16 in D and c26 in D:
         say('== ICS channels today (ICS_disrupt: disrupted into this halo; ICS_accrete: brought in by '
