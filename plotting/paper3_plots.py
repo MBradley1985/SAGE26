@@ -532,7 +532,7 @@ OBS_METHODS = (                      # observed systems are marked by how the IC
     ('surface-brightness cut', 'o', ('Feldmeier+04', 'Burke+12', 'Presotto+14', 'Burke+15', 'Furnell+21')),
     ('profile fit', 's', ('Kluge+21', 'Joo & Jee 23')),
     ('wavelets (CICLE, DAWIS)', '^', ('Jim\u00e9nez-Teja+18, 22', 'Ellien+25')),
-    ('other (Appendix A)', 'D', ()),
+    ('other', 'D', ()),
 )
 OBS_TOP_ZMAX = 0.3                   # Fig. 1 top: observed systems near the present day
 
@@ -847,7 +847,7 @@ def plot_4(D, base):
 
 
 def plot_smf(D, base, second):
-    """The present-day stellar mass function of both models on both simulations (Appendix B)."""
+    """The present-day stellar mass function of both models on both simulations."""
     fig, ax = plt.subplots(figsize=(6.0, 4.6))
     c = 0.5 * (SMF_EDGES[:-1] + SMF_EDGES[1:])
     for sim, lw in ((base, 2.0), (second, 1.2)):
