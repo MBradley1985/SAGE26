@@ -564,11 +564,12 @@ def obs_mark(ax, e, x, k=1.0, colour='0.25'):
                 capsize=3 if e.get('lower') else 0, zorder=50)
 
 
-def obs_handles(colour='0.25'):
+def obs_handles(colour='0.25', lower=True):
     h = [Line2D([], [], marker=m, ls='none', mfc='none', mec=colour, mew=0.9, label=lab)
          for lab, m, _ in OBS_METHODS]
-    h.append(Line2D([], [], marker=r'$\uparrow$', ls='none', mec=colour, mfc=colour, ms=7,
-                    label='lower limit'))
+    if lower:
+        h.append(Line2D([], [], marker=r'$\uparrow$', ls='none', mec=colour, mfc=colour, ms=7,
+                        label='lower limit'))
     return h
 
 
@@ -837,7 +838,8 @@ def plot_4(D, base):
             obs_mark(ax, e, lmvir(e), k=to_mvir(e['mdef'], e['z']))
     l1 = ax.legend(loc='upper left', fontsize=8.5)
     ax.add_artist(l1)
-    ax.legend(handles=obs_handles(), loc='upper right', fontsize=7.5, title=rf'observed, $z \leq {OBS_TOP_ZMAX:g}$',
+    low = any(e.get('lower') and e['m'] is not None and e['z'] <= OBS_TOP_ZMAX for e in ICL_CAT)
+    ax.legend(handles=obs_handles(lower=low), loc='upper right', fontsize=7.5, title=rf'observed, $z \leq {OBS_TOP_ZMAX:g}$',
               title_fontsize=7.5)
     ax.set_xlim(12.4, 15.7)
     ax.set_ylim(0.0, 1.0)
@@ -1030,6 +1032,22 @@ def numbers(D, base, second, out):
                        np.median(y(ra)[(ra['mvir'] >= lo) & (ra['mvir'] < hi)]))
                  for y in (lambda r: r['mcen'], lambda r: r['mgal'] - r['mcen'], lambda r: r['ics'])]
             say(f'  {sim} {lab}: median SAGE26/SAGE16 central {q[0]:.2f}, satellites {q[1]:.2f}, ICS {q[2]:.2f}')
+    say('== referee round 2 (round 2 report): central, summed satellites, ICS, as medians SAGE26/SAGE16')
+    A = D.get(f'SAGE16_{base}')
+    for name, zts in ((f'SAGE26_noFIRE_{base}', (0.0,)), (f'SAGE26_{base}', (1.5, 2.0))):
+        if A is None or name not in D:
+            continue
+        B = D[name]
+        for zt in zts:
+            ra, rb = A['snaps'][snap_near(A, zt)], B['snaps'][snap_near(B, zt)]
+            for lab, lo, hi in (('groups 10^13-14', 1e13, 1e14), ('clusters', CLUSTER_LO, 1e18)):
+                sa, sb = (ra['mvir'] >= lo) & (ra['mvir'] < hi), (rb['mvir'] >= lo) & (rb['mvir'] < hi)
+                if sa.sum() < 10 or sb.sum() < 10:
+                    continue
+                q = [float(np.median(y(rb)[sb]) / np.median(y(ra)[sa]))
+                     for y in (lambda r: r['mcen'], lambda r: r['mgal'] - r['mcen'], lambda r: r['ics'])]
+                say(f'  {name} z={zof(B, snap_near(B, zt)):.2f} {lab} (N {sb.sum()}): '
+                    f'central {q[0]:.2f}, satellites {q[1]:.2f}, ICS {q[2]:.2f}')
     nf = f'SAGE26_noFIRE_{base}'
     if nf in D:
         R = D[nf]
