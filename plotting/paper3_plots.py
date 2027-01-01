@@ -1214,6 +1214,13 @@ def numbers(D, base, second, out):
             say(f'  Table 1 {k26} z={zof(B, sb):.2f} {lab}: R(BCG), R(sat), R(ICS) = ' +
                 ', '.join('%.2f +- %.2f' % c for c in cells) +
                 '; SAGE16 medians (BCG, sat, ICS) = ' + ', '.join('%.3g' % m for m in m16))
+    say('== Fig 3a at z~3: haloes per Mvir bin (bins drawn need >= 20 in each model)')
+    for m in ('SAGE16', 'SAGE26'):
+        R = D[f'{m}_{base}']
+        r = R['snaps'][snap_near(R, 3.0)]
+        n, _ = np.histogram(np.log10(r['mvir']), MVIR_EDGES)
+        say(f'  {m} z={zof(R, snap_near(R, 3.0)):.2f}: ' + ', '.join(
+            f'{lo:.2f}: {k}' for lo, k in zip(MVIR_EDGES[:-1], n) if k))
     say('== SAGE26 with one change switched off: median cluster f and central galaxy mass, against SAGE16 and SAGE26')
     for k in ('SAGE16', 'SAGE26') + tuple(f'SAGE26_{x}' for x in SWITCH_RUNS):
         R = D.get(f'{k}_{base}')
