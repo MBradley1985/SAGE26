@@ -921,15 +921,21 @@ def plot_3(D, base, second):
         P16, P26 = prog_medians(D[f'SAGE16_{sim}']), prog_medians(D[f'SAGE26_{sim}'])
         R = D[f'SAGE26_{sim}']
         z = np.array([zof(R, s) for s in R['hdr']['snaps']])
-        for lab, col in (('groups', '#2ca02c'), ('clusters', '#1f77b4')):
+        for lab, col in (('groups', '#2ca02c'), ('clusters', 'k')):
             rr = [P26[lab][s] / P16[lab][s] for s in R['hdr']['snaps']]
             bx.plot(z, rr, color=col, ls=ls, lw=2.0 if ls == '-' else 1.3, marker='o' if ls == '-' else None, ms=3.5)
-    nf = f'SAGE26_noFIRE_{base}'                               # the feedback test (Section 4.1)
-    if nf in D:
+    SW_STYLE = {'noFIRE': dict(ls=':', lw=1.6, label='without FIRE feedback'),        # the switch-off runs
+                'noESF': dict(ls='-', lw=0.9, marker='^', mfc='white', ms=4, label='without efficient star formation'),
+                'noCGM': dict(ls='-', lw=0.9, marker='s', mfc='white', ms=4, label='without CGM treatment')}
+    for k, st in SW_STYLE.items():
+        nf = f'SAGE26_{k}_{base}'
+        if nf not in D:
+            continue
         P16, Pnf = prog_medians(D[f'SAGE16_{base}']), prog_medians(D[nf])
         z = np.array([zof(D[nf], s) for s in D[nf]['hdr']['snaps']])
-        for lab, col in (('groups', '#2ca02c'), ('clusters', '#1f77b4')):
-            bx.plot(z, [Pnf[lab][s] / P16[lab][s] for s in D[nf]['hdr']['snaps']], color=col, ls=':', lw=1.6)
+        for lab, col in (('groups', '#2ca02c'), ('clusters', 'k')):
+            bx.plot(z, [Pnf[lab][s] / P16[lab][s] for s in D[nf]['hdr']['snaps']], color=col,
+                    **{q: v for q, v in st.items() if q != 'label'}, mec=col)
     bx.axhline(1.0, color='0.6', lw=0.7, zorder=0)
     bx.set_yscale('log')
     bx.set_ylim(0.15, 1.5)
@@ -940,13 +946,14 @@ def plot_3(D, base, second):
     bx.set_xlabel('Redshift')
     bx.set_ylabel(r'$\mathcal{R}(m_{\rm ICS})$ of the main progenitors')
     bx.text(0.97, 0.95, '(b)', transform=bx.transAxes, ha='right', va='top')
-    bx.legend(handles=[Line2D([], [], color='#2ca02c', lw=2, label=r'groups, $M_{\rm vir,0} = 10^{13.5-14}\,{\rm M}_\odot$'),
-                       Line2D([], [], color='#1f77b4', lw=2, label='clusters'),
-                       Line2D([], [], color='0.3', lw=2, label=SIMS[base]['label']),
-                       Line2D([], [], color='0.3', lw=1.3, ls='-.', label=SIMS[second]['label'])]
-              + ([Line2D([], [], color='0.3', lw=1.6, ls=':', label=f'{SIMS[base]["label"]}, SAGE26 without FIRE feedback')]
-                 if f'SAGE26_noFIRE_{base}' in D else []),
-              loc='lower left')
+    l1 = bx.legend(handles=[Line2D([], [], color='#2ca02c', lw=2, label=r'groups, $M_{\rm vir,0} = 10^{13.5-14}\,{\rm M}_\odot$'),
+                            Line2D([], [], color='k', lw=2, label='clusters')], loc='upper left')
+    bx.add_artist(l1)
+    mh = [Line2D([], [], color='0.3', lw=2, marker='o', ms=3.5, label=f'SAGE26, {SIMS[base]["label"]}'),
+          Line2D([], [], color='0.3', lw=1.3, ls='-.', label=f'SAGE26, {SIMS[second]["label"]}')]
+    mh += [Line2D([], [], color='0.3', mec='0.3', **{q: v for q, v in st.items() if q != 'label'},
+                  label=f'SAGE26 {st["label"]}') for k, st in SW_STYLE.items() if f'SAGE26_{k}_{base}' in D]
+    bx.legend(handles=mh, loc='lower left', fontsize=8.5)
     save(fig, 'fig3_relation_progenitors')
 
 
