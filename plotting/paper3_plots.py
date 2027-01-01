@@ -896,7 +896,7 @@ def plot_3(D, base, second):
     rax.set_xlabel(r'$\log_{10}(M_{\rm vir}\ [{\rm M}_\odot])$')
 
     bx = fig.add_subplot(gs[1])
-    for sim, ls in ((base, '-'), (second, '--')):
+    for sim, ls in ((base, '-'), (second, '-.')):
         if f'SAGE16_{sim}' not in D or f'SAGE26_{sim}' not in D:
             continue
         P16, P26 = prog_medians(D[f'SAGE16_{sim}']), prog_medians(D[f'SAGE26_{sim}'])
@@ -924,7 +924,7 @@ def plot_3(D, base, second):
     bx.legend(handles=[Line2D([], [], color='#2ca02c', lw=2, label=r'groups, $M_{\rm vir,0} = 10^{13.5-14}\,{\rm M}_\odot$'),
                        Line2D([], [], color='#1f77b4', lw=2, label='clusters'),
                        Line2D([], [], color='0.3', lw=2, label=SIMS[base]['label']),
-                       Line2D([], [], color='0.3', lw=1.3, ls='--', label=SIMS[second]['label'])]
+                       Line2D([], [], color='0.3', lw=1.3, ls='-.', label=SIMS[second]['label'])]
               + ([Line2D([], [], color='0.3', lw=1.6, ls=':', label=f'{SIMS[base]["label"]}, SAGE26 without FIRE feedback')]
                  if f'SAGE26_noFIRE_{base}' in D else []),
               loc='lower left')
