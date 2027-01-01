@@ -8,6 +8,20 @@ below reproduces the committed regression baseline dataset-for-dataset unless
 it says otherwise. See
 [docs/developer/REGRESSION_BASELINE.md](docs/developer/REGRESSION_BASELINE.md).
 
+## v1.3.2 -- 2027-01-01
+
+- `mergeIntoID`: an orphan that merges into a host satellite which itself merges
+  later in the same snapshot now points to the galaxy that is output, not the
+  next one in the list (this could stop a run in `core_save.c`, seen on
+  miniUchuu with `CGMrecipeOn 0`). Output only: galaxy properties are
+  bit-identical.
+- `input/miniuchuu.par`: parameter file for miniUchuu.
+- `input/millennium.par`: stray output directory and optional modes reset to
+  their defaults (off).
+- `plotting/paper3_plots.py`: the runs, figures and numbers of SAGE26 Paper III
+  (intracluster stars), including the ICS channel runs and bootstrap errors.
+- Plotting scripts (`allresults-*.py`) and cluster run scripts updated.
+
 ## v1.3.1 -- 2026-12-23
 
 - `DarkSAGEMode`: the annulus gas now always sums to `ColdGas`. Ram-pressure
