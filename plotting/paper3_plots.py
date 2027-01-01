@@ -443,7 +443,8 @@ def prog_medians(R):
 #     2202.08289 = MNRAS 512 1916, Table 1; Abell 370, Abell S1063): CICLE, ICL / (ICL + members,
 #     BCG a member) out to the ICL profile minimum; F814W (nearest rest V/r).
 #     Mvir from Merten+15 (1e15 Msun/h) for CLASH clusters, else MCXC M500c,
-#     else PSZ2 M500c (Abell 370).  MACSJ0416 has none: m = None.  The Bullet
+#     else PSZ2 M500c (Abell 370); MACSJ0416: Umetsu+14 (ApJ 795 163, Table 6) weak-lensing
+#     M_vir = 12.4e14 Msun (h = 0.7).  The Bullet
 #     cluster is left out (the paper names both subclusters as the one measured).
 #   Jimenez-Teja+25 (A&A 694 A216, Table 2): Coma, r band, ICL / (ICL + members)
 #     out to 1.59 Mpc; Mvir = 8.42e14 Msun/h, Okabe+14 Table 8 (weak lensing).
@@ -517,7 +518,7 @@ ICL_CAT = (
         ('RXJ2129', 0.234, 0.0795, 0.73e15 / _H, 'vir'),
         ('Abell 209', 0.206, 0.1724, 1.17e15 / _H, 'vir'),
         ('Abell 2744', 0.307, 0.1930, 7.3614e14, '500c'),
-        ('MACSJ0416', 0.396, 0.1129, None, None),
+        ('MACSJ0416', 0.396, 0.1129, 1.24e15, 'vir'),
         ('MACSJ0717', 0.548, 0.1363, 1.29576e15, '500c'),
         ('MACSJ1149', 0.544, 0.1839, 9.3427e14, '500c'),
         ('Abell 370', 0.375, 0.138, 7.645e14, '500c'),
