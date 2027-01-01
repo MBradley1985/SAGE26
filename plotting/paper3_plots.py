@@ -434,7 +434,7 @@ def prog_medians(R):
 #   Presotto+14 (A&A 565 A126, sec. 4.3): MACS J1206, mu_V > 26.5 within R500;
 #     dynamical M200c (sec. 3).
 #   Montes & Trujillo 18 (MNRAS 474 917, Table 2): Frontier Fields, R < R500;
-#     M500c from MCXC (Abell 370: PSZ2; MACS J0416 has neither, left out).
+#     M500c from MCXC (Abell 370: PSZ2; MACS J0416: Umetsu+14 Table 6, 7.0e14 Msun).
 #   Ko & Jee 18 (ApJ 862 95, sec. 4.4): "> 10%" of the light within 110 kpc (a
 #     lower limit, lower=True: drawn with an arrow); M500c from SZ (Brodwin+15 Table 3).
 #   Joo+26 (ApJL 1002 L17; arXiv:2603.03427, sec. 3.2): XLSSC 122, mean of seven bands;
@@ -506,7 +506,7 @@ ICL_CAT = (
     + [dict(paper='Montes & Trujillo 18', name=n, z=z, f=f, m=m, mdef='500c') for n, z, f, m in (
         ('Abell 2744', 0.308, 0.077, 7.36e14), ('MACS J0717', 0.545, 0.057, 1.296e15),
         ('MACS J1149', 0.543, 0.066, 9.34e14), ('Abell S1063', 0.348, 0.131, 1.183e15),
-        ('Abell 370', 0.375, 0.048, 7.65e14))]
+        ('Abell 370', 0.375, 0.048, 7.65e14), ('MACS J0416', 0.396, 0.086, 7.0e14))]
     + [dict(paper='Ko & Jee 18', name='MOO J1014', z=1.24, f=0.10, m=3.4e14, mdef='500c',
             lower=True),
        dict(paper='Joo+26', name='XLSSC 122', z=1.98, f=0.17, m=2.6e14, mdef='200c')]
@@ -534,10 +534,58 @@ ICL_CAT = (
 )
 
 BCG_C = 5.0                          # NFW concentration for converting the quoted masses
+# Published uncertainties on the ICL fractions (fraction units; (minus, plus) where asymmetric), from
+# the tables cited above; Furnell+21 Table 4, Burke+15 Table 4, Burke+12 Table 3, Feldmeier+04 Table 5
+# (mu_V = 26.5), Presotto+14 sec. 4.3, Montes & Trujillo 18 Table 2, Ragusa+23 Table 1 col. 10,
+# Ahad+25 Table 1 (half the lower-upper range), Zibetti+05 (total), Spavone+20 sec. 4, Joo & Jee 23
+# Extended Data Table 2 (r = 0.5 Mpc), Jimenez-Teja+18 Table 2, de Oliveira+22 Table 1,
+# Jimenez-Teja+25 Table 2.  None given: Kluge+21 (its 0.17 is the scatter of 49 BCGs), Ko & Jee 18,
+# Joo+26 (only per band), Ellien+25 (only in a figure).  Surface-brightness errors are photometric only.
+_JT = 'Jim\u00e9nez-Teja+18, 22'
+FERR = {
+    **{('Furnell+21', n): s for n, s in zip(
+        ('J0224-0508', 'J1610+5406', 'J2331+0007', 'J2329-0048', 'J1611+5416', 'J0959+0255', 'J0959+0247',
+         'J1001+0225', 'J0957+0234', 'J0221-0545', 'J0221-0346', 'J0225-0414', 'J1000+0139', 'J0227-0432',
+         'J0225-0440', 'J0959+0140', 'J0224-0505', 'J0959+0146'),
+        (0.0009, 0.0099, 0.0010, 0.0009, 0.0006, 0.0012, 0.0017, 0.0007, 0.0007, 0.0012, 0.0008, 0.0008,
+         0.0006, 0.0009, 0.0012, 0.0012, 0.0024, 0.0008))},
+    **{('Burke+15', n): s for n, s in zip(
+        ('Abell 383', 'Abell 209', 'Abell 1423', 'Abell 2261', 'RXJ2129', 'Abell 611', 'MS2137', 'RXJ1532',
+         'RXJ2248', 'MACSJ1115', 'MACSJ1720', 'MACSJ0416', 'MACSJ0429'),
+        (0.0073, 0.0077, 0.0073, 0.0078, 0.0111, 0.0023, 0.0165, 0.0017, 0.0010, 0.0029, 0.0006, 0.0010, 0.0013))},
+    **{('Burke+12', n): s for n, s in zip(
+        ('CL J0152', 'XLSS J0223', 'XLSS J0224', 'RCS J0439', 'MS 1054', 'RDCS J1317'),
+        (0.004, 0.004, 0.004, 0.007, 0.002, 0.004))},
+    ('Feldmeier+04', 'Abell 801'): 0.042, ('Feldmeier+04', 'Abell 1553'): 0.15, ('Feldmeier+04', 'Abell 1914'): 0.14,
+    ('Presotto+14', 'MACS J1206'): 0.006,
+    **{('Montes & Trujillo 18', n): s for n, s in zip(
+        ('Abell 2744', 'MACS J0717', 'MACS J1149', 'Abell S1063', 'Abell 370', 'MACS J0416'),
+        (0.031, 0.016, 0.020, 0.028, 0.017, 0.056))},
+    **{('Ragusa+23', n): s for n, s in zip(
+        ('Antlia', 'HCG 86', 'NGC 596/584', 'NGC 1453', 'NGC 1553', 'NGC 3100', 'NGC 3258', 'NGC 3268',
+         'NGC 3379', 'NGC 3640', 'NGC 3923', 'NGC 4365', 'NGC 4636', 'NGC 4697', 'NGC 5044', 'NGC 5846',
+         'NGC 6868'),
+        (0.03, 0.03, 0.01, 0.01, 0.02, 0.01, 0.03, 0.03, 0.02, 0.01, 0.03, 0.02, 0.02, 0.02, 0.03, 0.03, 0.03))},
+    **{('Ahad+25', f'stack {i}'): s for i, s in enumerate(
+        (0.025, 0.055, 0.025, 0.05, 0.05, 0.02, 0.015, 0.04, 0.015))},
+    ('Zibetti+05', '683 maxBCG'): 0.050, ('Spavone+20', 'Fornax'): 0.20,
+    **{('Joo & Jee 23', n): s for n, s in zip(
+        ('XMM1229', 'SPT2106', 'MOO1142', 'RDCS1252', 'MOO1014', 'SPT0205', 'XMM2235', 'SpARCS1049',
+         'IDCS1426', 'JKCS041'),
+        ((0.004, 0.003), (0.023, 0.021), 0.037, (0.019, 0.021), (0.030, 0.031), (0.007, 0.008),
+         (0.029, 0.037), (0.029, 0.038), 0.009, (0.020, 0.013)))},
+    **{(_JT, n): s for n, s in zip(
+        ('Abell 383', 'Abell 611', 'MS2137', 'MACSJ1115', 'RXJ2129', 'Abell 209', 'Abell 2744', 'MACSJ0416',
+         'MACSJ0717', 'MACSJ1149', 'Abell 370', 'Abell S1063'),
+        (0.0533, 0.0095, 0.0280, 0.0379, 0.0753, 0.0404, 0.0118, 0.0160, 0.0360, 0.0591, 0.007, 0.031))},
+    ('Jim\u00e9nez-Teja+25', 'Coma'): 0.006,
+}
+
+
 OBS_METHODS = (                      # observed systems are marked by how the ICL was separated
     ('surface-brightness cut', 'o', ('Feldmeier+04', 'Burke+12', 'Presotto+14', 'Burke+15', 'Furnell+21')),
     ('profile fit', 's', ('Kluge+21', 'Joo & Jee 23')),
-    ('wavelets (CICLE, DAWIS)', '^', ('Jim\u00e9nez-Teja+18, 22', 'Ellien+25')),
+    ('wavelets (CICLE, DAWIS)', '^', ('Jim\u00e9nez-Teja+18, 22', 'Jim\u00e9nez-Teja+25', 'Ellien+25')),
     ('other', 'D', ()),
 )
 OBS_TOP_ZMAX = 0.3                   # Fig. 1 top: observed systems near the present day
@@ -564,6 +612,11 @@ def obs_mark(ax, e, x, k=1.0, colour='0.25'):
     if 'mrange' in e and x > 5:
         lo, hi = np.log10(e['mrange'][0] * k), np.log10(e['mrange'][1] * k)
         xerr = [[x - lo], [hi - x]]
+    s = FERR.get((e['paper'], e['name']))
+    if s is not None and not e.get('lower'):                # the published uncertainty, thin
+        lo, hi = s if isinstance(s, tuple) else (s, s)
+        ax.errorbar(x, e['f'], yerr=[[lo], [hi]], ls='none', marker='none', ecolor=colour, lw=0.6,
+                    alpha=0.7, zorder=49)
     ax.errorbar(x, e['f'], xerr=xerr, yerr=0.04 if e.get('lower') else None,
                 lolims=bool(e.get('lower')), marker=obs_marker(e['paper']), ls='none', ms=7,
                 mfc='none', mec=colour, ecolor=colour, mew=1.1, lw=0.8,
