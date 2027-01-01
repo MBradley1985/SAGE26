@@ -753,6 +753,13 @@ def plot_2(D, base, fname='fig2_ics_mf', second=None):
         ok = (a >= n_min) & (b >= n_min)
         rax.plot(c[ok], np.log10(b[ok] / a[ok]), color='k', lw=1.1)
         ys += list(np.log10(b[ok] / a[ok]))
+        if second and f'SAGE16_{second}' in D and f'SAGE26_{second}' in D:   # the other simulation, all haloes
+            Q16, Q26 = D[f'SAGE16_{second}'], D[f'SAGE26_{second}']
+            a2, b2 = mf_curves(Q16, snap_near(Q16, zt))[1], mf_curves(Q26, snap_near(Q26, zt))[1]
+            n2 = 10 / (Q16['hdr']['volume'] * MF_BW)
+            ok = (a2 >= n2) & (b2 >= n2)
+            rax.plot(c[ok], np.log10(b2[ok] / a2[ok]), color=MF_SECOND, lw=1.1)
+            ys += list(np.log10(b2[ok] / a2[ok]))
         for a_ in (ax, rax):
             a_.axvspan(MF_XLIM[0], MF_VALID_LOG, color='0.88', lw=0, zorder=0)
         rax.axhline(0.0, color='0.6', lw=0.7, zorder=0)
