@@ -70,9 +70,9 @@ os.chdir(ROOT)
 
 SAGE16_DIR = os.environ.get('SAGE16_DIR', os.path.join(os.path.dirname(ROOT), 'SAGE-VANILLA', 'sage-model'))
 SAGE16_TEMPLATE = os.path.join(SAGE16_DIR, 'input', 'millennium.par')
-MILL_DIR = '/fred/oz004/simulations/Millennium/'          # the full Millennium trees on NT
-UCHUU_DIR = '/fred/oz004/simulations/uchuu_suite/'
-MINIU_DIR = '/fred/oz004/msinha/simulations/uchuu_suite/U400/trees/Uchuu400Planck2016_C50/lhalo/'   # the miniUchuu trees on NT
+MILL_DIR = '/path/to/millennium/'          # the full Millennium trees on NT
+UCHUU_DIR = '/path/to/uchuu/'              # the Uchuu trees on NT
+MINIU_DIR = '/path/to/miniuchuu/'          # the miniUchuu trees on NT
 
 SIMS = {
     'minimillennium': dict(label='mini-Millennium', par='input/millennium.par', present=63),
